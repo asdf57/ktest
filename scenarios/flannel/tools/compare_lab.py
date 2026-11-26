@@ -187,13 +187,20 @@ def main() -> int:
         if not os.path.exists(ledger):
             runs.append(t)
             continue
+        # A resumed sweep appends a new line per attempt: only the latest attempt of each entry counts.
+        latest: dict[int, dict[str, str]] = {}
         for line in open(ledger):
-            if not line.strip():
-                continue
-            run = json.loads(line)["run_dir"]
+            if line.strip():
+                entry = json.loads(line)
+                latest[entry["index"]] = entry
+        for entry in latest.values():
+            run = entry["run_dir"]
             if not os.path.exists(run):
                 # The ledger holds the runner's paths (e.g. inside a container): run dirs sit next to the sweep dir.
                 run = os.path.join(os.path.dirname(os.path.abspath(t)), os.path.basename(run))
+            if entry["status"] == "error":
+                print(f"skipped {os.path.basename(run)}: the run errored, so the trial did not happen")
+                continue
             runs.append(run)
     results = []
     for r in runs:
