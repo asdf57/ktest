@@ -1,0 +1,218 @@
+package agent
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// Kernel proc connector (linux/cn_proc.h): exec and exit events for every
+// process, with kernel timestamps. Needs root in the initial user and PID
+// namespaces; elsewhere subscribing fails and cni_exec polls /proc instead.
+const (
+	cnIdxProc         = 1
+	cnValProc         = 1
+	procCnMcastListen = 1
+	procEventExec     = 0x00000002
+	procEventExit     = 0x80000000
+	nlmsgHdrLen       = 16
+	cnMsgLen          = 20
+)
+
+type procConnector struct {
+	fd int
+}
+
+func openProcConnector() (*procConnector, error) {
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, unix.NETLINK_CONNECTOR)
+	if err != nil {
+		return nil, fmt.Errorf("netlink socket: %w", err)
+	}
+	// A burst of CNI calls produces many events; a full buffer loses them (counted as lost).
+	unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, 16<<20)
+	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: cnIdxProc}); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("netlink bind: %w", err)
+	}
+	msg := make([]byte, nlmsgHdrLen+cnMsgLen+4)
+	binary.LittleEndian.PutUint32(msg[0:], uint32(len(msg)))
+	binary.LittleEndian.PutUint16(msg[4:], unix.NLMSG_DONE)
+	binary.LittleEndian.PutUint32(msg[16:], cnIdxProc)
+	binary.LittleEndian.PutUint32(msg[20:], cnValProc)
+	binary.LittleEndian.PutUint16(msg[32:], 4)
+	binary.LittleEndian.PutUint32(msg[36:], procCnMcastListen)
+	if err := unix.Sendto(fd, msg, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("subscribing to proc events: %w", err)
+	}
+	return &procConnector{fd: fd}, nil
+}
+
+// procEvent is one exec or exit event; ts is CLOCK_MONOTONIC nanoseconds.
+type procEvent struct {
+	exec bool
+	pid  int
+	tgid int
+	ts   uint64
+}
+
+// read blocks for the next batch of events. It returns lost=true after a receive overflow.
+func (p *procConnector) read(buf []byte) ([]procEvent, bool, error) {
+	n, _, err := unix.Recvfrom(p.fd, buf, 0)
+	if errors.Is(err, unix.ENOBUFS) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var events []procEvent
+	data := buf[:n]
+	for len(data) >= nlmsgHdrLen {
+		length := int(binary.LittleEndian.Uint32(data[0:]))
+		if length < nlmsgHdrLen || length > len(data) {
+			break
+		}
+		body := data[nlmsgHdrLen:length]
+		if len(body) >= cnMsgLen+16 {
+			ev := body[cnMsgLen:]
+			what := binary.LittleEndian.Uint32(ev[0:])
+			ts := binary.LittleEndian.Uint64(ev[8:])
+			if (what == procEventExec || what == procEventExit) && len(ev) >= 24 {
+				events = append(events, procEvent{
+					exec: what == procEventExec,
+					pid:  int(binary.LittleEndian.Uint32(ev[16:])),
+					tgid: int(binary.LittleEndian.Uint32(ev[20:])),
+					ts:   ts,
+				})
+			}
+		}
+		data = data[(length+3)&^3:]
+	}
+	return events, false, nil
+}
+
+func (p *procConnector) close() {
+	unix.Close(p.fd)
+}
+
+// monotonicToBoot is the offset that turns CLOCK_MONOTONIC into seconds since boot.
+func monotonicToBoot() float64 {
+	var mono, boot unix.Timespec
+	unix.ClockGettime(unix.CLOCK_MONOTONIC, &mono)
+	unix.ClockGettime(unix.CLOCK_BOOTTIME, &boot)
+	return float64(boot.Sec-mono.Sec) + float64(boot.Nsec-mono.Nsec)/1e9
+}
+
+// traceWithConnector records traced processes from exec/exit events until ctx is done.
+func traceWithConnector(ctx context.Context, pc *procConnector, opts Options, w *Writer) error {
+	offset := monotonicToBoot()
+	cniDir := strings.TrimRight(opts.CNIBinDir, "/") + "/"
+	prefixes := append(append([]string{}, tracedPrefixes...), opts.Watch...)
+	live := map[int]*tracked{}
+	lost := 0
+	go func() {
+		<-ctx.Done()
+		unix.Shutdown(pc.fd, unix.SHUT_RDWR)
+		pc.close()
+	}()
+	buf := make([]byte, 1<<16)
+	for {
+		events, overflow, err := pc.read(buf)
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if overflow {
+			lost++
+			w.Write(map[string]any{"lost_events": lost})
+			continue
+		}
+		for _, e := range events {
+			t := round6(float64(e.ts)/1e9 + offset)
+			if e.exec {
+				if e.pid != e.tgid {
+					continue
+				}
+				rec := identify(e.pid, cniDir, prefixes)
+				if rec == nil {
+					continue
+				}
+				live[e.pid] = &tracked{pid: e.pid, start: t, record: rec}
+				continue
+			}
+			if e.pid != e.tgid {
+				continue
+			}
+			if tr, ok := live[e.pid]; ok {
+				finishTracked(w, tr, t, false)
+				delete(live, e.pid)
+			}
+		}
+	}
+	now := Uptime()
+	for _, tr := range live {
+		finishTracked(w, tr, now, true)
+	}
+	return nil
+}
+
+// identify reads a just-exec'd process; nil when it is not traced (or already gone).
+func identify(pid int, cniDir string, prefixes []string) map[string]any {
+	argv := cmdline(pid, 600)
+	st, ok := readStat(pid)
+	if !ok {
+		return nil
+	}
+	argv0 := st.comm
+	if len(argv) > 0 {
+		argv0 = argv[0]
+	}
+	if !traced(argv0, st.comm, cniDir, prefixes) {
+		return nil
+	}
+	rec := map[string]any{
+		"pid":        pid,
+		"comm":       st.comm,
+		"program":    filepath.Base(argv0),
+		"parent":     comm(st.ppid),
+		"parent_pid": st.ppid,
+	}
+	if len(argv) > 1 {
+		rec["args"] = strings.Join(argv[1:], " ")
+	}
+	if strings.HasPrefix(argv0, cniDir) {
+		env := environValues(pid, "CNI_COMMAND", "CNI_CONTAINERID")
+		if env["CNI_COMMAND"] != "" {
+			rec["cni_command"] = env["CNI_COMMAND"]
+		}
+		if id := env["CNI_CONTAINERID"]; id != "" {
+			if len(id) > 12 {
+				id = id[:12]
+			}
+			rec["container"] = id
+		}
+	}
+	return rec
+}
+
+func finishTracked(w *Writer, t *tracked, end float64, running bool) {
+	t.record["start"] = round6(t.start)
+	t.record["end"] = round6(end)
+	t.record["duration"] = round6(end - t.start)
+	t.record["t"] = round6(end)
+	if running {
+		t.record["running"] = true
+	}
+	w.Write(t.record)
+}
+
+func round6(f float64) float64 {
+	return float64(int64(f*1e6+0.5)) / 1e6
+}

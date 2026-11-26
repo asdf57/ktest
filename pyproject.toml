@@ -1,0 +1,13 @@
+# Python side of ktest: the SDK (standard library only) and the scenarios.
+# Type checking: `make typecheck` (ty).
+[project]
+name = "ktest"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ty.environment]
+python-version = "3.12"
+extra-paths = ["sdk/python", "scenarios/flannel/lib"]
+
+[tool.ty.src]
+include = ["sdk/python", "scenarios"]

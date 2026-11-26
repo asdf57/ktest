@@ -1,0 +1,494 @@
+# ktest
+
+ktest tests a running Kubernetes platform: networking, node reboots, startup
+races, iptables contention, scale. You tell it three things (the nodes, how to
+SSH to them, and a kubeconfig) and write tests as short Python files. A Go
+engine does the actual work, records an undo for every change a test makes,
+and puts everything back when the test ends, however it ends.
+
+[DESIGN.md](DESIGN.md) has the full design. This README is the practical
+guide: how to run tests and, mostly, how to write them.
+
+## Quick start
+
+```sh
+git clone <this repo> && cd ktest
+./ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519 --disruptable beelink
+./ktest doctor                   # can ktest reach the API and every node? (SSH, sudo, clock, tools)
+./ktest run scenarios/smoke.py   # a first, harmless test
+```
+
+`./ktest init` writes `site.yaml`, the description of your site. Nodes marked
+`--disruptable` are the only ones a test may reboot or break on purpose. With
+an Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
+fills in the nodes for you (their names must match the Kubernetes node names).
+
+`./ktest` builds itself from this checkout when Go is installed; otherwise it
+downloads the pinned release and verifies its checksum. Running tests needs
+only bash, ssh, curl and python3, so a fresh clone in a homelabc container
+works as is.
+
+### Try it on a throwaway cluster
+
+```sh
+make kind                        # a local kind cluster with SSH into its nodes
+./ktest run scenarios/smoke.py --site .cache/kind/site.yaml
+./ktest run scenarios/examples/restart_kubelet.py --site .cache/kind/site.yaml
+make kind-down
+```
+
+`scenarios/examples/` shows what can be tested, each in a few lines:
+
+| Example | What it checks |
+|---|---|
+| `restart_kubelet.py` | a node and its pods recover from a kubelet restart (the tutorial below) |
+| `pod_connectivity.py` | pods on different nodes reach each other both ways: loss, latency, path, path MTU, node to pod |
+| `vlan_connectivity.py` | VLAN subinterfaces: same VLAN connects (path, MTU), different tags stay isolated |
+| `tc_rules.py` | a tc rule is accepted, programmed in software or hardware, and actually matches traffic |
+| `observe_pods.py` | node samplers (xtables lock, CNI execs, pressure, kube-proxy) while pods come and go |
+
+## Writing a test
+
+### A test is one Python file
+
+Here is a complete test, `scenarios/examples/restart_kubelet.py`. It restarts
+kubelet on a node and checks that the node recovers:
+
+```python
+"""Does a node recover when kubelet restarts?
+
+Restarts kubelet on one disruptable node, then checks that the node turns Ready
+again and that its pods settle, and records how long that took.
+"""
+
+import time
+
+from ktest import Test, param, scenario
+
+
+@scenario(
+    requires=["node.exec"],
+    params={"restarts": param(int, 1, doc="how many times to restart kubelet")},
+)
+def restart_kubelet(t: Test, restarts: int) -> None:
+    node = t.nodes.pick(disruptable=True)
+
+    with t.step("node is healthy before we start", node=node):
+        t.wait.pods_settled(node, timeout="5m", check="pods settled before the restart")
+
+    for attempt in range(1, restarts + 1):
+        with t.step(f"restart kubelet ({attempt} of {restarts})", node=node):
+            started = time.monotonic()
+            node.exec("systemctl restart kubelet")
+
+            # Raises (ending the test) if the node does not come back in time.
+            t.wait.node_ready(node, timeout="3m", check="node Ready after the restart")
+            # Pods that don't settle fail the check below, but the remaining restarts still run.
+            settled = t.wait.pods_settled(node, timeout="5m", on_timeout="return")
+            t.check("pods settled after the restart", settled, node=node)
+
+            t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=node)
+
+    # Saved into the run directory when the test ends, pass or fail.
+    node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
+```
+
+Piece by piece:
+
+- **The docstring** says what question the test answers. `ktest describe`
+  shows it, so write it for someone who has never seen the test.
+- **`@scenario`** marks the function ktest runs.
+  - `requires` lists what the test needs from the site (`node.exec`,
+    `node.reboot`, `ansible.play`, `cluster.apply`). If the site can't provide
+    one, the test is refused before it starts.
+  - `params` are knobs you can set from the command line
+    (`--set restarts=3`), each with a type, a default and a description.
+- **`t`** is the test's handle on everything: the nodes, the cluster, waiting,
+  checks, and the results.
+- **Steps** (`with t.step(...)`) split the test into named phases. They show
+  up in the log and the timeline, so a failure says which phase it was in.
+- **Checks** (`t.check(name, ok)`) are the assertions. A test passes when no
+  check failed.
+- **Metrics** (`t.metric`) are numbers you want to compare across runs.
+
+Most tests have this shape: **make sure the system is healthy, do the thing,
+wait for the outcome, check it, record the numbers.** The Flannel trials below
+follow it too.
+
+### Run it
+
+```sh
+./ktest run scenarios/examples/restart_kubelet.py --dry-run         # shows what it would change; changes nothing
+./ktest run scenarios/examples/restart_kubelet.py --set restarts=2
+./ktest describe scenarios/examples/restart_kubelet.py              # its docstring, requirements and params
+```
+
+Use `--dry-run` with every new test first. Commands that only read run for
+real, so you see what the test would see. Anything that would change something
+is printed instead of done.
+
+So in a dry run nothing you changed is really there. Code that reads back its
+own changes, or judges the outcome of a reboot, should stop early:
+
+```python
+if t.dry_run:
+    return
+```
+
+### Talking to nodes
+
+```python
+node = t.nodes.pick(disruptable=True)    # or t.nodes.get("beelink"); `for node in t.nodes:` loops over all
+result = node.read("cat /proc/loadavg") # only reads; runs even in --dry-run
+node.exec("systemctl restart kubelet")  # changes the node; skipped in --dry-run; raises if it fails
+node.exec("touch /run/marker", undo="rm -f /run/marker")   # undone when the test ends
+```
+
+`read` and `exec` both return a result with `.ok`, `.rc`, `.stdout` and
+`.stderr`. Commands run with sudo unless you pass `sudo=False`.
+
+An undo is written to the journal *before* its change runs, so a crash in
+between still gets cleaned up. That means an undo must also succeed when
+there is nothing to undo: `! ip link show eth0.100 > /dev/null 2>&1 || ip link del eth0.100`,
+not just `ip link del eth0.100`.
+
+Keep the difference in mind: **`read` is for looking, `exec` is for
+changing.** That is what keeps `--dry-run` honest.
+
+### Talking to the cluster
+
+```python
+t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "default"}})
+configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="default")   # None if it does not exist
+pods = t.k8s.pods(node=node)
+t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"demo": "yes"}}},
+            undo_patch={"metadata": {"labels": {"demo": None}}})
+t.k8s.delete("v1", "Pod", "web-0", namespace="default")
+```
+
+Objects you `apply` are deleted again when the test ends. Pass `undo=False` to
+keep them.
+
+### Waiting
+
+Tests mostly wait for something to happen. Use `t.wait`, not `time.sleep`:
+
+```python
+t.wait.node_ready(node, timeout="3m")
+t.wait.pods_settled(node)                 # every pod on the node Running and ready (or finished), none terminating
+t.wait.until(lambda: node.ok("test -s /run/flannel/subnet.env"), timeout="10m", what="Flannel ready")
+```
+
+When time runs out, a wait raises (`WaitTimeout`, or `TimeoutError` from
+`until`), which ends the test as an error unless you catch it. `node_ready`
+and `pods_settled` take two options that change that:
+
+- `on_timeout="return"` hands back a falsy result instead, so the test can
+  decide what a timeout means.
+- `check="name"` records the outcome as a check, pass or fail.
+
+Inside background functions, use the waits that stop with the test:
+`t.wait.new_boot(node, old_boot_id, interval, stopping)` and
+`t.wait.file(node, path, interval, stopping)` return False when the test is
+ending before the thing happened.
+
+### Checking and measuring
+
+```python
+t.check("sudo works", whoami.ok, node=node, evidence=whoami)
+t.check("kube-proxy synced", syncs > 0, severity="warn")   # reported, but never fails the test
+t.metric("all_pods_running_after_reboot", seconds, unit="s", node=node)
+```
+
+Give every check a name that reads as the expected behaviour ("node Ready
+after the restart"). When it fails, that name is what you see. `evidence` is
+shown next to a failed check: pass the command result or the object that
+proves it.
+
+### Saving evidence
+
+```python
+node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager")   # runs when the test ends, pass or fail
+t.artifact("summary.json", {"pods": len(pods)})                      # write a file into the run directory now
+t.note("deletions.log", "web-0 gone after 12 s")                    # one timestamped line in a side log
+```
+
+Collectors run at the end even when the test failed half-way, which is when
+you need them most.
+
+### Rebooting a node
+
+```python
+boot = node.reboot()          # returns only once the node is back with a new boot ID
+t.wait.node_ready(node, boot_id=boot.new_boot_id)
+```
+
+A reboot counts only if the node's boot ID changed; ktest never assumes it
+happened. Only nodes marked `disruptable: true` in the site file can be
+rebooted, and ktest asks on the terminal first unless you pass `--yes`.
+
+How the reboot is done is up to the site. The default is SSH; `site.yaml` can
+use an Ansible play or your own script instead
+(`backends: {node.reboot: {exec: {command: ./my-reboot.sh}}}`). Tests don't
+change either way.
+
+### Running Ansible plays
+
+```python
+t.ansible.play("plays/thing.yml", limit=node,
+               vars={"mode": "install"}, undo_vars={"mode": "uninstall"})
+```
+
+Plays are resolved against the site's `ansible.project_dir`. With `undo_vars`
+(or `undo_play`), the play runs again with those variables when the test ends.
+
+### Watching a node closely
+
+For timing questions (who held the iptables lock, when the CNI plugins ran),
+start the node samplers around what you want to watch:
+
+```python
+with t.observe(node, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
+    node.reboot()             # the samplers keep going in the new boot, from before containerd starts
+    t.wait.pods_settled(node)
+lock = obs.summary("xtables_lock", node)    # held_seconds, max_waiters, longest_hold, ...
+```
+
+### Doing two things at once
+
+Some tests need something to keep happening while the main action runs: churn
+Deployments, delete pods, hold a label off a node. Hand `t.background` a
+function and its arguments. It is called with one more keyword argument,
+`stopping`, an event set when it should stop:
+
+```python
+from ktest.workloads import churn
+
+background = t.background(churn, t, "default", "app=web", 5, name="churn")   # a rolling restart every 5 s
+...
+background.stop()             # or let the test's end stop it
+```
+
+Your own functions follow the same convention:
+`def my_action(t: Test, ..., stopping: threading.Event) -> None`, returning
+soon after `stopping` is set (wait with `stopping.wait(seconds)`, not
+`time.sleep`). If one raises, the error is recorded and the test errors.
+
+### When things go wrong
+
+Every change made through ktest is journalled before it happens. When the test
+ends (passed, failed, crashed or interrupted with Ctrl-C), the journal is
+undone in reverse order. If ktest itself dies, `./ktest recover runs/<id>`
+finishes the job.
+
+Undo only knows about what *this test* changed. Sometimes a failure leaves the
+system broken in a way only the test understands. For that, give the test a
+recovery hook:
+
+```python
+def put_node_back(t: Test) -> None:
+    t.nodes.get("beelink").exec("systemctl start kubelet")
+
+@scenario(requires=["node.exec"], recover=put_node_back)
+def my_test(t: Test) -> None: ...
+```
+
+It runs only when the test failed or errored. It runs after the evidence is
+collected (so the broken state is captured first), then the site's health
+recipes run, then undo. Problems that aren't
+specific to one test belong in the site's health recipes instead (see
+[Health and recovery](#health-and-recovery)).
+
+### Sharing code between tests
+
+Put shared code in a `lib/` directory next to (or above) the tests; ktest adds
+the nearest one to the import path. Before writing a helper, check `ktest.*`:
+it already has generic building blocks used across tests:
+
+| Module | What it does |
+|---|---|
+| `ktest.reboots` | `reboot_and_watch`: settle, reboot, watch the recovery with pod states and an abort rule; returns a `MeasuredReboot` with `expect_recovered()` and `expect_not_aborted()` |
+| `ktest.toggles` | `PlayToggle`: an experiment play switched on or off |
+| `ktest.workloads` | `churn`: rolling restarts every N seconds |
+| `ktest.pods` | `delete_and_time`: delete pods and time how long each takes to go |
+| `ktest.timing` | `after_new_boot`: wait for a new boot, then a delay |
+| `ktest.kube_proxy` | `programmed`: does kube-proxy have a chain for every Service? |
+| `ktest.health` | health recipes (see below) |
+| `node` / `pod` as network endpoints | `pod.read(cmd)` runs in the pod's netns with the node's tools; `interfaces()`, `address_of(ifname)`, `probe(other)` (`.via()`, `.size()`, `.count()`, `.run()` returning `expect_reachable/unreachable/path/mtu/loss/latency`), `tc(dev)` (`expect_qdisc`, `expect_filter(..., offloaded=)`, `packets()`) |
+
+New capabilities follow the same shape: a method on the object it concerns
+(`Node`, `Pod`, `Test`) that returns a result, and the result's `expect_*`
+methods record the checks. See DESIGN.md §17.1.
+| `node.at_boot(BootCommand(at, cmd))` | run a command N seconds into the next boot |
+| `t.settings(section, defaults)` | read site-specific settings from `site.yaml`'s `vars:` |
+
+### Checklist for a new test
+
+1. The docstring states the question in one sentence, then what the test does.
+2. The test makes sure the system is healthy before acting.
+3. Changes use `exec`, `apply` or `play`, with an undo wherever the change should not outlive the test.
+4. Waits have timeouts. Each timeout is either a check or deliberately handled.
+5. Check names say what should be true.
+6. Logs and state you'd want after a failure are `collect`ed.
+7. `--dry-run` runs cleanly. `make typecheck` passes: tests are typed and checked with `ty`.
+
+## Reading a run
+
+Each run gets a directory:
+
+```
+runs/<UTC time>-<test>-<id>/     (runs/latest points at the newest)
+  log.txt             everything printed, including Ansible output
+  verdicts.json       every check, the overall status, health findings
+  metrics.json        the numbers from t.metric
+  timeline.jsonl      every step, check, change and undo, timestamped
+  collect/            cluster state (nodes, pods, events) and the node collectors
+  artifacts/          files the test wrote (artifact, note)
+  undo.jsonl          the undo journal
+  run.json params.json site.yaml    what ran, with which settings, against which site
+```
+
+Exit codes: **0** passed, **1** a check failed, **2** error (the test raised,
+was interrupted, or got bad input), **3** cleanup incomplete (run
+`./ktest recover runs/<id>`).
+
+To run tests many times and compare:
+
+```sh
+./ktest sweep scenarios/a.py scenarios/b.py --repeat 5      # interleaved: a b a b ...
+./ktest sweep ... --resume runs/sweep-<id>                  # continue; errored runs are retried
+./ktest compare runs/sweep-<id>                              # median/min/max of every metric per test
+```
+
+## Health and recovery
+
+Undo reverts what a test changed. Health recipes deal with the system being
+unusable for some other reason: a node that didn't come back, a stuck platform
+claim, a label something else removed.
+
+A recipe is a check that only looks, plus an optional fix. List recipe files in
+`site.yaml` under `health:`:
+
+```python
+from ktest import Test
+from ktest.health import recipe
+
+
+def uncordon(t: Test, problem: str) -> None:
+    for node in t.nodes:
+        t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": False}})
+
+
+@recipe("no node left cordoned", fix=uncordon)
+def nothing_cordoned(t: Test) -> str | None:
+    cordoned = []
+    for node in t.nodes:
+        spec = (t.k8s.get("v1", "Node", node.name) or {}).get("spec", {})
+        if spec.get("unschedulable"):
+            cordoned.append(node.name)
+    if cordoned:
+        return "cordoned: " + ", ".join(cordoned)
+    return None
+```
+
+The check returns a description of the problem, or `None` when all is well.
+
+- **When they run:**
+  - before every test; a test doesn't run on a system with an unfixed problem.
+  - after a failed test.
+  - on demand with `./ktest health` (or `--dry-run` to only look).
+- **One try per fix:** a fix runs once, then the check runs again. It counts
+  as fixed only if the check is now clean.
+- **Where findings go:** into `verdicts.json`. A sweep stops while a problem
+  is unfixed.
+
+## The Flannel lab trials
+
+`scenarios/flannel/` reproduces the Flannel startup trials the lab ran on
+2026-11-12/13 with the final v14 startup script: one file per combination of
+conditions, grouped by topic (`chaos/`, `contention/`, `cpu_starvation/`,
+`deletions/`). Each test does exactly what the lab's `trial.sh` +
+`ab-scale.sh` did. Every file has the same shape:
+
+```python
+"""Does the node recover when the hold script is SIGKILLed mid-boot?
+
+The trial:
+- Flannel and Multus reach the API server directly (not through the kubernetes Service)
+- one backend Deployment is rolling-restarted every 5 s for the whole trial
+- SIGKILL the hold script 70 s into the boot
+- Flannel kept off the node until 240 s after the new boot
+- 8 hostPort pods
+
+Expected: every pod on the node Running again, as in the lab's final-v14 runs (284 and 296 s after the reboot).
+
+Lab runs with this combination (label `envapi-late240-chaoskill9-c5-hp8`):
+- ...
+"""
+
+from flannel import REQUIRES, SCRIPT, Chaos, Conditions, Trial
+
+from ktest import Test, scenario
+
+CONDITIONS = Conditions(
+    api_endpoint_direct=True,
+    endpoint_churn_every=5,
+    hostport_pods=8,
+    flannel_delay=240,
+    chaos=Chaos.KILL_HOLD_SCRIPT,
+)
+
+
+@scenario(requires=REQUIRES, params=SCRIPT)
+def kill_hold_script(t: Test, script: str) -> None:
+    trial = Trial(t, script, lab_label="envapi-late240-chaoskill9-c5-hp8")
+    trial.set_up(CONDITIONS)
+    result = trial.reboot()
+    trial.measure(result)
+
+    result.expect_all_pods_running()
+    result.expect_no_stall()
+    result.expect_clean_end_state()
+```
+
+- **The docstring** is the question, what the trial does in plain words, the
+  expected outcome, and the lab's history. Where the lab's final-v14 run did
+  not recover, it says so: that test is expected to fail on v14.
+- **`CONDITIONS`** names the options. Each is documented in
+  `lib/flannel/conditions.py`, and its description ends with the lab label
+  part it corresponds to (`envapi`, `late240`, ...).
+- **`Trial`** runs the lab's three phases, which together are the shape of
+  any test (healthy, act, measure, check):
+  - `set_up` applies the conditions and starts the background disruptions;
+  - `reboot` waits for a settled node, reboots it through the site's backend
+    and watches it recover;
+  - `measure` times the boot and reads the end state.
+
+  `lab_label` is the lab's name for the combination: side logs start with it,
+  and it's how `compare_lab.py` finds the lab's runs.
+- **`REQUIRES`** is what every trial needs from the site (exec, reboot, plays,
+  apply). **`SCRIPT`** is the startup script version parameter
+  (`--set script=v13`).
+- **Words like "hold script" or "gated portmap"** are defined at the top of
+  `lib/flannel/__init__.py`. Lab paths (node, script directory, plays, API
+  address) come from the site file's `vars.flannel`.
+
+Each trial inherits the node state the trial before it left behind. To
+reproduce the lab's results, run them in the lab's order, with the lab's
+between-batch steps (`lab_steps/`), and compare:
+
+```sh
+./ktest sweep $(grep -v '^#' scenarios/flannel/final_v14_sequence.txt) --site <lab site>
+python3 scenarios/flannel/tools/compare_lab.py <lab-data> runs/sweep-<id>
+```
+
+`compare_lab.py` parses both sides the same way and checks each number against
+the lab's final-v14 runs, using the lab's own run-to-run variation as the
+tolerance.
+
+## Development
+
+```sh
+make test     # ty type checks, go vet, go test (incl. a fake-SSH reboot), Python unit tests
+make dist     # static linux/amd64 + arm64 binaries and their release.sha256 lines
+```
