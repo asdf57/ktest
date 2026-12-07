@@ -5,20 +5,24 @@ accepts an object, returns it, and removes it again at cleanup. Changes nothing
 that outlives the run.
 """
 
-from ktest import Test, scenario
+from ktest import Node, Test, scenario
+
+
+def check_node(t: Test, node: Node) -> None:
+    """One node's checks. t.nodes.run calls this on every node at the same time."""
+    answer = node.read("uname -r; cat /proc/sys/kernel/random/boot_id", sudo=False)
+    t.check("answers over SSH", answer.ok, node=node, evidence=answer)
+
+    whoami = node.read("id -u")
+    t.check("sudo works", whoami.ok and whoami.stdout.strip() == "0", severity="warn", node=node, evidence=whoami)
+
+    node.collect("uname.txt", "uname -a", sudo=False)
 
 
 @scenario(requires=["node.exec", "cluster.apply"])
 def smoke(t: Test) -> None:
     with t.step("every node answers over SSH"):
-        for node in t.nodes:
-            answer = node.read("uname -r; cat /proc/sys/kernel/random/boot_id", sudo=False)
-            t.check("answers over SSH", answer.ok, node=node, evidence=answer)
-
-            whoami = node.read("id -u")
-            t.check("sudo works", whoami.ok and whoami.stdout.strip() == "0", severity="warn", node=node, evidence=whoami)
-
-            node.collect("uname.txt", "uname -a", sudo=False)
+        t.nodes.run(lambda node: check_node(t, node))
 
     with t.step("API apply, read back, undo at cleanup"):
         namespace = "ktest-smoke-" + t.run_id[-4:]
