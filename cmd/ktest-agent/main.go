@@ -1,3 +1,5 @@
+//go:build linux
+
 // Command ktest-agent runs ktest's samplers on a node. The engine copies it to
 // /run/ktest/<run>/ (tmpfs: a reboot removes it) and runs it as a transient
 // systemd unit. Point-in-time reads are plain commands over SSH, not agent code.

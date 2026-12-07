@@ -26,7 +26,8 @@ fills in the nodes for you (their names must match the Kubernetes node names).
 `./ktest` builds itself from this checkout when Go is installed; otherwise it
 downloads the pinned release and verifies its checksum. Running tests needs
 only bash, ssh, curl and python3, so a fresh clone in a homelabc container
-works as is.
+works as is. The runner can be Linux (amd64, arm64) or macOS on Apple silicon;
+nodes are always Linux.
 
 ### Try it on a throwaway cluster
 
@@ -490,5 +491,5 @@ tolerance.
 
 ```sh
 make test     # ty type checks, go vet, go test (incl. a fake-SSH reboot), Python unit tests
-make dist     # static linux/amd64 + arm64 binaries and their release.sha256 lines
+make dist     # static linux/amd64 + arm64 binaries, the macOS arm64 CLI, and their release.sha256 lines
 ```

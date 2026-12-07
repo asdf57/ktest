@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package agent is the node side of ktest: samplers that write time series to
 // files while a scenario runs, and probes that print one JSON document. It
 // only uses the standard library and /proc, so the ktest-agent binary stays
@@ -10,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,21 +56,12 @@ func DefaultOptions() Options {
 // sampler writes records until ctx is done.
 type sampler func(ctx context.Context, opts Options, w *Writer) error
 
+// Keep the keys equal to samplerNames (names.go); a test checks it.
 var samplers = map[string]sampler{
 	"xtables_lock": sampleLock,
 	"cni_exec":     sampleExec,
 	"pressure":     samplePressure,
 	"kube_proxy":   sampleKubeProxy,
-}
-
-// Samplers lists the sampler names.
-func Samplers() []string {
-	names := make([]string, 0, len(samplers))
-	for name := range samplers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // Writer appends JSON lines to one file; every record gets "t" (seconds since

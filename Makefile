@@ -16,14 +16,16 @@ test: typecheck
 typecheck:
 	$(TY) check
 
-# Static release binaries plus the lines to put in release.sha256.
+# Static release binaries plus the lines to put in release.sha256. The CLI is
+# also built for macOS on Apple silicon; the agent runs on nodes, so it is Linux only.
 dist:
 	mkdir -p dist
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ktest-$(VERSION)-linux-$$arch ./cmd/ktest; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ktest-agent-$(VERSION)-linux-$$arch ./cmd/ktest-agent; \
 	done
-	cd dist && sha256sum ktest-*$(VERSION)-linux-*
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/ktest-$(VERSION)-darwin-arm64 ./cmd/ktest
+	cd dist && sha256sum ktest-*$(VERSION)-*
 
 clean:
 	rm -rf .cache dist

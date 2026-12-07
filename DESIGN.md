@@ -661,7 +661,8 @@ ktest/
 
 Runtime dependencies on the runner: bash, curl, ssh, python3 (all in the
 homelabc image). `ansible-playbook` only for Ansible callables. No kubectl
-needed. Releases: static linux/amd64 and arm64 binaries + agent image, built
+needed. Releases: static linux/amd64 and arm64 binaries (CLI and agent), the
+CLI for darwin/arm64 (the agent only ever runs on Linux nodes) + agent image, built
 by CI on tag.
 
 ## 16. Proof of concept: the Flannel lab trials
