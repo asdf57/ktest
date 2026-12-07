@@ -68,6 +68,10 @@ type run struct {
 	observations []*observation
 	agentUndo    map[string]bool // nodes whose agent cleanup is journalled
 	collected    bool            // collectors already ran (collect.run before recovery)
+
+	inventoryOnce sync.Once // inventory.get reads the Ansible inventory at most once per run
+	inventory     *ansible.Inventory
+	inventoryErr  error
 }
 
 type collector struct {

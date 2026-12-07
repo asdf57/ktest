@@ -3,7 +3,9 @@ plain commands over SSH); the engine does the work, journals undo for every
 change, and cleans up on any exit, so scenarios never write cleanup code."""
 
 import builtins
+import concurrent.futures
 import contextlib
+import copy
 import json
 import re
 import shlex
@@ -295,15 +297,41 @@ class Pod(Endpoint):
 class Node(Endpoint):
     """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
 
-    def __init__(self, raw: JSON) -> None:
+    def __init__(self, raw: JSON, inventory: Callable[[], JSON]) -> None:
         self.name: str = raw["name"]
         self.address: str = raw["address"]
         self.user: str | None = raw.get("user")
         self.disruptable: bool = raw["disruptable"]
         self.in_cluster: bool = raw["in_cluster"]
+        self._inventory = inventory
 
     def __repr__(self) -> str:
         return f"Node({self.name})"
+
+    # Groups and vars come from the site's Ansible inventory (site file `ansible.inventory`),
+    # matched by node name; it is read once per run, the first time a test asks.
+
+    @property
+    def groups(self) -> list[str]:
+        """The inventory groups this node is in, through child groups too ("all" left out).
+        Empty if the node is not in the inventory."""
+        host = self._inventory()["hosts"].get(self.name)
+        return list(host["groups"]) if host else []
+
+    @property
+    def hostvars(self) -> JSON:
+        """The node's variables as a play sees hostvars[node]: its own merged over its groups' and all's."""
+        host = self._inventory()["hosts"].get(self.name)
+        if host is None:
+            raise KeyError(f"node {self.name} is not in the Ansible inventory")
+        return copy.deepcopy(host["hostvars"])
+
+    @property
+    def groupvars(self) -> dict[str, JSON]:
+        """Each of the node's groups' own variables, by group name, "all" included:
+        node.groupvars["k8s_coordinators"]["api_port"]. hostvars has them merged."""
+        groups = self._inventory()["groups"]
+        return {g: copy.deepcopy(groups[g]) for g in ["all", *self.groups] if g in groups}
 
     @property
     def host(self) -> str:
@@ -525,20 +553,67 @@ def _usec(value: str | None) -> float | None:
     return round(int(value) / 1e6, 3)
 
 
+class NodeGroup(builtins.list[Node]):
+    """A list of nodes (t.nodes.filter_by_group) that can run a function on all of them at once."""
+
+    def run[T](self, fn: Callable[[Node], T]) -> builtins.list[T]:
+        """Call fn(node) on every node at the same time, one thread each, and return
+        the results in node order. Waits for all of them; if any raised, raises the
+        first failure in node order, with the other failed nodes noted on it."""
+        if not self:
+            return []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(self), thread_name_prefix="ktest-run") as pool:
+            futures = [pool.submit(fn, node) for node in self]
+            concurrent.futures.wait(futures)
+        failed = [(node, f.exception()) for node, f in zip(self, futures) if f.exception() is not None]
+        if failed:
+            first = failed[0][1]
+            assert first is not None
+            first.add_note(f"failed on {len(failed)} of {len(self)} nodes: {', '.join(n.name for n, _ in failed)}")
+            for node, error in failed[1:]:
+                first.add_note(f"{node.name}: {error!r}")
+            raise first
+        return [f.result() for f in futures]
+
+
 class Nodes:
     def __init__(self) -> None:
         self._nodes: list[Node] | None = None
+        self._inventory_data: JSON | None = None
+        self._inventory_lock = threading.Lock()
 
     def _load(self) -> list[Node]:
         if self._nodes is None:
-            self._nodes = [Node(raw) for raw in call("nodes.list")]
+            self._nodes = [Node(raw, self._inventory) for raw in call("nodes.list")]
         return self._nodes
+
+    def _inventory(self) -> JSON:
+        with self._inventory_lock:  # nodes may ask from several threads at once
+            if self._inventory_data is None:
+                self._inventory_data = call("inventory.get")
+            return self._inventory_data
 
     def __iter__(self) -> Iterator[Node]:
         return iter(self._load())
 
     def __len__(self) -> int:
         return len(self._load())
+
+    def __getitem__(self, index: int) -> Node:
+        return self._load()[index]
+
+    def run[T](self, fn: Callable[[Node], T]) -> builtins.list[T]:
+        """Call fn(node) on every node at the same time (see NodeGroup.run)."""
+        return NodeGroup(self._load()).run(fn)
+
+    def filter_by_group(self, group: str) -> NodeGroup:
+        """The site's nodes in an Ansible inventory group (through child groups too), in site order."""
+        inventory = self._inventory()
+        if group not in inventory["groups"]:
+            raise KeyError(f"no inventory group {group!r}; groups: {', '.join(sorted(inventory['groups']))}")
+        if group == "all":
+            return NodeGroup(n for n in self._load() if n.name in inventory["hosts"])
+        return NodeGroup(n for n in self._load() if group in n.groups)
 
     def all(self) -> list[Node]:
         return list(self._load())

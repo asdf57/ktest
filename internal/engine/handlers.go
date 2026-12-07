@@ -27,6 +27,7 @@ func (r *run) methods() map[string]handler {
 		"artifact.write":    r.rpcArtifact,
 		"collect.register":  r.rpcCollect,
 		"nodes.list":        r.rpcNodes,
+		"inventory.get":     r.rpcInventory,
 		"node.exec":         r.rpcExec,
 		"node.boot_id":      r.rpcBootID,
 		"node.reboot":       r.rpcReboot,
@@ -162,6 +163,15 @@ func (r *run) rpcCollect(ctx context.Context, raw json.RawMessage) (any, error) 
 
 func (r *run) rpcNodes(ctx context.Context, _ json.RawMessage) (any, error) {
 	return r.nodes, nil
+}
+
+// rpcInventory returns node groups and vars from the site's Ansible inventory,
+// read on first use: runs that never ask don't pay for ansible-inventory.
+func (r *run) rpcInventory(ctx context.Context, _ json.RawMessage) (any, error) {
+	r.inventoryOnce.Do(func() {
+		r.inventory, r.inventoryErr = r.ansible.Inventory(ctx)
+	})
+	return r.inventory, r.inventoryErr
 }
 
 type execParams struct {

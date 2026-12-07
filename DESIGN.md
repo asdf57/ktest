@@ -178,7 +178,7 @@ backends:                       # capability -> backend; omitted = default
   # node.reboot: { ansible: { play: plays/reboot.yml, vars: { reboot_reason: ktest } } }
   # node.power_cycle: { ipmi: { host: "{{node}}-bmc", user: admin, password_file: ... } }
 ansible:
-  inventory: /homelab/inventory/inventory.yaml
+  inventory: /homelab/inventory/inventory.yaml   # also node groups/vars: node.groups, .hostvars, .groupvars
   project_dir: /homelab         # plays are resolved relative to this
 results:
   dir: ./runs

@@ -155,6 +155,29 @@ not just `ip link del eth0.100`.
 Keep the difference in mind: **`read` is for looking, `exec` is for
 changing.** That is what keeps `--dry-run` honest.
 
+To do the same thing on many nodes, give `run` a function that takes one
+node. It runs on all of them at the same time and returns the results in
+node order:
+
+```python
+uptimes = t.nodes.run(lambda n: n.read("cut -d. -f1 /proc/uptime").stdout)   # every node
+
+coordinators = t.nodes.filter_by_group("k8s_coordinators")   # an Ansible inventory group
+coordinators.run(lambda n: n.exec("systemctl restart kubelet"))
+first = coordinators[0]                                        # it is a list: index it, loop over it
+port = first.hostvars["api_port"]                              # as a play sees hostvars[host]
+first.groupvars["k8s_coordinators"]                            # that group's own vars, by group name
+first.groups                                                   # ["k8s", "k8s_coordinators"]
+```
+
+`run` waits for every node. If any of them raised, it raises the first
+failure (in node order), and the error's notes list every node that failed.
+
+Groups and vars come from the Ansible inventory named in the site file
+(`ansible.inventory`), matched by node name, and are read once per run the
+first time a test asks. `hostvars` has everything merged the way Ansible
+merges it; `groupvars` keeps each group's own vars apart (`"all"` included).
+
 ### Talking to the cluster
 
 ```python

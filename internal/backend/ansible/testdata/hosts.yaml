@@ -1,0 +1,15 @@
+all:
+  vars:
+    site_name: lab
+  children:
+    k8s:
+      children:
+        k8s_coordinators:
+          hosts:
+            cp1: {ansible_host: 10.0.0.1}
+            cp2: {ansible_host: 10.0.0.2, etcd_member: true}
+        k8s_workers:
+          hosts:
+            w1: {ansible_host: 10.0.0.3}
+      vars:
+        k8s_version: "1.31"

@@ -49,7 +49,7 @@ func InventoryNodes(inventory, group string) ([]NodeSpec, error) {
 	if group == "" {
 		group = "all"
 	}
-	hosts, err := groupHosts(inv, group, map[string]bool{})
+	hosts, err := GroupHosts(inv, group, map[string]bool{})
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +72,8 @@ func InventoryNodes(inventory, group string) ([]NodeSpec, error) {
 	return nodes, nil
 }
 
-// groupHosts returns the hosts of a group and its children.
-func groupHosts(inv map[string]json.RawMessage, group string, seen map[string]bool) ([]string, error) {
+// GroupHosts returns the hosts of a group and its children, from `ansible-inventory --list` output.
+func GroupHosts(inv map[string]json.RawMessage, group string, seen map[string]bool) ([]string, error) {
 	if seen[group] {
 		return nil, nil
 	}
@@ -91,7 +91,10 @@ func groupHosts(inv map[string]json.RawMessage, group string, seen map[string]bo
 	}
 	hosts := append([]string{}, g.Hosts...)
 	for _, child := range g.Children {
-		more, err := groupHosts(inv, child, seen)
+		if _, ok := inv[child]; !ok {
+			continue // listed but empty: ansible-inventory leaves e.g. "ungrouped" out
+		}
+		more, err := GroupHosts(inv, child, seen)
 		if err != nil {
 			return nil, err
 		}
