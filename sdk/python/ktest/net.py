@@ -309,7 +309,7 @@ def _matches(actual: Any, wanted: Any) -> bool:
         if not isinstance(actual, dict):
             return False
         return all(key in actual and _matches(actual[key], value) for key, value in wanted.items())
-    return actual == wanted
+    return bool(actual == wanted)
 
 
 def _offloaded(entry: JSON) -> bool:
@@ -319,7 +319,7 @@ def _offloaded(entry: JSON) -> bool:
         return False
     if not options.get("in_hw"):
         return False
-    return options.get("in_hw_count", 1) > 0
+    return bool(options.get("in_hw_count", 1) > 0)
 
 
 @dataclass

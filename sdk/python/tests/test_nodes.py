@@ -1,8 +1,9 @@
 import threading
 import unittest
+from typing import Any, override
 from unittest import mock
 
-from ktest._api import Nodes, Test, _actions, action
+from ktest._api import Node, Nodes, Test, _actions, action
 
 NODES = [
     {"name": "cp1", "address": "10.0.0.1", "in_cluster": True},
@@ -22,7 +23,8 @@ INVENTORY = {
 
 
 class NodesTest(unittest.TestCase):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         self.calls: list[str] = []
 
         def fake(method, **params):
@@ -86,8 +88,9 @@ class NodesTest(unittest.TestCase):
 
 
 class ActionTest(unittest.TestCase):
-    def setUp(self):
-        self.calls: list[tuple[str, dict]] = []
+    @override
+    def setUp(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
 
         def fake(method, **params):
             self.calls.append((method, params))
@@ -106,7 +109,7 @@ class ActionTest(unittest.TestCase):
 
     def test_node_calls_the_site_action(self):
         @action
-        def bmc_name(t: Test, node, suffix: str) -> str:
+        def bmc_name(t: Test, node: Node, suffix: str) -> str:
             self.assertIs(t, self.test)
             return node.name + suffix
 

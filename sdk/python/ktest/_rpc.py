@@ -66,8 +66,8 @@ _local = threading.local()
 
 def call(method: str, **params: Any) -> Any:
     """Call an engine method. Params set to None are left out (engine defaults apply)."""
-    conn: _Connection | None = getattr(_local, "conn", None)
-    if conn is None:
+    conn = getattr(_local, "conn", None)
+    if not isinstance(conn, _Connection):
         path = os.environ.get("KTEST_SOCKET")
         if not path:
             raise RuntimeError("KTEST_SOCKET is not set: run scenarios with `ktest run`")

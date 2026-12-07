@@ -247,4 +247,4 @@ def _version(script: str) -> int:
 def _daemonset_ready(t: Test) -> bool:
     ds = t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) or {}
     st = ds.get("status", {})
-    return st.get("desiredNumberScheduled", -1) == st.get("numberReady", -2) == st.get("updatedNumberScheduled", -3)
+    return bool(st.get("desiredNumberScheduled", -1) == st.get("numberReady", -2) == st.get("updatedNumberScheduled", -3))

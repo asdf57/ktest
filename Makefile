@@ -2,8 +2,8 @@ VERSION := $(shell cat VERSION)
 LDFLAGS := -s -w -X github.com/asdf57/ktest/internal/engine.Version=$(VERSION)
 
 # Python tools through uv: ty for types, and the tests on the oldest Python the SDK supports.
-TY := uvx ty@0.0.104
-PYTHON := uv run --no-project --python 3.12 python
+TY := uv run --python 3.12 ty
+PYTHON := uv run --python 3.12 python
 
 .PHONY: build test typecheck dist clean kind kind-down
 

@@ -3,7 +3,7 @@
 import builtins
 import inspect
 from collections.abc import Callable
-from typing import Any, Final
+from typing import Any, Final, overload
 
 MISSING: Final = object()
 
@@ -79,10 +79,17 @@ class Scenario:
 _registry: list[Scenario] = []
 
 
+@overload
+def scenario[F: Callable[..., Any]](fn: F, /) -> F: ...
+@overload
 def scenario[F: Callable[..., Any]](
-    fn: F | None = None, *, name: str | None = None, requires: list[str] | None = None, params: dict[str, Any] | None = None,
+    *, name: str | None = None, requires: list[str] | None = None, params: dict[str, Any] | None = None,
     recover: Callable[..., Any] | None = None,
-) -> Any:
+) -> Callable[[F], F]: ...
+def scenario[F: Callable[..., Any]](
+    fn: F | None = None, /, *, name: str | None = None, requires: list[str] | None = None, params: dict[str, Any] | None = None,
+    recover: Callable[..., Any] | None = None,
+) -> F | Callable[[F], F]:
     """Mark the function that runs the test. It is called as fn(t, **params). `recover(t)`, if given,
     runs when the test failed or errored, after the collectors and before the site's health recipes and undo:
     for what only this test knows how to put right."""

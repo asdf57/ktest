@@ -4,6 +4,11 @@
 name = "ktest"
 version = "0.1.0"
 requires-python = ">=3.12"
+# The scenario SDK is standard library only; the engine (ktest.engine) also needs PyYAML.
+dependencies = ["pyyaml>=6"]
+
+[dependency-groups]
+dev = ["ty==0.0.104", "types-pyyaml"]
 
 [tool.ty.environment]
 python-version = "3.12"
@@ -14,3 +19,8 @@ include = ["sdk/python", "scenarios"]
 
 [tool.ty.terminal]
 error-on-warning = true
+
+[tool.ty.rules]
+all = "error"
+# `if x:` on `str | None` deliberately treats None and "" alike; spelling that out is noise.
+truthiness-test-of-none-union = "ignore"

@@ -16,7 +16,7 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Literal, overload
+from typing import Any, Literal, overload, override
 
 from ._rpc import JSON, Cancelled, KtestError, call
 from .net import Endpoint, pod_netns_command
@@ -256,16 +256,19 @@ class Pod(Endpoint):
             raw=raw,
         )
 
+    @override
     @property
     def host(self) -> str:
         if not self.node:
             raise LookupError(f"pod {self.namespace}/{self.name} is not scheduled on a node")
         return self.node
 
+    @override
     @property
     def label(self) -> str:
         return f"{self.namespace}/{self.name}"
 
+    @override
     def read(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = False) -> "Result":
         """Run a read-only command in the pod's network namespace (also runs in --dry-run)."""
         raw = call("node.exec", node=self.host, cmd=pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout,
@@ -306,6 +309,7 @@ class Node(Endpoint):
         self._inventory = inventory
         self._test = test
 
+    @override
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
@@ -344,10 +348,12 @@ class Node(Endpoint):
         groups = self._inventory()["groups"]
         return {g: copy.deepcopy(groups[g]) for g in ["all", *self.groups] if g in groups}
 
+    @override
     @property
     def host(self) -> str:
         return self.name
 
+    @override
     @property
     def label(self) -> str:
         return self.name
@@ -360,6 +366,7 @@ class Node(Endpoint):
             raise CommandFailed(self.name, cmd, res)
         return res
 
+    @override
     def read(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = False) -> Result:
         """Run a read-only command (also runs in --dry-run)."""
         res = Result.from_raw(call("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, readonly=True))
@@ -703,7 +710,7 @@ class K8s:
 
     def logs(self, namespace: str, pod: str, container: str | None = None, previous: bool = False, since: Duration | None = None, tail: int | None = None) -> str:
         """A container's log with RFC 3339 timestamps (previous = the last terminated instance)."""
-        return call("k8s.logs", namespace=namespace, pod=pod, container=container, previous=previous or None, since=since, tail=tail)["text"]
+        return str(call("k8s.logs", namespace=namespace, pod=pod, container=container, previous=previous or None, since=since, tail=tail)["text"])
 
     def patch(self, api_version: str, kind: str, name: str, patch: Any, namespace: str | None = None, type: str = "merge", undo_patch: Any = None) -> Handle:
         """Patch an object; undo_patch (same type) is applied at cleanup."""

@@ -103,7 +103,7 @@ def ktest_run(run: str) -> tuple[str, str, Numbers, str]:
     measure = ""
     if os.path.exists(measure_path):
         measure = open(measure_path).read()
-    return m.group(1), m.group(2), outcome_numbers(measure + "\n" + log), end_states(log)
+    return str(m.group(1)), str(m.group(2)), outcome_numbers(measure + "\n" + log), end_states(log)
 
 
 def fmt(v: float | None) -> str:

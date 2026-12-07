@@ -1,5 +1,5 @@
 import unittest
-from typing import Any, cast
+from typing import Any, cast, override
 from unittest import mock
 
 from ktest import Test, health
@@ -13,6 +13,7 @@ class FakeTest:
 
 
 class EnsureHealthyTest(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.saved = health._recipes[:]
         health._recipes.clear()
