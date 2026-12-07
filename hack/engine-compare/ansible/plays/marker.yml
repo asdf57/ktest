@@ -1,0 +1,9 @@
+# Writes or removes a marker file on the machine running ktest (no SSH to the nodes).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: marker {{ mode }}
+      ansible.builtin.file:
+        path: "{{ marker }}"
+        state: "{{ 'touch' if mode == 'install' else 'absent' }}"

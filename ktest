@@ -18,6 +18,22 @@ if [[ -n ${KTEST_BIN:-} ]]; then
   exec "$KTEST_BIN" "$@"
 fi
 
+# The engine in Python (KTEST_ENGINE=python): the node agent is still a Go binary, built
+# here when Go is available (or put into .cache/ by a release download).
+if [[ ${KTEST_ENGINE:-} == python ]]; then
+  if command -v go > /dev/null 2>&1; then
+    arch=$(go env GOARCH)
+    agent=$cache/ktest-agent-linux-$arch
+    if [[ ! -x $agent || -n $(find "$here/cmd/ktest-agent" "$here/internal/agent" -newer "$agent" -print -quit) ]]; then
+      mkdir -p "$cache"
+      (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$agent.tmp" ./cmd/ktest-agent)
+      mv "$agent.tmp" "$agent"
+    fi
+  fi
+  export PYTHONPATH=$here/sdk/python${PYTHONPATH:+:$PYTHONPATH}
+  exec "${KTEST_PYTHON:-python3}" -m ktest.engine "$@"
+fi
+
 if command -v go > /dev/null 2>&1; then
   # The CLI and the node agent for this machine's architecture; agents for other
   # architectures are built by the engine when a node needs one.

@@ -19,6 +19,21 @@ class Struct(dict[str, Any]):
     and are encoded with sorted keys."""
 
 
+class Number(str):
+    """json.Number: a JSON number kept as its text (RPC params are decoded with UseNumber)."""
+
+    __slots__ = ()
+
+
+def loads_numbers(text: str | bytes) -> Any:
+    """json.Decoder with UseNumber: numbers stay Number."""
+    return json.loads(text, parse_int=Number, parse_float=Number, parse_constant=_no_constant)
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"invalid character '{name[0]}' looking for beginning of value")
+
+
 def struct(**fields: Any) -> Struct:
     return Struct(fields)
 
@@ -78,6 +93,8 @@ def _encode(v: Any, out: list[str], indent: str | None, depth: int) -> None:
         out.append(str(v))
     elif isinstance(v, float):
         out.append(go_float(v))
+    elif isinstance(v, Number):
+        out.append(str.__str__(v))
     elif isinstance(v, str):
         out.append(_string(v))
     elif isinstance(v, dict):
@@ -119,7 +136,7 @@ def _encode(v: Any, out: list[str], indent: str | None, depth: int) -> None:
 
 def plain(v: Any) -> Any:
     """What a Go value looks like after a JSON round trip (as the SDK received it over RPC)."""
-    return json.loads(dumps(v))
+    return loads_numbers(dumps(v))
 
 
 def loads(text: str | bytes) -> Any:
@@ -357,12 +374,12 @@ class Completed:
 
 def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cwd: str | None = None,
                 env: dict[str, str] | None = None, on_line: Callable[[str], None] | None = None,
-                start_new_session: bool = False) -> Completed:
+                start_new_session: bool = False, merge_stderr: bool = False) -> Completed:
     """exec.CommandContext(...).Run(): the process is killed when ctx ends. With on_line, every
     stdout/stderr line is passed on as it arrives (and still collected)."""
     start = time.monotonic()
     proc = subprocess.Popen(args, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE, cwd=cwd, env=env,
                             start_new_session=start_new_session)
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
@@ -384,8 +401,9 @@ def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cw
         if partial:
             on_line(partial.decode(errors="replace"))
 
-    threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True),
-               threading.Thread(target=pump, args=(proc.stderr, err_chunks), daemon=True)]
+    threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True)]
+    if not merge_stderr:
+        threads.append(threading.Thread(target=pump, args=(proc.stderr, err_chunks), daemon=True))
     for th in threads:
         th.start()
     if stdin is not None:

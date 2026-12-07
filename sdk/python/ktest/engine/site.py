@@ -265,8 +265,8 @@ class Site:
     ansible: AnsibleCfg = field(default_factory=AnsibleCfg)
     results: Results = field(default_factory=Results)
     vars: dict[str, Any] | None = None
-    health: list[str] = field(default_factory=list)
-    actions: list[str] = field(default_factory=list)
+    health: list[str] | None = None  # None (absent) and [] differ in run.info, as in Go
+    actions: list[str] | None = None
     path: str = ""
 
     def spec(self, name: str) -> NodeSpec | None:
@@ -350,8 +350,10 @@ def _normalize(s: Site, base: str) -> None:
     if s.results.dir == "":
         s.results.dir = "runs"
     s.results.dir = resolve_path(base, s.results.dir)
-    s.health = [resolve_path(base, h) for h in s.health]
-    s.actions = [resolve_path(base, a) for a in s.actions]
+    if s.health is not None:
+        s.health = [resolve_path(base, h) for h in s.health]
+    if s.actions is not None:
+        s.actions = [resolve_path(base, a) for a in s.actions]
 
 
 def resolve_path(base: str, p: str) -> str:
