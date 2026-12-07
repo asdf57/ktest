@@ -22,9 +22,8 @@ if command -v go > /dev/null 2>&1; then
   # The CLI and the node agent for this machine's architecture; agents for other
   # architectures are built by the engine when a node needs one.
   arch=$(go env GOARCH)
-  # build <out> <package> [goos]
   build() {
-    local out=$1 pkg=$2 goos=${3:-$(go env GOOS)}
+    local out=$1 pkg=$2
     local stale=no
     if [[ ! -x $out ]]; then
       stale=yes
@@ -33,22 +32,16 @@ if command -v go > /dev/null 2>&1; then
     fi
     if [[ $stale == yes ]]; then
       mkdir -p "$cache"
-      (cd "$here" && CGO_ENABLED=0 GOOS=$goos go build -trimpath -ldflags "-s -w -X github.com/asdf57/ktest/internal/engine.Version=$(cat VERSION)-dev" -o "$out.tmp" "$pkg")
+      (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/asdf57/ktest/internal/engine.Version=$(cat VERSION)-dev" -o "$out.tmp" "$pkg")
       mv "$out.tmp" "$out"
     fi
   }
   build "$cache/ktest-dev" ./cmd/ktest
-  # The agent always runs on Linux nodes, whatever the runner's OS.
-  build "$cache/ktest-agent-linux-$arch" ./cmd/ktest-agent linux
+  build "$cache/ktest-agent-linux-$arch" ./cmd/ktest-agent
   exec "$cache/ktest-dev" "$@"
 fi
 
 version=$(cat "$here/VERSION")
-case $(uname -s) in
-  Linux) os=linux ;;
-  Darwin) os=darwin ;;
-  *) die "unsupported OS $(uname -s)" ;;
-esac
 case $(uname -m) in
   x86_64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
@@ -69,21 +62,15 @@ fetch() {
   local url=${KTEST_RELEASE_URL:-https://github.com/asdf57/ktest/releases/download}/v$version/$name
   echo "ktest: downloading $url" >&2
   curl -fsSL -o "$cache/$name.tmp" "$url"
-  local got
-  if command -v sha256sum > /dev/null 2>&1; then
-    got=$(sha256sum "$cache/$name.tmp")
-  else
-    got=$(shasum -a 256 "$cache/$name.tmp") # macOS
-  fi
-  if [[ ${got%% *} != "$sum" ]]; then
+  if ! echo "$sum  $cache/$name.tmp" | sha256sum -c --quiet -; then
     rm -f "$cache/$name.tmp"
     die "checksum mismatch for $name"
   fi
   chmod +x "$cache/$name.tmp"
   mv "$cache/$name.tmp" "$cache/$name"
 }
-fetch "ktest-$version-$os-$arch"
+fetch "ktest-$version-linux-$arch"
 for agent_arch in amd64 arm64; do
   fetch "ktest-agent-$version-linux-$agent_arch"
 done
-exec "$cache/ktest-$version-$os-$arch" "$@"
+exec "$cache/ktest-$version-linux-$arch" "$@"
