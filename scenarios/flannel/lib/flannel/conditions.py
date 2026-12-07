@@ -177,7 +177,7 @@ def apply(t: Test, lab: Lab, c: Conditions, h: Harness, script: str) -> None:
     t.wait.until(lambda: node.ok("true"), timeout=600, interval=5, what=f"{node.name} answers over SSH")
     if lab.refresh_credentials:
         # Runner shells keep the SSH certificate fetched at startup (24 h); refresh it every trial.
-        t.local(lab.refresh_credentials, timeout=120, check=True)
+        t.shell(lab.refresh_credentials, timeout=120, check=True)
     PlayToggle(f"{exp}/boot_delay/play.yml").set(t, node, c.boot_delay > 0, {"boot_delay_seconds": c.boot_delay})
     decay_target = 0  # 0: the contention does not decay
     if c.lock_contention_decays:

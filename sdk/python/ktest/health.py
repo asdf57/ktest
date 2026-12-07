@@ -111,17 +111,3 @@ def ensure_healthy(t: Test, phase: str) -> list[Finding]:
         call("health.report", phase=phase, findings=[asdict(f) for f in findings])
     return findings
 
-
-def load(paths: list[str]) -> None:
-    """Import recipe files (the site's `health:` list); importing registers their recipes."""
-    import importlib.util
-    import os
-    import sys
-
-    for i, path in enumerate(paths):
-        sys.path.insert(0, os.path.dirname(path))
-        spec = importlib.util.spec_from_file_location(f"ktest_health_{i}", path)
-        if spec is None or spec.loader is None:
-            raise SystemExit(f"{path}: cannot be imported")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)

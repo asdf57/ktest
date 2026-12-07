@@ -28,6 +28,9 @@ type Site struct {
 	// Health lists Python files of health recipes (ktest.health): checked before every
 	// scenario and after a failed one, with their fixes, so a run never starts on a broken system.
 	Health []string `json:"health,omitempty"`
+	// Actions lists Python files of node actions (ktest.action): what only the site knows how
+	// to do, such as a cold boot or a reprovision, called in a test as node.<name>().
+	Actions []string `json:"actions,omitempty"`
 
 	// Path is the file the site was loaded from.
 	Path string `json:"-"`
@@ -50,11 +53,10 @@ type SSH struct {
 // NodeSpec is one node entry in the site file. With discovery on, entries
 // overlay the nodes reported by the kube API (matched by name).
 type NodeSpec struct {
-	Name        string `json:"name"`
-	Address     string `json:"address,omitempty"`
-	User        string `json:"user,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	Disruptable bool   `json:"disruptable,omitempty"`
+	Name    string `json:"name"`
+	Address string `json:"address,omitempty"`
+	User    string `json:"user,omitempty"`
+	Port    int    `json:"port,omitempty"`
 }
 
 // Guards limit what a run may disrupt.
@@ -222,6 +224,9 @@ func (s *Site) normalize(base string) error {
 	s.Results.Dir = resolvePath(base, s.Results.Dir)
 	for i, h := range s.Health {
 		s.Health[i] = resolvePath(base, h)
+	}
+	for i, a := range s.Actions {
+		s.Actions[i] = resolvePath(base, a)
 	}
 	return nil
 }

@@ -13,14 +13,13 @@ guide: how to run tests and, mostly, how to write them.
 
 ```sh
 git clone <this repo> && cd ktest
-./ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519 --disruptable beelink
+./ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519
 ./ktest doctor                   # can ktest reach the API and every node? (SSH, sudo, clock, tools)
 ./ktest run scenarios/smoke.py   # a first, harmless test
 ```
 
-`./ktest init` writes `site.yaml`, the description of your site. Nodes marked
-`--disruptable` are the only ones a test may reboot or break on purpose. With
-an Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
+`./ktest init` writes `site.yaml`, the description of your site. With an
+Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
 fills in the nodes for you (their names must match the Kubernetes node names).
 
 `./ktest` builds itself from this checkout when Go is installed; otherwise it
@@ -57,8 +56,9 @@ kubelet on a node and checks that the node recovers:
 ```python
 """Does a node recover when kubelet restarts?
 
-Restarts kubelet on one disruptable node, then checks that the node turns Ready
-again and that its pods settle, and records how long that took.
+Restarts kubelet on the node given with --set node=<name>, then checks that the node turns Ready
+again and that its pods settle, and records how long that took. The README's
+"Writing a test" section walks through this file.
 """
 
 import time
@@ -68,29 +68,32 @@ from ktest import Test, param, scenario
 
 @scenario(
     requires=["node.exec"],
-    params={"restarts": param(int, 1, doc="how many times to restart kubelet")},
+    params={
+        "node": param(str, doc="the node to restart kubelet on"),
+        "restarts": param(int, 1, doc="how many times to restart kubelet"),
+    },
 )
-def restart_kubelet(t: Test, restarts: int) -> None:
-    node = t.nodes.pick(disruptable=True)
+def restart_kubelet(t: Test, node: str, restarts: int) -> None:
+    target = t.node(node)
 
-    with t.step("node is healthy before we start", node=node):
-        t.wait.pods_settled(node, timeout="5m", check="pods settled before the restart")
+    with t.step("node is healthy before we start", node=target):
+        t.wait.pods_settled(target, timeout="5m", check="pods settled before the restart")
 
     for attempt in range(1, restarts + 1):
-        with t.step(f"restart kubelet ({attempt} of {restarts})", node=node):
+        with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
-            node.exec("systemctl restart kubelet")
+            target.exec("systemctl restart kubelet")
 
             # Raises (ending the test) if the node does not come back in time.
-            t.wait.node_ready(node, timeout="3m", check="node Ready after the restart")
+            t.wait.node_ready(target, timeout="3m", check="node Ready after the restart")
             # Pods that don't settle fail the check below, but the remaining restarts still run.
-            settled = t.wait.pods_settled(node, timeout="5m", on_timeout="return")
-            t.check("pods settled after the restart", settled, node=node)
+            settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
+            t.check("pods settled after the restart", settled, node=target)
 
-            t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=node)
+            t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=target)
 
     # Saved into the run directory when the test ends, pass or fail.
-    node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
+    target.collect("kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
 ```
 
 Piece by piece:
@@ -102,7 +105,8 @@ Piece by piece:
     `node.reboot`, `ansible.play`, `cluster.apply`). If the site can't provide
     one, the test is refused before it starts.
   - `params` are knobs you can set from the command line
-    (`--set restarts=3`), each with a type, a default and a description.
+    (`--set restarts=3`), each with a type, a description and, unless the
+    test can't run without it (`node` here), a default.
 - **`t`** is the test's handle on everything: the nodes, the cluster, waiting,
   checks, and the results.
 - **Steps** (`with t.step(...)`) split the test into named phases. They show
@@ -118,8 +122,8 @@ follow it too.
 ### Run it
 
 ```sh
-./ktest run scenarios/examples/restart_kubelet.py --dry-run         # shows what it would change; changes nothing
-./ktest run scenarios/examples/restart_kubelet.py --set restarts=2
+./ktest run scenarios/examples/restart_kubelet.py --set node=beelink --dry-run         # shows what it would change; changes nothing
+./ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
 ./ktest describe scenarios/examples/restart_kubelet.py              # its docstring, requirements and params
 ```
 
@@ -138,14 +142,16 @@ if t.dry_run:
 ### Talking to nodes
 
 ```python
-node = t.nodes.pick(disruptable=True)    # or t.nodes.get("beelink"); `for node in t.nodes:` loops over all
+node = t.node("beelink")                # `for node in t.nodes:` loops over all; t.nodes[0] is the first
 result = node.read("cat /proc/loadavg") # only reads; runs even in --dry-run
 node.exec("systemctl restart kubelet")  # changes the node; skipped in --dry-run; raises if it fails
 node.exec("touch /run/marker", undo="rm -f /run/marker")   # undone when the test ends
+t.shell("./tools/flip-switch-port.sh 12", check=True)       # runs here, on the machine running ktest
 ```
 
-`read` and `exec` both return a result with `.ok`, `.rc`, `.stdout` and
-`.stderr`. Commands run with sudo unless you pass `sudo=False`.
+`read`, `exec` and `t.shell` all return a result with `.ok`, `.rc`, `.stdout` and
+`.stderr`. Node commands run with sudo unless you pass `sudo=False`; `t.shell`
+is skipped in `--dry-run` unless you pass `readonly=True`.
 
 An undo is written to the journal *before* its change runs, so a crash in
 between still gets cleaned up. That means an undo must also succeed when
@@ -247,13 +253,64 @@ t.wait.node_ready(node, boot_id=boot.new_boot_id)
 ```
 
 A reboot counts only if the node's boot ID changed; ktest never assumes it
-happened. Only nodes marked `disruptable: true` in the site file can be
-rebooted, and ktest asks on the terminal first unless you pass `--yes`.
+happened. ktest asks on the terminal first unless you pass `--yes`, and reboots
+at most `guards.max_disrupted` nodes at a time (1 unless the site file says
+otherwise).
 
 How the reboot is done is up to the site. The default is SSH; `site.yaml` can
 use an Ansible play or your own script instead
 (`backends: {node.reboot: {exec: {command: ./my-reboot.sh}}}`). Tests don't
 change either way.
+
+### Site actions: what only your site knows how to do
+
+Some things depend entirely on the site: a cold boot goes through the BMC, a
+reprovision through your PXE or cloud API, a "reboot the OS only" through
+kexec. Write each one once, as a Python function in a file the site file lists
+under `actions:`, and call it in any test as a method of the node:
+
+```python
+# site/actions.py                    (site.yaml: actions: [site/actions.py])
+from ktest import Node, Test, action
+
+
+@action(reboots=True)
+def cold_boot(t: Test, node: Node) -> None:
+    bmc = node.hostvars["bmc_address"]          # from the Ansible inventory
+    t.shell(f"ipmitool -I lanplus -H {bmc} -U admin -E chassis power cycle", check=True)
+
+
+@action(reboots=True, timeout="45m")
+def reprovision(t: Test, node: Node, image: str = "stable") -> None:
+    t.ansible.play("plays/reprovision.yml", limit=node, vars={"image": image})
+
+
+@action
+def firmware_version(t: Test, node: Node) -> str:
+    return node.read("cat /sys/class/dmi/id/bios_version", check=True).stdout.strip()
+```
+
+```python
+# in a test
+boot = node.cold_boot()                      # back with a new boot ID, like node.reboot()
+t.wait.node_ready(node, boot_id=boot.new_boot_id)
+node.reprovision(image="canary")
+t.log(node.firmware_version())
+t.nodes.filter_by_group("k8s_workers").run(lambda n: n.firmware_version())
+```
+
+- An action is `fn(t, node, ...)`: anything after `node` is the method's own
+  arguments. It can do whatever a test can: `t.shell` to run a command here,
+  on the machine running ktest, `node.exec`, `t.ansible.play`, `t.k8s`.
+- With `reboots=True` the action only has to *start* the reboot. ktest does
+  the rest exactly as for `node.reboot()`: the guards and the confirmation
+  before, the boot ID noted, observations carried into the next boot, and the
+  wait (up to `timeout`, default 15m) for the node to answer with a new boot
+  ID. The method returns that `Boot`. If the action raises, the reboot is
+  called off and the error is raised in the test.
+- Calling an action the site doesn't have fails with the list of the ones it
+  does. A test that needs one can say so in its docstring; health recipes can
+  use actions too (a fix that cold-boots a hung node).
 
 ### Running Ansible plays
 

@@ -2,10 +2,10 @@
 (xtables lock, CNI/iptables processes, pressure, kube-proxy), the journal
 helper and the boot timeline. Non-disruptive; good for checking a new site."""
 
-from ktest import Test, param, scenario
+from ktest import JSON, Test, param, scenario
 
 
-def deployment(name: str, node: str, replicas: int) -> dict:
+def deployment(name: str, node: str, replicas: int) -> JSON:
     return {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
@@ -25,12 +25,9 @@ def deployment(name: str, node: str, replicas: int) -> dict:
     }
 
 
-@scenario(requires=["node.exec", "cluster.apply"], params={"pods": param(int, 20), "node": param(str, "")})
+@scenario(requires=["node.exec", "cluster.apply"], params={"pods": param(int, 20), "node": param(str, doc="the node to observe")})
 def observe_pods(t: Test, pods: int, node: str) -> None:
-    if node:
-        target = t.nodes.get(node)
-    else:
-        target = t.nodes.pick(disruptable=True)
+    target = t.node(node)
     with t.observe(target, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
         with t.step("pods up", node=target):
             # Only one pod per node can bind a hostPort; the rest stay Pending, the first one exercises portmap.

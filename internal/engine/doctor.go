@@ -70,15 +70,11 @@ func Doctor(ctx context.Context, sitePath string, out io.Writer) (int, error) {
 	code := 0
 	table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	defer table.Flush()
-	fmt.Fprintln(table, "NODE\tADDRESS\tSSH\tSUDO\tSKEW\tDISRUPTABLE\tKERNEL / MISSING TOOLS")
+	fmt.Fprintln(table, "NODE\tADDRESS\tSSH\tSUDO\tSKEW\tKERNEL / MISSING TOOLS")
 	for _, rep := range reports {
 		addr := rep.node.Address
 		if rep.node.User != "" {
 			addr = rep.node.User + "@" + addr
-		}
-		disrupt := "no"
-		if rep.node.Disruptable {
-			disrupt = "yes"
 		}
 		if rep.err != nil {
 			code = 1
@@ -89,7 +85,7 @@ func Doctor(ctx context.Context, sitePath string, out io.Writer) (int, error) {
 		if len(rep.missing) > 0 {
 			missing = " / missing: " + strings.Join(rep.missing, " ")
 		}
-		fmt.Fprintf(table, "%s\t%s\tok\t%s\t%.1fs\t%s\t%s%s\n", rep.node.Name, addr, rep.sudo, rep.skew, disrupt, rep.kernel, missing)
+		fmt.Fprintf(table, "%s\t%s\tok\t%s\t%.1fs\t%s%s\n", rep.node.Name, addr, rep.sudo, rep.skew, rep.kernel, missing)
 		if rep.sudo == "FAIL" {
 			code = 1
 		}

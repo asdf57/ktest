@@ -31,6 +31,8 @@ func (r *run) methods() map[string]handler {
 		"node.exec":         r.rpcExec,
 		"node.boot_id":      r.rpcBootID,
 		"node.reboot":       r.rpcReboot,
+		"node.reboot.begin": r.rpcRebootBegin,
+		"node.reboot.end":   r.rpcRebootEnd,
 		"k8s.apply":         r.rpcApply,
 		"k8s.get":           r.rpcGet,
 		"k8s.list":          r.rpcList,
@@ -62,6 +64,7 @@ func (r *run) rpcInfo(ctx context.Context, _ json.RawMessage) (any, error) {
 		"run_label": r.label,
 		"vars":      r.site.Vars,
 		"health":    r.site.Health,
+		"actions":   r.site.Actions,
 		"run_dir":   r.dir,
 		"scenario":  r.meta.Name,
 		"params":    r.params,
@@ -270,12 +273,9 @@ func (r *run) confirm(capability, node string) error {
 	return nil
 }
 
-// disrupt marks a node as disrupted, enforcing disruptable and max_disrupted.
+// disrupt marks a node as disrupted, enforcing max_disrupted.
 // The node counts as disrupted until a wait.node_ready on it succeeds.
 func (r *run) disrupt(n site.Node, capability string) error {
-	if !n.Disruptable {
-		return guardError("node %s is not disruptable: set disruptable: true for it in the site file", n.Name)
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.disrupted[n.Name] && len(r.disrupted) >= r.site.Guards.MaxDisrupted {
@@ -285,66 +285,43 @@ func (r *run) disrupt(n site.Node, capability string) error {
 	return nil
 }
 
-func (r *run) rpcReboot(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p struct {
-		Node    string `json:"node"`
-		Timeout any    `json:"timeout"`
-	}
-	if err := decode(raw, &p); err != nil {
-		return nil, err
-	}
-	n, err := r.node(p.Node)
-	if err != nil {
-		return nil, err
-	}
-	timeout, err := durationOr(p.Timeout, 15*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-	if r.dryRun {
-		if !n.Disruptable {
-			return nil, guardError("node %s is not disruptable: set disruptable: true for it in the site file", n.Name)
-		}
-		r.log.printf("DRY RUN reboot %s via %s", n.Name, r.site.Backends["node.reboot"].Name)
-		return map[string]any{"dry_run": true}, nil
-	}
-	if err := r.confirm("node.reboot", n.Name); err != nil {
-		return nil, err
-	}
-	if err := r.disrupt(n, "node.reboot"); err != nil {
-		return nil, err
-	}
-	return r.reboot(ctx, n, timeout)
+// pendingReboot is a reboot between its start and the new boot ID: the boot ID
+// before it and the observations paused for it.
+type pendingReboot struct {
+	via       string
+	old       string
+	requested time.Time
+	deadline  time.Time
+	paused    []*observation
 }
 
-// reboot issues a reboot through the configured backend and succeeds only when
-// the node answers with a different boot ID.
-func (r *run) reboot(ctx context.Context, n site.Node, timeout time.Duration) (any, error) {
+type rebootParams struct {
+	Node    string `json:"node"`
+	Timeout any    `json:"timeout"`
+	Via     string `json:"via"`   // node.reboot.begin: the site action that issues the reboot
+	Error   string `json:"error"` // node.reboot.end: the action failed; give up on the reboot
+}
+
+// rpcReboot reboots through the site's node.reboot backend.
+func (r *run) rpcReboot(ctx context.Context, raw json.RawMessage) (any, error) {
 	backend := r.site.Backends["node.reboot"]
-	idCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	old, err := r.ssh.BootID(idCtx, n)
-	cancel()
-	if err != nil {
-		return nil, fmt.Errorf("reading boot ID before the reboot: %w", err)
+	n, pending, dry, err := r.startReboot(ctx, raw, backend.Name)
+	if err != nil || dry != nil {
+		return dry, err
 	}
-	requested := time.Now()
-	r.log.printf("rebooting %s via %s (boot_id %s)", n.Name, backend.Name, old)
-	r.results.Event("engine", "reboot.requested", n.Name, map[string]any{"backend": backend.Name, "boot_id": old})
-	deadline := time.Now().Add(timeout)
-	paused := r.beforeReboot(ctx, n)
 	switch backend.Name {
 	case "ssh":
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
 		err = r.ssh.IssueReboot(cctx, n)
 		cancel()
 	case "ansible":
-		cctx, cancel := context.WithDeadline(ctx, deadline)
+		cctx, cancel := context.WithDeadline(ctx, pending.deadline)
 		err = r.ansible.Play(cctx, backend.Ansible.Play, n.Name, backend.Ansible.Vars, nil)
 		cancel()
 	case "exec":
-		cctx, cancel := context.WithDeadline(ctx, deadline)
+		cctx, cancel := context.WithDeadline(ctx, pending.deadline)
 		var res localResult
-		res, err = r.localRun(cctx, backend.Exec.Command, map[string]string{"KTEST_NODE": n.Name, "KTEST_NODE_ADDRESS": n.Address, "KTEST_BOOT_ID": old}, true)
+		res, err = r.localRun(cctx, backend.Exec.Command, map[string]string{"KTEST_NODE": n.Name, "KTEST_NODE_ADDRESS": n.Address, "KTEST_BOOT_ID": pending.old}, true)
 		cancel()
 		if err == nil && res.RC != 0 {
 			err = fmt.Errorf("rc=%d", res.RC)
@@ -353,18 +330,115 @@ func (r *run) reboot(ctx context.Context, n site.Node, timeout time.Duration) (a
 		err = fmt.Errorf("unknown node.reboot backend %q", backend.Name)
 	}
 	if err != nil {
+		r.abandonReboot(ctx, n, pending, err.Error())
 		return nil, fmt.Errorf("reboot of %s via %s: %w", n.Name, backend.Name, err)
 	}
+	return r.awaitReboot(ctx, n, pending)
+}
+
+// rpcRebootBegin starts a reboot that a site action issues (ktest.action(reboots=True)):
+// the guards pass, the boot ID is noted and observations are handed to the next boot.
+// node.reboot.end then waits for the new boot ID.
+func (r *run) rpcRebootBegin(ctx context.Context, raw json.RawMessage) (any, error) {
+	n, pending, dry, err := r.startReboot(ctx, raw, "")
+	if err != nil || dry != nil {
+		return dry, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reboots[n.Name] != nil {
+		return nil, &RPCError{Code: codeParams, Message: fmt.Sprintf("a reboot of %s is already in progress", n.Name)}
+	}
+	r.reboots[n.Name] = pending
+	return map[string]any{"boot_id": pending.old}, nil
+}
+
+func (r *run) rpcRebootEnd(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p rebootParams
+	if err := decode(raw, &p); err != nil {
+		return nil, err
+	}
+	if r.dryRun {
+		return map[string]any{"dry_run": true}, nil
+	}
+	n, err := r.node(p.Node)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	pending := r.reboots[n.Name]
+	delete(r.reboots, n.Name)
+	r.mu.Unlock()
+	if pending == nil {
+		return nil, &RPCError{Code: codeParams, Message: fmt.Sprintf("no reboot of %s was begun", n.Name)}
+	}
+	if p.Error != "" {
+		r.abandonReboot(ctx, n, pending, p.Error)
+		return nil, nil
+	}
+	return r.awaitReboot(ctx, n, pending)
+}
+
+// startReboot checks the guards, notes the boot ID and pauses observations of the node.
+// In --dry-run it returns only the dry-run result.
+func (r *run) startReboot(ctx context.Context, raw json.RawMessage, backend string) (site.Node, *pendingReboot, any, error) {
+	var p rebootParams
+	if err := decode(raw, &p); err != nil {
+		return site.Node{}, nil, nil, err
+	}
+	n, err := r.node(p.Node)
+	if err != nil {
+		return n, nil, nil, err
+	}
+	timeout, err := durationOr(p.Timeout, 15*time.Minute)
+	if err != nil {
+		return n, nil, nil, err
+	}
+	via := backend
+	if p.Via != "" {
+		via = "action " + p.Via
+	}
+	if r.dryRun {
+		r.log.printf("DRY RUN reboot %s via %s", n.Name, via)
+		return n, nil, map[string]any{"dry_run": true}, nil
+	}
+	if err := r.confirm("node.reboot", n.Name); err != nil {
+		return n, nil, nil, err
+	}
+	if err := r.disrupt(n, "node.reboot"); err != nil {
+		return n, nil, nil, err
+	}
+	idCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	old, err := r.ssh.BootID(idCtx, n)
+	cancel()
+	if err != nil {
+		return n, nil, nil, fmt.Errorf("reading boot ID before the reboot: %w", err)
+	}
+	pending := &pendingReboot{via: via, old: old, requested: time.Now(), deadline: time.Now().Add(timeout)}
+	r.log.printf("rebooting %s via %s (boot_id %s)", n.Name, via, old)
+	r.results.Event("engine", "reboot.requested", n.Name, map[string]any{"backend": via, "boot_id": old})
+	pending.paused = r.beforeReboot(ctx, n)
+	return n, pending, nil, nil
+}
+
+// abandonReboot is the end of a reboot that was never issued: observations continue in this boot.
+func (r *run) abandonReboot(ctx context.Context, n site.Node, pending *pendingReboot, reason string) {
+	r.results.Event("engine", "reboot.failed", n.Name, map[string]any{"backend": pending.via, "error": truncate(reason, 300)})
+	r.afterReboot(ctx, n, pending.paused)
+}
+
+// awaitReboot succeeds only when the node answers with a different boot ID.
+func (r *run) awaitReboot(ctx context.Context, n site.Node, pending *pendingReboot) (any, error) {
 	issued := time.Now().UTC()
 	r.results.Event("engine", "reboot.issued", n.Name, nil)
 	var down time.Time
 	first := true
 	for {
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("reboot of %s: boot ID still %s after %s (down seen: %v)", n.Name, old, timeout, !down.IsZero())
+		if time.Now().After(pending.deadline) {
+			return nil, fmt.Errorf("reboot of %s: boot ID still %s after %s (down seen: %v)", n.Name, pending.old, pending.deadline.Sub(pending.requested).Round(time.Second), !down.IsZero())
 		}
-		// Check before sleeping: an exec or ansible backend returns once the node is back, and the
-		// clock of "N s after the reboot" starts when the new boot ID is first seen.
+		// Check before sleeping: an exec, ansible or action backend returns once the node is back, and
+		// the clock of "N s after the reboot" starts when the new boot ID is first seen.
 		if !first {
 			select {
 			case <-ctx.Done():
@@ -384,14 +458,14 @@ func (r *run) reboot(ctx context.Context, n site.Node, timeout time.Duration) (a
 			}
 			continue
 		}
-		if id != old {
+		if id != pending.old {
 			up := time.Now().UTC()
 			r.results.Event("engine", "node.booted", n.Name, map[string]any{"boot_id": id})
-			r.log.printf("%s is back with boot_id %s, %.0fs after the reboot was requested", n.Name, id, up.Sub(requested).Seconds())
-			r.afterReboot(ctx, n, paused)
+			r.log.printf("%s is back with boot_id %s, %.0fs after the reboot was requested", n.Name, id, up.Sub(pending.requested).Seconds())
+			r.afterReboot(ctx, n, pending.paused)
 			return map[string]any{
 				"node":        n.Name,
-				"old_boot_id": old,
+				"old_boot_id": pending.old,
 				"new_boot_id": id,
 				"issued_at":   issued,
 				"down_at":     nullTime(down),

@@ -153,7 +153,7 @@ ssh:
 discover: true           # nodes from the kube API: name + InternalIP (default)
 nodes:                   # optional overrides by name
   - name: beelink
-    disruptable: true
+    address: 10.1.1.28
 ```
 
 Full form:
@@ -166,17 +166,13 @@ nodes:
   - name: beelink
     address: 10.1.1.28          # SSH address; default = InternalIP
     user: root                  # overrides ssh.user
-    disruptable: true           # may be rebooted/chaos'd
-  - name: zima
-    disruptable: false
 # `ktest init --from-ansible-inventory FILE [--group G]` writes these entries from an inventory.
 guards:
   max_disrupted: 1              # nodes disrupted at the same time
-  require_confirm: [node.reboot, node.power_cycle, node.chaos]   # unless --yes
+  require_confirm: [node.reboot]   # unless --yes; site actions with reboots=True count as node.reboot
 backends:                       # capability -> backend; omitted = default
   node.reboot: ssh              # default: ssh `systemctl reboot` + boot-ID check
   # node.reboot: { ansible: { play: plays/reboot.yml, vars: { reboot_reason: ktest } } }
-  # node.power_cycle: { ipmi: { host: "{{node}}-bmc", user: admin, password_file: ... } }
 ansible:
   inventory: /homelab/inventory/inventory.yaml   # also node groups/vars: node.groups, .hostvars, .groupvars
   project_dir: /homelab         # plays are resolved relative to this
@@ -184,6 +180,8 @@ results:
   dir: ./runs
 health:                         # health recipe files (ktest.health), see §13.1
   - health.py
+actions:                        # site action files (ktest.action): node.cold_boot(), node.reprovision(), ...
+  - actions.py
 # planned: agent: {image, delivery}, results.prometheus_remote_write
 ```
 
@@ -201,8 +199,9 @@ tools present (iptables/nft/tc/bpftool/conntrack), agent delivery.
 | Concept        | Meaning |
 |----------------|---------|
 | **Scenario**   | A Python function decorated with `@scenario`; declares params, requirements, preconditions. |
-| **Capability** | An abstract ability: `node.exec`, `node.copy`, `node.reboot`, `node.power_cycle`, `node.drain`, `node.chaos`, `cluster.apply`, `cluster.exec_pod`, `ansible.play`. |
-| **Backend**    | Implements capabilities: `ssh`, `ansible`, `k8s`, `local`, `ipmi`/`redfish`, `exec:` plugin. |
+| **Capability** | An abstract ability: `node.exec`, `node.copy`, `node.reboot`, `node.drain`, `node.chaos`, `cluster.apply`, `cluster.exec_pod`, `ansible.play`. |
+| **Backend**    | Implements capabilities: `ssh`, `ansible`, `k8s`, `local`, `exec:` plugin. |
+| **Site action** | What only the site knows how to do to a node (cold boot through the BMC, reprovision, kexec): a Python `fn(t, node, ...)` in the site's `actions:` files, called as `node.<name>(...)`. With `reboots=True` it gets the `node.reboot` contract: guards, boot ID before, observations carried over, fails unless the boot ID changed. |
 | **Callable**   | Anything a test invokes: capability calls, an Ansible play, a load job, a chaos action, an exec plugin. Mutating callables register an undo. |
 | **Observer**   | Background data source for a time window: agent samplers, k8s watches, metric scrapes, journal tails. Writes timeline events and series. |
 | **Probe**      | A point-in-time read: "dump tc on node X", "FDB of flannel.1", "iptables-save line count". |
@@ -249,7 +248,7 @@ from ktest import scenario, param
     },
 )
 def reboot_recovery(t, hostport_pods, contention_loops):
-    node = t.nodes.pick(disruptable=True)
+    node = t.node(params.node)
     t.wait.pods_settled(node)                 # preconditions are plain waits at the start
     t.load.pods(node=node, count=80, hostports_per_pod=4, with_hostports=hostport_pods)
 
@@ -296,7 +295,7 @@ def density(t, pods_per_node, qps):
 ```python
 @scenario(requires=["node.exec"], params={"services": param([1000, 10000, 25000])})
 def iptables_contention(t, services):
-    node = t.nodes.pick(disruptable=True)
+    node = t.node(params.node)
     t.load.services(count=services, endpoints_on=t.nodes.others(node))  # endpoints elsewhere, like the p23b lab fix
     t.wait.kube_proxy_programmed(node)
     with t.observe(node, "xtables_lock", "kube_proxy_sync", "cni_exec"):
@@ -331,9 +330,11 @@ condition names, the chaos list, the lab's plays and load, the end-state line.
 ### 6.6 What the SDK exposes
 
 ```
-t.nodes          pick(), all(), others(), by label/role
+t.nodes          [i], all(), others(), run(fn) on all at once, filter_by_group(g) (Ansible inventory)
 t.node(n)        exec(cmd, undo=cmd) (skipped in --dry-run) / read(cmd) (read-only, always runs) /
-                 boot_id() / reboot() / collect(name, cmd) ; later: copy() / power_cycle() / drain()
+                 boot_id() / reboot() / collect(name, cmd) / hostvars, groupvars, groups /
+                 <site action>(...): cold_boot(), reprovision(), ... from the site's `actions:` files
+t.shell(cmd)     a command on the runner (skipped in --dry-run unless readonly)
 t.k8s            apply(manifest|template, vars) / delete / get / wait_for(condition)
 t.ansible        play(path, limit, vars, undo_vars|undo_play)
 t.mesh           deploy(), matrix(), throughput(), long_running(probe) -> loss over time
@@ -359,7 +360,6 @@ Every mutating call returns a handle and registers its undo in the engine;
 | `node.exec`       | ssh             | `become` from site; mutating allowed |
 | `node.copy`       | ssh (sftp)      | used for agent delivery |
 | `node.reboot`     | ssh             | records `boot_id`, issues reboot, waits for SSH, **fails unless boot_id changed**; returns a boot handle with the timeline |
-| `node.power_cycle`| none            | ipmi/redfish/exec plugin; same boot-ID contract |
 | `node.drain`      | k8s             | cordon + eviction; undo = uncordon |
 | `node.chaos`      | agent           | actions scheduled at a node uptime via the agent's host-unit mode |
 | `cluster.apply`   | k8s             | server-side apply, labelled `ktest.io/run=<id>`; undo = delete by label |
@@ -381,7 +381,8 @@ type Rebooter interface {
 **Exec plugins** add backends, probes or chaos actions in any language: an
 executable in `plugins/` that reads one JSON request on stdin and writes JSON
 lines (events, result) on stdout. Declared in the site:
-`node.power_cycle: { exec: { path: plugins/pikvm-off.sh } }`.
+`node.reboot: { exec: { command: plugins/pikvm-cycle.sh } }`. Power cycles,
+reprovisioning and other site-specific operations are site actions (§5).
 
 **Ansible as a callable.** `t.ansible.play(path, limit, vars, undo_vars=...)`
 runs the play; when it succeeds, the engine journals the undo (`same play +
@@ -483,7 +484,7 @@ Flannel boot window ktest needs to see.
 - **reboot-recovery**: per-node timeline (boot -> kubelet -> runtime ->
   CNI ready -> kube-proxy first sync -> node Ready -> all pods Running),
   stuck Terminating, CrashLoopBackOff during boot, leaks after.
-- **rolling-reboot**: every disruptable node, one at a time (guards), with
+- **rolling-reboot**: every node, one at a time (guards), with
   continuous-probe; SLO on per-node recovery and cluster-wide availability.
 - **drain**: PDB respect, eviction time, uncordon.
 - **component restarts**: kubelet, containerd, CNI pod, kube-proxy pod;
@@ -564,8 +565,8 @@ pack is a Go package plus optional Python check helpers.
   exit path. If the runner dies, `ktest recover runs/<id>` replays the
   pending undos. Resources applied to the cluster carry `ktest.io/run=<id>`;
   `ktest recover --sweep-labels` deletes stragglers.
-- **Guards**: only `disruptable: true` nodes may be rebooted/chaos'd;
-  `max_disrupted` limits concurrent disruption; destructive capabilities
+- **Guards**: `max_disrupted` limits concurrent disruption (reboots, through
+  the backend or a site action, until the node is Ready again); destructive capabilities
   prompt unless `--yes`; `--dry-run` prints the plan (callables + undos)
   without acting.
 - **Preconditions** (`cluster_settled`, `nodes_ready`, `kube_proxy_programmed`)

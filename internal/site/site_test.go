@@ -22,7 +22,6 @@ kubeconfig: kube.yaml
 ssh: {user: keiichi, identity: ~/.ssh/id_ed25519, become: sudo}
 nodes:
   - name: beelink
-    disruptable: true
   - name: zima
     address: 10.0.0.9
     user: root
@@ -55,10 +54,10 @@ backends:
 	for _, n := range nodes {
 		byName[n.Name] = n
 	}
-	if b := byName["beelink"]; b.Address != "10.0.0.8" || !b.Disruptable || b.User != "keiichi" || !b.InCluster {
+	if b := byName["beelink"]; b.Address != "10.0.0.8" || b.User != "keiichi" || !b.InCluster {
 		t.Errorf("beelink: %+v", b)
 	}
-	if z := byName["zima"]; z.Address != "10.0.0.9" || z.User != "root" || z.Disruptable {
+	if z := byName["zima"]; z.Address != "10.0.0.9" || z.User != "root" {
 		t.Errorf("zima: %+v", z)
 	}
 	if o := byName["outside"]; o.InCluster {
@@ -97,7 +96,7 @@ func TestLoadRejects(t *testing.T) {
 }
 
 func TestRenderRoundTrips(t *testing.T) {
-	data, err := Render(InitOptions{Kubeconfig: "/k", User: "u", Identity: "/id", Disruptable: []string{"beelink"}})
+	data, err := Render(InitOptions{Kubeconfig: "/k", User: "u", Identity: "/id"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +104,7 @@ func TestRenderRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rendered site does not load: %v\n%s", err, data)
 	}
-	if spec, ok := s.Spec("beelink"); !ok || !spec.Disruptable || s.SSH.User != "u" || s.SSH.Become != "sudo" {
+	if s.SSH.User != "u" || s.SSH.Become != "sudo" {
 		t.Fatalf("round trip lost data: %+v\n%s", s, data)
 	}
 }

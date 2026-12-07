@@ -1,5 +1,5 @@
 # Python side of ktest: the SDK (standard library only) and the scenarios.
-# Type checking: `make typecheck` (ty).
+# Type checking: `make typecheck` (ty, through uv); warnings fail it too.
 [project]
 name = "ktest"
 version = "0.1.0"
@@ -11,3 +11,6 @@ extra-paths = ["sdk/python", "scenarios/flannel/lib"]
 
 [tool.ty.src]
 include = ["sdk/python", "scenarios"]
+
+[tool.ty.terminal]
+error-on-warning = true

@@ -10,12 +10,12 @@ directions:
 - each node reaches the pod on the other node.
 """
 
-from ktest import Test, param, scenario
+from ktest import JSON, Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
 
 
-def pause_pod(namespace: str, name: str, node: str) -> dict:
+def pause_pod(namespace: str, name: str, node: str) -> JSON:
     return {
         "apiVersion": "v1",
         "kind": "Pod",

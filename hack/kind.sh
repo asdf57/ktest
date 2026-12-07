@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hack/kind.sh up|down: a throwaway kind cluster for trying ktest locally.
 # up: creates the cluster (1 control plane + 1 worker), runs sshd in every node
-# container with a throwaway key, and writes .cache/kind/site.yaml (worker disruptable).
+# container with a throwaway key, and writes .cache/kind/site.yaml.
 # Rebooting a kind node is not meaningful; use it for everything else.
 set -euo pipefail
 
@@ -43,15 +43,13 @@ ssh:
   known_hosts: known_hosts
   strict_host_keys: false     # throwaway containers get new host keys
 discover: true
-nodes:
-  - name: $name-worker
-    disruptable: true
 results:
   dir: runs
 SITE
   echo
   echo "ready: ./ktest doctor --site $dir/site.yaml"
   echo "       ./ktest run scenarios/smoke.py --site $dir/site.yaml"
+  echo "       ./ktest run scenarios/examples/restart_kubelet.py --site $dir/site.yaml --set node=$name-worker"
 }
 
 case ${1:-} in

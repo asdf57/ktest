@@ -56,7 +56,33 @@ def fake_reboot(t):
         t.check("max_disrupted refuses a second node", False)
     except GuardRefused as e:
         t.check("max_disrupted refuses a second node", "max_disrupted" in str(e))
+    cold = a.power_cycle()
+    t.check("a reboot action waits for the new boot", cold.old_boot_id == boot.new_boot_id and cold.new_boot_id == "boot-cold", evidence=cold.raw)
+    t.check("an action returns its value", a.name_with("-x") == "a-x")
+    try:
+        a.unreachable_bmc()
+        t.check("a failed reboot action raises", False)
+    except RuntimeError:
+        t.check("a failed reboot action raises", True)
     a.collect("hello.txt", "echo hello")
+`
+
+// siteActions are what a site writes in its actions: files. power_cycle does from the runner
+// what a BMC would: the node goes away and comes back with a new boot ID.
+const siteActions = `
+from ktest import Node, Test, action
+
+@action(reboots=True, timeout="60s")
+def power_cycle(t: Test, node: Node) -> None:
+    t.shell("touch $KTEST_FAKE_NODE/down; (sleep 2; echo boot-cold > $KTEST_FAKE_NODE/boot_id; rm -f $KTEST_FAKE_NODE/down) > /dev/null 2>&1 &", check=True)
+
+@action
+def name_with(t: Test, node: Node, suffix: str) -> str:
+    return node.name + suffix
+
+@action(reboots=True)
+def unreachable_bmc(t: Test, node: Node) -> None:
+    raise RuntimeError("BMC unreachable")
 `
 
 func TestRunRebootEndToEnd(t *testing.T) {
@@ -83,7 +109,8 @@ func TestRunRebootEndToEnd(t *testing.T) {
 	t.Setenv("KTEST_HOME", repo)
 
 	sitePath := filepath.Join(dir, "site.yaml")
-	os.WriteFile(sitePath, []byte("kubeconfig: unused\nnodes: [{name: a, address: a, disruptable: true}, {name: b, address: b, disruptable: true}]\n"), 0o644)
+	os.WriteFile(sitePath, []byte("kubeconfig: unused\nactions: [actions.py]\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "actions.py"), []byte(siteActions), 0o644)
 	s, err := site.Load(sitePath)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +145,7 @@ func TestRunRebootEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(data, &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.Status != statusPassed || len(v.Checks) != 3 || v.UndoLeft != 0 {
+	if v.Status != statusPassed || len(v.Checks) != 6 || v.UndoLeft != 0 {
 		t.Fatalf("verdicts %+v\n%s", v, out.String())
 	}
 	if _, err := os.Stat(filepath.Join(state, "marker")); !os.IsNotExist(err) {
@@ -128,7 +155,7 @@ func TestRunRebootEndToEnd(t *testing.T) {
 		t.Errorf("collector output %q", got)
 	}
 	timeline, _ := os.ReadFile(filepath.Join(runDir, "timeline.jsonl"))
-	for _, event := range []string{"reboot.issued", "node.unreachable", "node.booted"} {
+	for _, event := range []string{"reboot.issued", "node.unreachable", "node.booted", "reboot.failed"} {
 		if !strings.Contains(string(timeline), `"name":"`+event+`"`) {
 			t.Errorf("timeline has no %s event", event)
 		}

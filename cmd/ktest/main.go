@@ -174,7 +174,6 @@ func initSite(fs *flag.FlagSet, args []string) (int, error) {
 	fs.StringVar(&opts.Certificate, "certificate", "", "SSH certificate")
 	fs.StringVar(&opts.ProxyJump, "proxy-jump", "", "SSH jump host")
 	fs.StringVar(&opts.Become, "become", "sudo", "sudo or none")
-	disruptable := fs.String("disruptable", "", "comma-separated nodes that may be rebooted")
 	fs.StringVar(&opts.Inventory, "from-ansible-inventory", "", "take node addresses/users from this Ansible inventory")
 	fs.StringVar(&opts.Group, "group", "", "inventory group to import (default all)")
 	fs.StringVar(&opts.ProjectDir, "ansible-project-dir", "", "base dir for ansible.play paths")
@@ -187,9 +186,6 @@ func initSite(fs *flag.FlagSet, args []string) (int, error) {
 	}
 	if opts.Inventory != "" && opts.ProjectDir == "" {
 		opts.ProjectDir = "."
-	}
-	if *disruptable != "" {
-		opts.Disruptable = strings.Split(*disruptable, ",")
 	}
 	if opts.Become != "sudo" && opts.Become != "none" {
 		return 2, errors.New("init: --become must be sudo or none")

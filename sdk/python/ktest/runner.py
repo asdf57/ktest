@@ -41,6 +41,17 @@ def load(path: str) -> _scenario.Scenario:
     return found
 
 
+def import_site_files(prefix: str, paths: list[str]) -> None:
+    """Import the site's Python files (`actions:`, `health:`); importing registers what they define."""
+    for i, path in enumerate(paths):
+        sys.path.insert(0, os.path.dirname(path))
+        spec = importlib.util.spec_from_file_location(f"{prefix}_{i}", path)
+        if spec is None or spec.loader is None:
+            raise SystemExit(f"{path}: cannot be imported")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[0] not in ("describe", "run"):
         raise SystemExit("usage: python3 -m ktest.runner describe|run <scenario.py>")
@@ -51,7 +62,8 @@ def main(argv: list[str]) -> int:
         return 0
     info = call("run.info")
     t = Test(info)
-    health.load(info.get("health") or [])
+    import_site_files("ktest_actions", info.get("actions") or [])
+    import_site_files("ktest_health", info.get("health") or [])
     try:
         before = health.ensure_healthy(t, "before")
         broken = [f for f in before if not f.fixed]

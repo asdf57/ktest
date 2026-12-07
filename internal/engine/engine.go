@@ -63,6 +63,7 @@ type run struct {
 
 	mu           sync.Mutex
 	disrupted    map[string]bool
+	reboots      map[string]*pendingReboot // begun by a site action, not yet ended
 	confirmed    map[string]bool
 	collectors   []collector
 	observations []*observation
@@ -148,6 +149,7 @@ func runScenario(ctx context.Context, env *Env, scenario string, meta Meta, para
 		dryRun:    opts.DryRun,
 		yes:       opts.Yes,
 		disrupted: map[string]bool{},
+		reboots:   map[string]*pendingReboot{},
 		confirmed: map[string]bool{},
 		agentUndo: map[string]bool{},
 	}

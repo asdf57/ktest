@@ -2,13 +2,13 @@ import threading
 import unittest
 from unittest import mock
 
-from ktest._api import Nodes
+from ktest._api import Nodes, Test, _actions, action
 
 NODES = [
-    {"name": "cp1", "address": "10.0.0.1", "disruptable": False, "in_cluster": True},
-    {"name": "w1", "address": "10.0.0.3", "disruptable": True, "in_cluster": True},
-    {"name": "cp2", "address": "10.0.0.2", "disruptable": False, "in_cluster": True},
-    {"name": "extra", "address": "10.0.0.9", "disruptable": False, "in_cluster": False},  # not in the inventory
+    {"name": "cp1", "address": "10.0.0.1", "in_cluster": True},
+    {"name": "w1", "address": "10.0.0.3", "in_cluster": True},
+    {"name": "cp2", "address": "10.0.0.2", "in_cluster": True},
+    {"name": "extra", "address": "10.0.0.9", "in_cluster": False},  # not in the inventory
 ]
 # What inventory.get returns (internal/backend/ansible/testdata, trimmed).
 INVENTORY = {
@@ -32,7 +32,8 @@ class NodesTest(unittest.TestCase):
         patcher = mock.patch("ktest._api.call", side_effect=fake)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.nodes = Nodes()
+        self.test = Test({"run_id": "r", "run_label": "l", "run_dir": "/tmp", "params": {}, "dry_run": False})
+        self.nodes = self.test.nodes
 
     def test_vars(self):
         cp2 = self.nodes[2]
@@ -82,6 +83,63 @@ class NodesTest(unittest.TestCase):
         self.assertEqual(str(ctx.exception), "w1")
         self.assertIn("failed on 2 of 4 nodes: w1, extra", ctx.exception.__notes__[0])
         self.assertEqual(sorted(finished), ["cp1", "cp2"])
+
+
+class ActionTest(unittest.TestCase):
+    def setUp(self):
+        self.calls: list[tuple[str, dict]] = []
+
+        def fake(method, **params):
+            self.calls.append((method, params))
+            if method == "nodes.list":
+                return NODES
+            if method == "node.reboot.end":
+                return {"node": params["node"], "old_boot_id": "b1", "new_boot_id": "b2"}
+            return {}
+
+        patcher = mock.patch("ktest._api.call", side_effect=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        saved = dict(_actions)
+        self.addCleanup(lambda: (_actions.clear(), _actions.update(saved)))
+        self.test = Test({"run_id": "r", "run_label": "l", "run_dir": "/tmp", "params": {}, "dry_run": False})
+
+    def test_node_calls_the_site_action(self):
+        @action
+        def bmc_name(t: Test, node, suffix: str) -> str:
+            self.assertIs(t, self.test)
+            return node.name + suffix
+
+        self.assertEqual(self.test.node("w1").bmc_name("-bmc"), "w1-bmc")
+        self.assertEqual(self.test.nodes.run(lambda n: n.bmc_name("")), ["cp1", "w1", "cp2", "extra"])
+
+    def test_reboot_action_waits_for_the_new_boot(self):
+        @action(reboots=True, timeout="5m")
+        def cold_boot(t, node):
+            self.calls.append(("cold_boot", {}))
+
+        boot = self.test.node("w1").cold_boot()
+        self.assertEqual(boot.new_boot_id, "b2")
+        self.assertEqual([c[0] for c in self.calls[-3:]], ["node.reboot.begin", "cold_boot", "node.reboot.end"])
+        self.assertEqual(self.calls[-3][1], {"node": "w1", "via": "cold_boot", "timeout": "5m"})
+
+    def test_failed_reboot_action_ends_the_reboot_and_raises(self):
+        @action(reboots=True)
+        def cold_boot(t, node):
+            raise OSError("BMC unreachable")
+
+        with self.assertRaisesRegex(OSError, "BMC unreachable"):
+            self.test.node("w1").cold_boot()
+        self.assertEqual(self.calls[-1], ("node.reboot.end", {"node": "w1", "error": "OSError: BMC unreachable"}))
+
+    def test_unknown_action_lists_the_known_ones(self):
+        action(lambda t, node: None, name="reprovision")
+        with self.assertRaisesRegex(AttributeError, "'reprovison'.*reprovision"):
+            self.test.node("w1").reprovison()
+
+    def test_action_cannot_hide_a_node_method(self):
+        with self.assertRaisesRegex(ValueError, "hidden by Node.reboot"):
+            action(lambda t, node: None, name="reboot")
 
 
 if __name__ == "__main__":

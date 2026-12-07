@@ -7,12 +7,11 @@ import (
 
 // Node is a resolved node: discovered from the kube API and/or listed in the site.
 type Node struct {
-	Name        string `json:"name"`
-	Address     string `json:"address"`
-	User        string `json:"user,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	Disruptable bool   `json:"disruptable"`
-	InCluster   bool   `json:"in_cluster"`
+	Name      string `json:"name"`
+	Address   string `json:"address"`
+	User      string `json:"user,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	InCluster bool   `json:"in_cluster"`
 }
 
 // Discovered is a node as the kube API reports it.
@@ -51,7 +50,6 @@ func (s *Site) Resolve(discovered []Discovered) ([]Node, []string, error) {
 		}
 		n.User = spec.User
 		n.Port = spec.Port
-		n.Disruptable = spec.Disruptable
 		byName[spec.Name] = n
 	}
 	nodes := make([]Node, 0, len(byName))

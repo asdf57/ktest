@@ -20,7 +20,6 @@ type InitOptions struct {
 	Certificate string
 	ProxyJump   string
 	Become      string
-	Disruptable []string
 	Inventory   string // optional Ansible inventory to take node addresses/users from
 	Group       string // inventory group to import (default: all)
 	ProjectDir  string // optional Ansible project dir for ansible.play
@@ -136,7 +135,6 @@ nodes:
 {{- if .Port}}
     port: {{.Port}}
 {{- end}}
-    disruptable: {{.Disruptable}}
 {{- else}} []
 {{- end}}
 
@@ -171,14 +169,6 @@ func Render(opts InitOptions) ([]byte, error) {
 			return nil, err
 		}
 		nodes = inv
-	}
-	for _, name := range opts.Disruptable {
-		i := slices.IndexFunc(nodes, func(n NodeSpec) bool { return n.Name == name })
-		if i < 0 {
-			nodes = append(nodes, NodeSpec{Name: name})
-			i = len(nodes) - 1
-		}
-		nodes[i].Disruptable = true
 	}
 	if opts.Become == "" {
 		opts.Become = "sudo"

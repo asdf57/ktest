@@ -26,7 +26,7 @@ class Lab:
         settings = t.settings("flannel", DEFAULTS)
         self.t = t
         self.label = label
-        self.node: Node = t.nodes.pick(name=settings["node"], disruptable=True)
+        self.node: Node = t.node(settings["node"])
         self.script_dir: str = settings["script_dir"]
         self.lab_dir: str = settings["lab_dir"]
         self.experiments: str = settings["experiments"]

@@ -3,8 +3,9 @@
 Generic building blocks beyond `t` (README "Sharing code between tests"):
 ktest.reboots (a measured reboot), ktest.toggles (PlayToggle), ktest.workloads
 (churn), ktest.pods (delete_and_time), ktest.timing (after_new_boot),
-ktest.kube_proxy (programmed), ktest.health (recipes); on a node: at_boot,
-run_script; on t: note, settings, background, wait.new_boot / wait.file.
+ktest.kube_proxy (programmed), ktest.health (recipes), ktest.action (site
+actions: node.cold_boot() and the like); on a node: at_boot, run_script; on t:
+shell, note, settings, background, wait.new_boot / wait.file.
 
 A scenario is one decorated function in a Python file:
 
@@ -20,6 +21,7 @@ Run it with `./ktest run my_test.py --set count=5`.
 """
 
 from ._api import (
+    Action,
     Background,
     Boot,
     BootCommand,
@@ -39,6 +41,7 @@ from ._api import (
     Unit,
     WaitResult,
     WaitTimeout,
+    action,
     seconds,
 )
 from ._rpc import JSON, Cancelled, GuardRefused, KtestError
@@ -48,6 +51,7 @@ from .toggles import PlayToggle
 __all__ = [
     "JSON",
     "MISSING",
+    "Action",
     "Background",
     "Boot",
     "BootCommand",
@@ -73,6 +77,7 @@ __all__ = [
     "Unit",
     "WaitResult",
     "WaitTimeout",
+    "action",
     "param",
     "scenario",
     "seconds",

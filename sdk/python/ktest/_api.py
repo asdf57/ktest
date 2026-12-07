@@ -6,6 +6,7 @@ import builtins
 import concurrent.futures
 import contextlib
 import copy
+import functools
 import json
 import re
 import shlex
@@ -15,9 +16,9 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
-from ._rpc import JSON, Cancelled, call
+from ._rpc import JSON, Cancelled, KtestError, call
 from .net import Endpoint, pod_netns_command
 
 type Duration = str | int | float
@@ -297,16 +298,26 @@ class Pod(Endpoint):
 class Node(Endpoint):
     """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
 
-    def __init__(self, raw: JSON, inventory: Callable[[], JSON]) -> None:
+    def __init__(self, raw: JSON, inventory: Callable[[], JSON], test: "Test | None" = None) -> None:
         self.name: str = raw["name"]
         self.address: str = raw["address"]
         self.user: str | None = raw.get("user")
-        self.disruptable: bool = raw["disruptable"]
         self.in_cluster: bool = raw["in_cluster"]
         self._inventory = inventory
+        self._test = test
 
     def __repr__(self) -> str:
         return f"Node({self.name})"
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        """node.<action>(...): a site action (ktest.action), called as fn(t, node, ...)."""
+        found = None if name.startswith("_") else _actions.get(name)
+        if found is None:
+            known = ", ".join(sorted(_actions)) or "none (list action files under `actions:` in the site file)"
+            raise AttributeError(f"Node has no method or site action {name!r}; site actions: {known}")
+        if self._test is None:
+            raise RuntimeError(f"node {self.name} does not belong to a test; site actions need one")
+        return functools.partial(found, self._test, self)
 
     # Groups and vars come from the site's Ansible inventory (site file `ansible.inventory`),
     # matched by node name; it is read once per run, the first time a test asks.
@@ -577,14 +588,15 @@ class NodeGroup(builtins.list[Node]):
 
 
 class Nodes:
-    def __init__(self) -> None:
+    def __init__(self, test: "Test | None" = None) -> None:
+        self._test = test
         self._nodes: list[Node] | None = None
         self._inventory_data: JSON | None = None
         self._inventory_lock = threading.Lock()
 
     def _load(self) -> list[Node]:
         if self._nodes is None:
-            self._nodes = [Node(raw, self._inventory) for raw in call("nodes.list")]
+            self._nodes = [Node(raw, self._inventory, self._test) for raw in call("nodes.list")]
         return self._nodes
 
     def _inventory(self) -> JSON:
@@ -623,18 +635,6 @@ class Nodes:
             if n.name == name:
                 return n
         raise KeyError(f"no node {name!r}; nodes: {[n.name for n in self._load()]}")
-
-    def pick(self, name: str | None = None, disruptable: bool | None = None) -> Node:
-        """The named node, or the first node matching the filters."""
-        if name:
-            node = self.get(name)
-            if disruptable and not node.disruptable:
-                raise ValueError(f"node {name} is not disruptable in the site file")
-            return node
-        for n in self._load():
-            if disruptable is None or n.disruptable == disruptable:
-                return n
-        raise LookupError(f"no node matches disruptable={disruptable}")
 
     def others(self, node: "Node | str") -> list[Node]:
         return [n for n in self._load() if n.name != _name(node)]
@@ -910,7 +910,7 @@ class Test:
         self.params: JSON = info["params"]
         self.vars: JSON = info.get("vars") or {}  # the site file's free-form `vars:`
         self.dry_run: bool = info["dry_run"]
-        self.nodes = Nodes()
+        self.nodes = Nodes(self)
         self.k8s = K8s()
         self.ansible = Ansible()
         self.wait = Wait(self)
@@ -940,9 +940,9 @@ class Test:
         call("check", name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
         return bool(ok)
 
-    def local(self, cmd: str, timeout: Duration = 60, readonly: bool = False, check: bool = False, env: dict[str, str] | None = None) -> Result:
-        """Run sh -c cmd on the runner (in the site file's directory), output streamed to the run log.
-        Skipped in --dry-run unless readonly."""
+    def shell(self, cmd: str, timeout: Duration = 60, readonly: bool = False, check: bool = False, env: dict[str, str] | None = None) -> Result:
+        """Run sh -c cmd here, on the machine running ktest (in the site file's directory), output
+        streamed to the run log. Skipped in --dry-run unless readonly."""
         res = Result.from_raw(call("local.exec", cmd=cmd, timeout=timeout, readonly=readonly or None, env=env, stream=True))
         if check and not res.ok:
             raise CommandFailed("local", cmd, res)
@@ -1030,3 +1030,60 @@ class Test:
             yield
         finally:
             self.event("step.end", node=node, step=name, seconds=round(time.monotonic() - start, 3))
+
+
+class Action:
+    """A site action: something only the site knows how to do to a node (a cold boot through
+    the BMC, a reprovision), written once in one of the site's `actions:` files and called in
+    any test as node.<name>(...)."""
+
+    def __init__(self, fn: Callable[..., Any], name: str, reboots: bool, timeout: Duration) -> None:
+        self.fn = fn
+        self.name = name
+        self.reboots = reboots
+        self.timeout = timeout
+
+    def __call__(self, t: Test, node: Node, *args: Any, **kwargs: Any) -> Any:
+        if not self.reboots:
+            return self.fn(t, node, *args, **kwargs)
+        # A reboot like node.reboot(): the same guards, the boot ID noted before and waited on
+        # after, observations carried over to the new boot.
+        call("node.reboot.begin", node=node.name, via=self.name, timeout=self.timeout)
+        try:
+            self.fn(t, node, *args, **kwargs)
+        except BaseException as e:
+            with contextlib.suppress(KtestError, Cancelled):
+                call("node.reboot.end", node=node.name, error=f"{type(e).__name__}: {e}")
+            raise
+        return Boot.from_raw(call("node.reboot.end", node=node.name))
+
+
+_actions: dict[str, Action] = {}
+
+
+@overload
+def action[F: Callable[..., Any]](fn: F, /, *, name: str | None = None, reboots: bool = False, timeout: Duration = "15m") -> F: ...
+@overload
+def action[F: Callable[..., Any]](*, name: str | None = None, reboots: bool = False, timeout: Duration = "15m") -> Callable[[F], F]: ...
+def action[F: Callable[..., Any]](
+    fn: F | None = None, /, *, name: str | None = None, reboots: bool = False, timeout: Duration = "15m",
+) -> F | Callable[[F], F]:
+    """Register fn(t, node, ...) as a site action, called in a test as node.<name>(...) (name
+    defaults to the function's). With reboots=True the action only issues a reboot (a power
+    cycle, a reinstall); node.<name>() then returns the Boot once the node answers with a new boot
+    ID, within `timeout`, like node.reboot()."""
+
+    def register(f: F) -> F:
+        key = name or getattr(f, "__name__", "")
+        if not key.isidentifier():
+            raise ValueError(f"site action {f!r} needs a name: action(fn, name=...)")
+        if hasattr(Node, key):
+            raise ValueError(f"site action {key!r} would be hidden by Node.{key}; name it differently")
+        if key in _actions and _actions[key].fn is not f:
+            raise ValueError(f"site action {key!r} is defined twice")
+        _actions[key] = Action(f, key, reboots, timeout)
+        return f
+
+    if fn is not None:
+        return register(fn)
+    return register
