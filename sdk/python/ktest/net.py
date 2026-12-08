@@ -3,7 +3,6 @@ namespace) and a Pod (its own, entered from its node) are both endpoints:
 
     a, b = t.k8s.pods("demo")
     a.probe(b).run().expect_reachable()                       # ping from a's netns to b's IP
-    a.probe(b).size(1450).run().expect_reachable()            # a 1450-byte packet with DF set
     a.probe(b).run().expect_path(arrives_on="eth0")           # seen arriving on b's eth0
     node.probe(other.at("eth0.100")).via("eth0.100").run().expect_unreachable()
     node.tc("eth0").expect_filter("ingress", kind="flower", match={"keys": {"ip_proto": "icmp"}}, offloaded=False)
@@ -139,17 +138,11 @@ class Probe:
         self.source = source
         self.target = target
         self._via: str | None = None
-        self._size: int | None = None
         self._count = 3
 
     def via(self, ifname: str) -> "Probe":
         """Send through this interface of the source (ping -I)."""
         self._via = ifname
-        return self
-
-    def size(self, packet_bytes: int) -> "Probe":
-        """Send IP packets of exactly this size with Don't Fragment set (ping -M do)."""
-        self._size = packet_bytes
         return self
 
     def count(self, n: int) -> "Probe":
@@ -162,8 +155,6 @@ class Probe:
             text = f"{self.source.label} -> {self.target.endpoint.label} ({self.target.address})"
         if self._via:
             text += f" via {self._via}"
-        if self._size:
-            text += f", {self._size} bytes DF"
         return text
 
     def _ping(self, size: int | None) -> str:
@@ -188,7 +179,7 @@ class Probe:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        result.output = self.source.run(self._ping(self._size), timeout=self._count + REPLY_WAIT + 30, check=False).stdout
+        result.output = self.source.run(self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False).stdout
         result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)

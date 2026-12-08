@@ -170,12 +170,8 @@ node order:
 ```python
 uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)   # every node
 
-coordinators = t.nodes.filter_by_group("k8s_coordinators")   # an Ansible inventory group
-coordinators.run(lambda n: n.run("systemctl restart kubelet"))
-first = coordinators[0]                                        # it is a list: index it, loop over it
-port = first.hostvars["api_port"]                              # as a play sees hostvars[host]
-first.groupvars["k8s_coordinators"]                            # that group's own vars, by group name
-first.groups                                                   # ["k8s", "k8s_coordinators"]
+workers = [n for n in t.nodes if "k8s_workers" in n.groups]   # Ansible inventory groups
+port = workers[0].hostvars["api_port"]                         # as a play sees hostvars[host]
 ```
 
 `run` waits for every node. If any of them raised, it raises the first
@@ -184,7 +180,7 @@ failure (in node order), and the error's notes list every node that failed.
 Groups and vars come from the Ansible inventory named in the site file
 (`ansible.inventory`), matched by node name, and are read once per run the
 first time a test asks. `hostvars` has everything merged the way Ansible
-merges it; `groupvars` keeps each group's own vars apart (`"all"` included).
+merges it.
 
 ### Talking to the cluster
 
@@ -241,7 +237,6 @@ proves it.
 ```python
 node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager")   # runs when the test ends, pass or fail
 t.artifact("summary.json", {"pods": len(pods)})                      # write a file into the run directory now
-t.note("deletions.log", "web-0 gone after 12 s")                    # one timestamped line in a side log
 ```
 
 Collectors run at the end even when the test failed half-way, which is when
@@ -298,7 +293,6 @@ boot = node.reboot(via="cold_boot")          # back with a new boot ID, like nod
 t.wait.node_ready(node, boot_id=boot.new_boot_id)
 node.reboot(via="reprovision", image="canary")
 t.log(node.action("firmware_version"))
-t.nodes.filter_by_group("k8s_workers").run(lambda n: n.action("firmware_version"))
 ```
 
 - An action is `fn(t, node, ...)`: anything after `node` comes from the call,

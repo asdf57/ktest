@@ -109,10 +109,7 @@ class KtestClient(Test):
         global _open
         if not self.status:
             self.stop_background()
-            try:
-                self.save_notes()
-            finally:
-                self.status = self._close()
+            self.status = self._close()
             _open = None
         return self.status
 

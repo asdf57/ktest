@@ -81,20 +81,14 @@ class WaitTimeout(TimeoutError):
 
 
 class Handle:
-    """A change with a journalled undo. undo() reverts it now; release() keeps it."""
+    """A change with a journalled undo. undo() reverts it now instead of at cleanup."""
 
     def __init__(self, undo_ids: list[int]) -> None:
         self.undo_ids: list[int] = [i for i in undo_ids if i]
-        self.refs: list[Json] = []
 
     def undo(self) -> None:
         for undo_id in reversed(self.undo_ids):
             call("undo.run", id=undo_id)
-        self.undo_ids = []
-
-    def release(self) -> None:
-        for undo_id in self.undo_ids:
-            call("undo.release", id=undo_id)
         self.undo_ids = []
 
 
@@ -167,26 +161,17 @@ class JournalEntry:
 
 @dataclass
 class Journal:
-    """Matching journal entries of one boot. With split=T, before/after count
-    the entries at or before / after T seconds since boot."""
+    """Matching journal entries of one boot."""
 
     matched: int = 0
     entries: list[JournalEntry] = field(default_factory=list)
     groups: dict[str, int] = field(default_factory=dict)
-    before: int = 0
-    after: int = 0
 
     @property
     def first(self) -> float | None:
         if not self.entries:
             return None
         return self.entries[0].t
-
-    @property
-    def last(self) -> float | None:
-        if not self.entries:
-            return None
-        return self.entries[-1].t
 
 
 @dataclass
@@ -341,13 +326,6 @@ class Node(Endpoint):
             raise KeyError(f"node {self.name} is not in the Ansible inventory")
         return copy.deepcopy(hosts.obj(self.name, "hostvars"))
 
-    @property
-    def groupvars(self) -> dict[str, Json]:
-        """Each of the node's groups' own variables, by group name, "all" included:
-        node.groupvars["k8s_coordinators"]["api_port"]. hostvars has them merged."""
-        groups = self._inventory().obj("groups")
-        return {g: copy.deepcopy(groups.obj(g)) for g in ["all", *self.groups] if g in groups}
-
     @override
     @property
     def host(self) -> str:
@@ -377,18 +355,6 @@ class Node(Endpoint):
             return self.run("true", sudo=False, timeout=timeout, check=False).ok
         except KtestError:
             return False
-
-    def run_script(self, path: str, *args: str, sudo: bool = True, timeout: Duration = 300, check: bool = True) -> Result:
-        """Run a local script file on the node (bash -s)."""
-        with open(path) as f:
-            script = f.read()
-        cmd = "bash -s"
-        if args:
-            cmd = "bash -s -- " + shlex.join(args)
-        return self.run(cmd, sudo=sudo, timeout=timeout, stdin=script, check=check)
-
-    def uptime(self) -> float:
-        return float(self.run("cut -d' ' -f1 /proc/uptime", sudo=False, check=True).stdout)
 
     def reboot(self, timeout: Duration = "15m", via: str | None = None, **action_args: object) -> Boot:
         """Reboot through the site's node.reboot backend, or with via=<name> through a site action
@@ -440,17 +406,13 @@ class Node(Endpoint):
         units: list[str] | None = None,
         grep: str | None = None,
         group: str | None = None,
-        split: float | None = None,
         boot: int = 0,
         kernel: bool = False,
-        since: float | None = None,
-        until: float | None = None,
         max_entries: int = 500,
     ) -> Journal:
         """Journal entries of a boot (0 = current, -1 = previous) matching the
         regexp `grep` (Python syntax), with times in seconds since that boot.
-        `group` counts matches by its first capture group; `split` counts them
-        before/after that time."""
+        `group` counts matches by its first capture group."""
         cmd = ["journalctl", "-b", str(boot), "-o", "json", "--no-pager", "--output-fields=MESSAGE,_SYSTEMD_UNIT"]
         if kernel:
             cmd.append("-k")
@@ -473,16 +435,9 @@ class Node(Endpoint):
             if isinstance(msg, list):
                 msg = bytes(msg).decode(errors="replace")
             t = int(e.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6
-            if (since is not None and t < since) or (until is not None and t > until):
-                continue
             if pattern and not pattern.search(msg):
                 continue
             out.matched += 1
-            if split is not None:
-                if t <= split:
-                    out.before += 1
-                else:
-                    out.after += 1
             if grouping:
                 m = grouping.search(msg)
                 if m:
@@ -631,16 +586,6 @@ class Nodes:
         """Call fn(node) on every node at the same time (see NodeGroup.run)."""
         return NodeGroup(self._load()).run(fn)
 
-    def filter_by_group(self, group: str) -> NodeGroup:
-        """The site's nodes in an Ansible inventory group (through child groups too), in site order."""
-        inventory = self._inventory()
-        groups, hosts = inventory.obj("groups"), inventory.obj("hosts")
-        if group not in groups:
-            raise KeyError(f"no inventory group {group!r}; groups: {', '.join(sorted(groups))}")
-        if group == "all":
-            return NodeGroup(n for n in self._load() if n.name in hosts)
-        return NodeGroup(n for n in self._load() if group in n.groups)
-
     def get(self, name: str) -> Node:
         for n in self._load():
             if n.name == name:
@@ -671,15 +616,7 @@ class K8s:
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
         raw = call_obj("k8s.apply", manifest=text, undo=undo)
-        handle = Handle([get_int(i) for i in raw.list("undo_ids", default=[])])
-        handle.refs = raw.objs("refs")
-        return handle
-
-    def apply_file(self, path: str, undo: bool = True, **variables: str | int | float) -> Handle:
-        """Apply a manifest file after substituting ${name} with the keyword arguments."""
-        with open(path) as f:
-            text = string.Template(f.read()).substitute(variables)
-        return self.apply(text, undo=undo)
+        return Handle([get_int(i) for i in raw.list("undo_ids", default=[])])
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
         found = call_obj("k8s.get", **_ref(api_version, kind, name, namespace))
@@ -716,10 +653,6 @@ class K8s:
             pattern = re.compile(name)
             pods = [p for p in pods if pattern.search(p.name)]
         return pods
-
-    def logs(self, namespace: str, pod: str, container: str | None = None, previous: bool = False, since: Duration | None = None, tail: int | None = None) -> str:
-        """A container's log with RFC 3339 timestamps (previous = the last terminated instance)."""
-        return call_obj("k8s.logs", namespace=namespace, pod=pod, container=container, previous=previous or None, since=since, tail=tail).str("text")
 
     def patch(self, api_version: str, kind: str, name: str, patch: JSONInput, *, undo: JSONInput | Literal[False],
               namespace: str | None = None, type: str = "merge") -> Handle:
@@ -814,12 +747,12 @@ class Observation:
                 for s in nodes.objs(node)
             ]
 
-    def summary(self, sampler: str, node: "Node | str", segment: int = -1) -> Json:
-        """A sampler's summary for one segment (default: the latest boot's)."""
+    def summary(self, sampler: str, node: "Node | str") -> Json:
+        """A sampler's summary for the node's latest boot."""
         segments = self.segments.get(_name(node)) or []
         if not segments:
             return Json()
-        return segments[segment].summaries.get(sampler) or Json()
+        return segments[-1].summaries.get(sampler) or Json()
 
 
 class Wait:
@@ -907,7 +840,6 @@ class Background:
     def __init__(self, name: str, fn: Callable[[threading.Event], object]) -> None:
         self.name = name
         self.stopping = threading.Event()
-        self.error: BaseException | None = None
         self._thread = threading.Thread(target=self._run, args=(fn,), name=name, daemon=True)
         self._thread.start()
 
@@ -917,17 +849,12 @@ class Background:
         except Cancelled:
             pass
         except BaseException as e:
-            self.error = e
             text = traceback.format_exc()
             call("run.error", message=f"background {self.name}: {e}\n{text}")
 
     def stop(self, timeout: Duration = 30) -> None:
         self.stopping.set()
         self._thread.join(seconds(timeout))
-
-    @property
-    def alive(self) -> bool:
-        return self._thread.is_alive()
 
 
 class Test:
@@ -944,8 +871,6 @@ class Test:
         self.ansible = Ansible()
         self.wait = Wait(self)
         self._background: list[Background] = []
-        self._notes: dict[str, list[str]] = {}
-        self._notes_lock = threading.Lock()
 
     def node(self, name: str) -> Node:
         return self.nodes.get(name)
@@ -957,7 +882,7 @@ class Test:
     def log(self, message: object) -> None:
         call("log", message=str(message))
 
-    def event(self, name: str, node: "Node | str | None" = None, **attrs: JSONInput) -> None:
+    def _event(self, name: str, node: "Node | str | None" = None, **attrs: JSONInput) -> None:
         call("event", name=name, node=_optional_name(node), attrs=attrs or None)
 
     def check(self, name: str, ok: "bool | WaitResult", severity: Severity = "fail", node: "Node | str | None" = None,
@@ -984,20 +909,6 @@ class Test:
         """Record a number for comparing runs (metrics.json, timeline)."""
         call("metric", name=name, value=float(value), unit=unit or None, node=_optional_name(node))
 
-    def note(self, log: str, line: str) -> None:
-        """Append a timestamped line to a side log (artifacts/<log>, written when the scenario ends)
-        and to the run log."""
-        stamped = f"{time.strftime('%H:%M:%S', time.gmtime())} {line}"
-        with self._notes_lock:
-            self._notes.setdefault(log, []).append(stamped)
-        self.log(f"[{log}] {line}")
-
-    def save_notes(self) -> None:
-        with self._notes_lock:
-            notes = {k: list(v) for k, v in self._notes.items()}
-        for name, lines in notes.items():
-            self.artifact(name, "\n".join(lines) + "\n")
-
     def artifact(self, name: str, content: "Evidence") -> str:
         """Save text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run dir."""
         data = _as_json(content)
@@ -1021,12 +932,6 @@ class Test:
         nodes: "Node | str | list[Node] | list[str]",
         *samplers: str,
         max_duration: Duration = "6h",
-        lock_file: str | None = None,
-        lock_every: Duration | None = None,
-        exec_every: Duration | None = None,
-        cni_bin_dir: str | None = None,
-        watch: list[str] | None = None,
-        metrics_url: str | None = None,
     ) -> Generator[Observation]:
         """Run node samplers (xtables_lock, cni_exec, pressure, kube_proxy) for
         the block. A reboot of an observed node continues the observation in the
@@ -1035,16 +940,7 @@ class Test:
             names = [_name(n) for n in nodes]
         else:
             names = [_name(nodes)]
-        options: dict[str, JSONValue] = {
-            "lock_file": lock_file,
-            "lock_every": lock_every,
-            "exec_every": exec_every,
-            "cni_bin_dir": cni_bin_dir,
-            "watch": list(watch) if watch is not None else None,
-            "metrics_url": metrics_url,
-        }
-        raw = call_obj("observe.start", nodes=list(names), samplers=list(samplers), max_duration=max_duration,
-                       options={k: v for k, v in options.items() if v is not None})
+        raw = call_obj("observe.start", nodes=list(names), samplers=list(samplers), max_duration=max_duration)
         obs = Observation(raw.int("id"), list(samplers))
         try:
             yield obs
@@ -1055,12 +951,12 @@ class Test:
     def step(self, name: str, node: "Node | str | None" = None) -> Generator[None]:
         """Name a phase of the scenario in the log and timeline."""
         self.log(f"== {name}")
-        self.event("step.begin", node=node, step=name)
+        self._event("step.begin", node=node, step=name)
         start = time.monotonic()
         try:
             yield
         finally:
-            self.event("step.end", node=node, step=name, seconds=round(time.monotonic() - start, 3))
+            self._event("step.end", node=node, step=name, seconds=round(time.monotonic() - start, 3))
 
 
 class Action:

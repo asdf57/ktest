@@ -45,8 +45,6 @@ class NodesTest(SDKTestCase):
         cp2 = self.t.node("cp2")
         self.assertEqual(cp2.groups, ["k8s", "k8s_coordinators"])
         self.assertTrue(cp2.hostvars.bool("etcd_member"))
-        self.assertEqual(cp2.groupvars["k8s_coordinators"]["api_port"], 6443)
-        self.assertEqual(set(cp2.groupvars), {"all", "k8s", "k8s_coordinators"})
 
     def test_inventory_is_read_once_and_vars_are_copies(self) -> None:
         cp2 = self.t.node("cp2")
@@ -59,14 +57,6 @@ class NodesTest(SDKTestCase):
         self.assertEqual(extra.groups, [])
         with self.assertRaises(KeyError):
             extra.hostvars
-
-    def test_filter_by_group_keeps_site_order(self) -> None:
-        self.assertEqual([n.name for n in self.t.nodes.filter_by_group("k8s_coordinators")], ["cp1", "cp2"])
-        self.assertEqual([n.name for n in self.t.nodes.filter_by_group("all")], ["cp1", "w1", "cp2"])
-
-    def test_filter_by_a_mistyped_group_lists_the_real_ones(self) -> None:
-        with self.assertRaisesRegex(KeyError, "k8s_coordinators"):
-            self.t.nodes.filter_by_group("k8s_coordinator")
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
         all_started = threading.Barrier(len(NODES), timeout=5)  # only passes if every node runs at once

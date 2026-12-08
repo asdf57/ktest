@@ -86,10 +86,6 @@ def main(argv: list[str]) -> int:
         return EXIT_REPORTED
     finally:
         t.stop_background()
-        try:
-            t.save_notes()
-        except BaseException:
-            pass
     status = call_obj("run.status")
     if status.int("failed_checks", default=0) or status.int("errors", default=0):
         _after_failure(t, scenario)
