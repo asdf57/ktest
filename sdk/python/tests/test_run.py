@@ -1,6 +1,8 @@
 """Real `ktest run`s against two fake nodes (fake/cluster.py): what only shows in a whole run."""
 
+import signal
 import tempfile
+import time
 import unittest
 from typing import override
 
@@ -104,6 +106,21 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
         self.assertIn("reboot.failed", run.timeline())
+
+    def test_an_interrupt_stops_a_hung_scenario_and_undoes(self) -> None:
+        proc = self.cluster.start(body(TOUCH_MARKER, 'print("marker made")', 't.node("a").run("sleep 600")'))
+        deadline = time.monotonic() + 30
+        while not self.marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.5)  # the scenario is now in "sleep 600"
+        started = time.monotonic()
+        proc.send_signal(signal.SIGINT)
+        run = self.cluster.finish(proc)
+        self.assertLess(time.monotonic() - started, 15, run.output)
+        self.assertEqual(run.code, 2, run.output)
+        self.assertIn("interrupted", run.output)
+        self.assertIn("scenario| marker made", (run.dir / "log.txt").read_text(encoding="utf-8"))
+        self.assertFalse(self.marker.exists())
 
 
 if __name__ == "__main__":

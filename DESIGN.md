@@ -16,37 +16,40 @@ run as a service.
 ## 2. Parts
 
 ```
-this machine                                                       nodes
-scenario.py ──JSON-RPC, unix socket──► engine (uv run ktest) ──SSH──► commands, ktest-agent
-  (own process, the SDK)                 site, undo journal, guards,     (samplers, Go)
-                                         kube REST, ansible, results
-                                                    │
-                                                    └──REST──► kube API
+this machine, one process                                          nodes
+scenario.py ──calls──► engine (uv run ktest) ──────────SSH──────────► commands, ktest-agent
+  (the SDK)            site, undo journal, guards,                     (samplers, Go)
+                       kube REST, ansible, results
+                                  │
+                                  └──REST──► kube API
 ```
 
-- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the RPC handlers, the undo
+- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the handlers, the undo
   journal, SSH, a small kube REST client, Ansible plays, and results. SSH uses the system OpenSSH
   client, so `~/.ssh/config`, agents, certificates and jump hosts apply.
 - **SDK** (`sdk/python/ktest/`): the API that tests import (`Test`, `Node`, `Pod`, `Json`,
-  `KtestClient`). Each call is one RPC to the engine. The SDK uses only the standard library.
-- **Test process:** each scenario runs in its own process (`python -m ktest.runner run x.py`, with
-  the Python of the engine). If the test crashes, hangs or is killed, the engine still does undo
-  and collectors.
-- **KtestClient:** runs the engine in the process of the caller. The run ends when the client
-  closes.
+  `KtestClient`). Each SDK call goes to one engine handler, with JSON values for the params and
+  the result. The SDK uses only the standard library.
+- **One process:** the scenario and the engine run in the same Python process. An interrupt
+  (SIGINT, SIGTERM) raises `Cancelled` in the scenario code, at the point where it is. Then the
+  engine runs the collectors and the undo journal. Each command and each wait has a timeout, so a
+  node or a command cannot stop the run. If the process is killed (SIGKILL), the undo journal stays
+  on disk: `ktest recover <run dir>` runs it.
+- **KtestClient:** runs the engine in the process of the caller, without a run directory. The run
+  ends when the client closes.
 - **ktest-agent** (`cmd/ktest-agent`, `internal/agent`, Go): one static binary. The engine copies
   it to a node over SSH. It runs the samplers that need sub-second intervals (section 6).
 
 ## 3. A run
 
-1. `ktest run x.py` loads the site file. It gets the params of the scenario
-   (`python -m ktest.runner describe x.py`) and converts the `--set` values to their types.
-2. The engine opens `runs/<id>/`, starts the test process, and serves its calls.
-3. The test process runs the health recipes. If a problem stays, the scenario does not run.
+1. `ktest run x.py` loads the site file. It imports the scenario file, reads the params, and
+   converts the `--set` values to their types.
+2. The engine opens `runs/<id>/`. The scenario output (print) goes to `log.txt`.
+3. The health recipes run. If a problem stays, the scenario does not run.
 4. The scenario runs.
-5. At the end (return, exception, timeout, interrupt, or lost socket): collectors run. After a
-   failure, the health recipes run. Then the engine runs the undo journal, newest entry first, and
-   writes the verdicts.
+5. At the end (return, exception or interrupt): after a failure, the collectors and the health
+   recipes run. Then the collectors run (if they did not run yet), the engine runs the undo
+   journal, newest entry first, and writes the verdicts.
 
 The exit code is the status: 0 passed, 1 failed, 2 error, 3 cleanup incomplete.
 
@@ -84,7 +87,7 @@ on each node.
   (until `wait.node_ready` sees that node). With `confirm_reboot`, it asks before a reboot unless
   `--yes` is set.
 - **Reboots:** the engine checks the guards and reads the boot ID (`node.reboot.begin`), the
-  mechanism in the test process starts the reboot, and the engine waits for a new boot ID
+  mechanism (a function in the test) starts the reboot, and the engine waits for a new boot ID
   (`node.reboot.end`). A reboot returns only when the node has a new boot ID. Otherwise it fails.
 - **Verdicts come from state:** a wait that times out fails with the observed state.
 - **Health recipes** (`ktest.health`): a check that does not change the system, and an optional

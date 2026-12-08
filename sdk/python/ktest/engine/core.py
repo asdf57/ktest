@@ -2,6 +2,7 @@
 JSON-RPC, and on every exit path run collectors and the undo journal, then write the
 verdicts."""
 
+import contextlib
 import datetime
 import hashlib
 import io
@@ -10,19 +11,21 @@ import os
 import secrets
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
-from typing import Any, TextIO, TypeAlias
+from typing import Any, TextIO, TypeAlias, override
 
 from . import journal as undo
+from .. import _rpc, runner
 from .._api import seconds
+from .._json import plain
+from .._rpc import Cancelled
 from .ansible import AnsibleError, Runner
 from .journal import Journal, UndoAction
 from .kube import Client as KubeClient
@@ -198,16 +201,12 @@ def sdk_path() -> str:
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def describe(ctx: Context, scenario: str) -> Meta:
-    """The scenario's declared metadata, from the Python runner."""
-    env = dict(os.environ, PYTHONPATH=sdk_path())
-    done = run_command(ctx, [sys.executable, "-m", "ktest.runner", "describe", scenario], env=env)
-    if done.rc != 0:
-        raise ParamError(f"describing {scenario}: {done.stderr.decode(errors='replace').strip()}")
+def describe(scenario: str) -> Meta:
+    """The name, doc and params that the scenario declares."""
     try:
-        return Meta.from_json(json.loads(done.stdout))
-    except ValueError as e:
-        raise ParamError(f"describing {scenario}: {e}") from None
+        return Meta.from_json(runner.load(scenario).describe())
+    except runner.LoadError as e:
+        raise ParamError(str(e)) from None
 
 
 # --- logging -----------------------------------------------------------------------------------
@@ -463,42 +462,47 @@ class Run:
     # --- execute ---
 
     def execute(self, parent: Context) -> int:
-        """Run the scenario child, then collectors and undo, and write the verdicts."""
+        """Run the scenario in this process, then the collectors and undo, and write the verdicts."""
         started = timestamp(fraction=False)
         self.log.printf(f"run {self.id}: scenario {self.meta.name} params {json.dumps(self.params)}")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
-        signals = {"count": 0}
+        phase, signals = "scenario", 0
 
         def on_signal(signum: int, frame: Any) -> None:
-            signals["count"] += 1
-            if signals["count"] == 1:
-                interrupted.set()
-                self.log.printf(
-                    "interrupted: stopping the scenario, then collecting and undoing (signal again to abort cleanup)")
+            nonlocal phase, signals
+            signals += 1
+            if phase == "scenario":
+                phase = "stopping"
+                self.log.printf("interrupted: the scenario stops, then collectors and undo run"
+                                " (send the signal again to stop the cleanup)")
                 scenario_ctx.cancel()
-            else:
-                self.log.printf("second signal: aborting cleanup")
+                raise Cancelled("interrupted")  # in the scenario code, at the point where it is now
+            if signals > 1:
+                self.log.printf("second signal: the cleanup stops")
                 cleanup_ctx.cancel()
 
         previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
-        sock_dir = tempfile.mkdtemp(prefix="ktest-")
+        control = tempfile.mkdtemp(prefix="ktest-")
         try:
-            sock = os.path.join(sock_dir, "rpc.sock")
-            self.ssh.multiplex(sock_dir)
+            self.ssh.multiplex(control)
             self.ssh.warm(self.nodes)
-            server = RPCServer(scenario_ctx, sock, self.methods())
-            server.start()
             self.r.event("engine", "scenario.start", "", {"params": self.params})
+            output = _LineWriter(self.log.prefixed("scenario| "))
             try:
-                self.run_child(scenario_ctx, sock)
-            except RunError as e:
+                with self.connect(scenario_ctx), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    runner.run(runner.load(self.scenario))
+            except Cancelled:
+                pass  # the signal came between two steps of the runner
+            except runner.LoadError as e:
                 self.r.error(str(e))
+            finally:
+                output.flush()
+            if phase == "stopping":
+                self.r.error("interrupted: the scenario was stopped before it finished")
+            phase = "cleanup"
             self.r.event("engine", "scenario.end", "", None)
-            # No handler may still be acting while cleanup runs.
-            scenario_ctx.cancel()
-            server.close()
-            server.wait()
+            scenario_ctx.cancel()  # background threads of the scenario stop
             cleanup = cleanup_ctx.with_timeout(30 * 60)
             self.stop_all_observations(cleanup)
             with self._lock:
@@ -515,51 +519,27 @@ class Run:
             return EXIT_CODES[str(verdicts["status"])]
         finally:
             self.ssh.close_masters(self.nodes)
-            shutil.rmtree(sock_dir, ignore_errors=True)
+            shutil.rmtree(control, ignore_errors=True)
             for s, h in previous.items():
                 signal.signal(s, h)
 
-    def run_child(self, ctx: Context, sock: str) -> None:
-        """`python3 -m ktest.runner run <scenario>` with the SDK on PYTHONPATH."""
-        env = dict(os.environ, PYTHONPATH=sdk_path(), PYTHONUNBUFFERED="1", KTEST_SOCKET=sock)
-        out = self.log.prefixed("scenario| ")
+    @contextlib.contextmanager
+    def connect(self, ctx: Context) -> Generator[None]:
+        """Route the SDK calls of this process to this run's handlers, while the block runs."""
+        methods = self.methods()
+
+        def direct(method: str, params: Mapping[str, Any]) -> Any:
+            # A JSON round trip: the SDK gets plain JSON values, as the engine sends them.
+            result, error = dispatch(ctx, methods, method, json.loads(json.dumps(plain(params))))
+            if error is not None:
+                return {"error": {"code": error.code, "message": error.message}}
+            return {"result": json.loads(json.dumps(result))}
+
+        _rpc.direct = direct
         try:
-            proc = subprocess.Popen([sys.executable, "-m", "ktest.runner", "run", self.scenario],
-                                    env=env,
-                                    stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT,
-                                    process_group=0)
-        except OSError as e:
-            raise RunError(f"starting scenario: {e}") from None
-
-        def pump() -> None:
-            assert proc.stdout is not None
-            for raw in proc.stdout:
-                out(raw.decode(errors="replace").rstrip("\n"))
-
-        reader = threading.Thread(target=pump, daemon=True)
-        reader.start()
-        while True:
-            try:
-                proc.wait(timeout=0.1)
-                break
-            except subprocess.TimeoutExpired:
-                if ctx.err() is not None:
-                    _killpg(proc.pid, signal.SIGTERM)
-                    try:
-                        proc.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        _killpg(proc.pid, signal.SIGKILL)
-                        proc.wait()
-                    reader.join()
-                    raise RunError("interrupted: the scenario was stopped before it finished") from ctx.err()
-        reader.join()
-        rc = proc.returncode
-        if rc == 3:  # the runner already reported the failure (run.error)
-            return
-        if rc != 0:
-            raise RunError(f"scenario exited with code {rc if rc > 0 else -1}")
+            yield
+        finally:
+            _rpc.direct = None
 
     def collect(self, ctx: Context) -> None:
         """The registered and default collectors; failures are logged, never fatal."""
@@ -1382,90 +1362,29 @@ def _write(path: str, text: str) -> None:
         pass
 
 
-def _killpg(pid: int, sig: int) -> None:
-    try:
-        os.killpg(pid, sig)
-    except OSError:
-        pass
+class _LineWriter(io.TextIOBase):
+    """A text stream that sends each complete line to a function (the scenario's print output)."""
 
-
-# --- JSON-RPC over a unix socket -----------------------------------------------------------------
-
-
-class RPCServer:
-    """JSON-RPC 2.0, one JSON object per line. Each SDK thread uses its own connection; each
-    connection is served by its own thread, so a long call never blocks a short one."""
-
-    def __init__(self, ctx: Context, path: str, methods: dict[str, Handler]) -> None:
-        self.ctx = ctx
-        self.methods = methods
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.bind(path)
-        self.sock.listen(64)
-        self._threads: list[threading.Thread] = []
+    def __init__(self, out: Callable[[str], None]) -> None:
+        super().__init__()
+        self._out = out
+        self._partial = ""
         self._lock = threading.Lock()
-        self._accept = threading.Thread(target=self._serve, daemon=True)
 
-    def start(self) -> None:
-        self._accept.start()
-
-    def _serve(self) -> None:
-        while True:
-            try:
-                conn, _ = self.sock.accept()
-            except OSError:
-                return
-            th = threading.Thread(target=self._handle, args=(conn, ), daemon=True)
-            with self._lock:
-                self._threads.append(th)
-            th.start()
-
-    def close(self) -> None:
-        try:
-            self.sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        self.sock.close()
-
-    def wait(self) -> None:
-        self._accept.join()
+    @override
+    def write(self, s: str) -> int:
         with self._lock:
-            threads = list(self._threads)
-        for th in threads:
-            th.join()
+            *lines, self._partial = (self._partial + s).split("\n")
+        for line in lines:
+            self._out(line)
+        return len(s)
 
-    def _handle(self, conn: socket.socket) -> None:
-        with conn, conn.makefile("rwb") as f:
-            while True:
-                try:
-                    line = f.readline()
-                except OSError:
-                    return
-                if not line:
-                    return
-                resp: dict[str, Any] = {"jsonrpc": "2.0"}
-                try:
-                    req = json.loads(line)
-                    if not isinstance(req, dict):
-                        raise ValueError("a request must be an object")
-                except ValueError as e:
-                    resp["id"] = None
-                    resp["error"] = {"code": -32700, "message": f"parse error: {e}"}
-                else:
-                    resp["id"] = req.get("id")
-                    result, error = self._call(req)
-                    if error is not None:
-                        resp["error"] = {"code": error.code, "message": error.message}
-                    else:
-                        resp["result"] = result
-                try:
-                    f.write((json.dumps(resp) + "\n").encode())
-                    f.flush()
-                except OSError:
-                    return
-
-    def _call(self, req: dict[str, Any]) -> tuple[Any, RPCError | None]:
-        return dispatch(self.ctx, self.methods, str(req.get("method") or ""), req.get("params"))
+    @override
+    def flush(self) -> None:
+        with self._lock:
+            rest, self._partial = self._partial, ""
+        if rest:
+            self._out(rest)
 
 
 def dispatch(ctx: Context, methods: dict[str, Handler], method: str, params: Any) -> tuple[Any, RPCError | None]:
@@ -1506,7 +1425,7 @@ def run_scenario(ctx: Context, env: Env, scenario: str, meta: Meta, params: dict
 
 def run(ctx: Context, opts: Options) -> int:
     scenario = os.path.abspath(opts.scenario)
-    meta = describe(ctx, scenario)
+    meta = describe(scenario)
     params = resolve_params(meta, opts.sets)
     env = load_env(ctx, opts.site_path, opts.out)
     code, _ = run_scenario(ctx, env, scenario, meta, params, opts)

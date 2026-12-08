@@ -162,17 +162,23 @@ def run_command(ctx: Context,
         threading.Thread(target=feed, daemon=True).start()
     killed = False
     poll = 0.001  # short commands return in milliseconds: poll fast first, then every 50 ms
-    while True:
-        try:
-            proc.wait(timeout=poll)
-            break
-        except subprocess.TimeoutExpired:
-            poll = min(poll * 2, 0.05)
-            if ctx.err() is not None:
-                proc.kill()
-                killed = True
-                proc.wait()
+    try:
+        while True:
+            try:
+                proc.wait(timeout=poll)
                 break
+            except subprocess.TimeoutExpired:
+                poll = min(poll * 2, 0.05)
+                if ctx.err() is not None:
+                    proc.kill()
+                    killed = True
+                    proc.wait()
+                    break
+    except BaseException:
+        # An exception (for example Cancelled from a signal) stops the wait: the command must stop too.
+        proc.kill()
+        proc.wait()
+        raise
     for th in threads:
         th.join()
     for stream in (proc.stdout, proc.stderr):

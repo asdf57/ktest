@@ -1,8 +1,7 @@
-"""Entry point the engine starts: `python3 -m ktest.runner describe|run <file>`."""
+"""Load a scenario file and run its scenario. The engine calls these functions in its own process."""
 
 import importlib.util
 import inspect
-import json
 import os
 import sys
 import traceback
@@ -11,99 +10,95 @@ from . import _scenario, health
 from ._api import Test
 from ._rpc import Cancelled, call, call_obj
 
-# Exit code telling the engine the runner already reported the failure itself.
-EXIT_REPORTED = 3
+
+class LoadError(Exception):
+    """A scenario file or a health recipe file cannot be loaded."""
 
 
 def load(path: str) -> _scenario.Scenario:
-    """Import the scenario file and return its single @scenario."""
+    """Import the scenario file and return its scenario. The file must have exactly one @scenario."""
     path = os.path.abspath(path)
-    sys.path.insert(0, os.path.dirname(path))
-    # Shared scenario code lives in a lib/ directory next to the scenario or in an ancestor directory.
+    _add_path(os.path.dirname(path))
+    # Shared scenario code is in a lib/ directory next to the scenario or in a parent directory.
     d = os.path.dirname(path)
     while d != os.path.dirname(d):
         lib = os.path.join(d, "lib")
         if os.path.isdir(lib):
-            sys.path.insert(0, lib)
+            _add_path(lib)
             break
         d = os.path.dirname(d)
-    spec = importlib.util.spec_from_file_location("ktest_scenario", path)
-    if spec is None or spec.loader is None:
-        raise SystemExit(f"{path}: cannot be imported")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    _scenario.registry.clear()
+    module = _import(path, "ktest_scenario")
     if len(_scenario.registry) != 1:
         names = [s.name for s in _scenario.registry]
-        raise SystemExit(f"{path}: expected exactly one @scenario, found {len(names)}: {names}")
+        raise LoadError(f"{path}: expected exactly one @scenario, found {len(names)}: {names}")
     found = _scenario.registry[0]
     if not found.doc:
         found.doc = inspect.cleandoc(module.__doc__ or "")
     return found
 
 
-def import_site_files(prefix: str, paths: list[str]) -> None:
-    """Import the site's health recipe files; importing registers what they define."""
-    for i, path in enumerate(paths):
-        sys.path.insert(0, os.path.dirname(path))
-        spec = importlib.util.spec_from_file_location(f"{prefix}_{i}", path)
-        if spec is None or spec.loader is None:
-            raise SystemExit(f"{path}: cannot be imported")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-
-
-def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] not in ("describe", "run"):
-        raise SystemExit("usage: python3 -m ktest.runner describe|run <scenario.py>")
-    command, path = argv
-    scenario = load(path)
-    if command == "describe":
-        json.dump(scenario.describe(), sys.stdout)
-        return 0
+def run(scenario: _scenario.Scenario) -> None:
+    """Run the health recipes, then the scenario. Errors go to the run (run.error), not to the caller."""
     info = call_obj("run.info")
     t = Test(info)
-    import_site_files("ktest_health", info.strs("health"))
     try:
+        for i, path in enumerate(info.strs("health")):
+            _add_path(os.path.dirname(path))
+            _import(path, f"ktest_health_{i}")
         before = health.ensure_healthy(t, "before")
         broken = [f for f in before if not f.fixed]
         if broken:
             call("run.error",
-                 message="the system is unhealthy before the test; not running it: " +
+                 message="the system is unhealthy before the test; the test does not run: " +
                  "; ".join(f"{f.recipe}: {f.after or f.problem}" for f in broken))
-            return EXIT_REPORTED
+            return
         scenario.fn(t, **info.obj("params"))
     except Cancelled:
-        return EXIT_REPORTED
-    except BaseException:
-        text = traceback.format_exc()
-        sys.stderr.write(text)
-        try:
-            call("run.error", message=text.strip().splitlines()[-1] + "\n" + text)
-        except BaseException:
-            return 1
+        return
+    except BaseException:  # pylint: disable=broad-exception-caught  # the run records every error
+        _report(traceback.format_exc())
         _after_failure(t)
-        return EXIT_REPORTED
+        return
     finally:
         t.stop_background()
     status = call_obj("run.status")
     if status.int("failed_checks", default=0) or status.int("errors", default=0):
         _after_failure(t)
-    return 0
 
 
 def _after_failure(t: Test) -> None:
-    """A failed or errored test may have left the system unusable: capture the state (collectors),
-    then run the site's health recipes."""
+    """A failed test can leave the system unusable. Save the state (collectors), then run the
+    site's health recipes."""
     try:
         call("collect.run")
         health.ensure_healthy(t, "after")
     except Cancelled:
         pass
-    except BaseException:
-        text = traceback.format_exc()
-        sys.stderr.write(text)
-        call("run.error", message="recovery after the failure failed: " + text.strip().splitlines()[-1] + "\n" + text)
+    except BaseException:  # pylint: disable=broad-exception-caught
+        _report(traceback.format_exc(), "recovery after the failure failed: ")
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+def _report(text: str, prefix: str = "") -> None:
+    sys.stderr.write(text)
+    try:
+        call("run.error", message=prefix + text.strip().splitlines()[-1] + "\n" + text)
+    except Cancelled:
+        pass
+
+
+def _add_path(directory: str) -> None:
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+
+
+def _import(path: str, name: str) -> object:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise LoadError(f"{path}: cannot be imported")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as e:
+        raise LoadError(f"{path}: {type(e).__name__}: {e}") from e
+    return module

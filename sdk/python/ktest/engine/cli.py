@@ -94,7 +94,7 @@ def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) ->
         elif a.command == "compare":
             compare(a.dirs, out)
         elif a.command == "describe":
-            out.write(json.dumps(describe(ctx, a.scenario).to_json(), indent=2) + "\n")
+            out.write(json.dumps(describe(a.scenario).to_json(), indent=2) + "\n")
         elif a.command == "doctor":
             code = doctor(ctx, a.site, out)
         elif a.command == "health":
@@ -143,7 +143,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
     items: list[tuple[str, Meta, dict[str, Any]]] = []
     for sc in scenarios:
         path = os.path.abspath(sc)
-        meta = describe(ctx, path)
+        meta = describe(path)
         mine = [kv for kv in sets if kv.partition("=")[0] in meta.params]
         try:
             params = resolve_params(meta, mine)

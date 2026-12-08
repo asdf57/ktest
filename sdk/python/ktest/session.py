@@ -19,19 +19,19 @@ and a log) is in a temp dir that close() removes; if cleanup is incomplete, or t
 before closing, `ktest recover <that dir>` runs the pending undo entries."""
 
 import atexit
-import json
+import contextlib
 import os
 import shutil
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from types import TracebackType
 from typing import TextIO, TypedDict, Unpack
 
 from . import _rpc
 from ._api import Test
-from ._json import Json, JSONInput, JSONValue, plain
+from ._json import Json, JSONValue
 
 
 class KtestConfig(TypedDict, total=False):
@@ -155,17 +155,10 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     r.ssh.warm(r.nodes)
     r.log.printf(f"session {r.id}")
     r.r.event("engine", "scenario.start", "", {"params": {}})
-    methods = r.methods()
-
-    def direct(method: str, params: Mapping[str, JSONInput]) -> JSONValue:
-        # The same JSON round trip as over the socket, so results and errors are identical.
-        result, error = core.dispatch(ctx, methods, method, json.loads(json.dumps(plain(params))))
-        if error is not None:
-            return {"error": {"code": error.code, "message": error.message}}
-        return {"result": json.loads(json.dumps(result))}
+    connection = contextlib.ExitStack()
 
     def close() -> str:
-        _rpc.direct = None
+        connection.close()
         left = 1
         try:
             r.r.event("engine", "scenario.end", "", None)
@@ -184,7 +177,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
             else:
                 shutil.rmtree(state, ignore_errors=True)
 
-    _rpc.direct = direct
+    connection.enter_context(r.connect(ctx))
     try:
         return _rpc.call_obj("run.info"), close
     except BaseException:
