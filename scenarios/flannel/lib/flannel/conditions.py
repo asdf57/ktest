@@ -1,19 +1,52 @@
-"""What a trial sets up before the reboot (trial.sh's label parts) as named options. apply() sets them in
-trial.sh's order with the same plays and variables; options that are off are switched off explicitly."""
+"""The conditions of a trial and apply(), which sets them on the lab node with the lab's experiment plays."""
 
 import os
 import re
+import shlex
 from dataclasses import dataclass
 from enum import Enum
 
-from ktest import JSON, BootCommand, Json, PlayToggle, Test
+from ktest import JSON, Json, Node, Test
 
-from .lab import Lab
 from .load import NS, hostport_daemonset, work_load
+
+SUBNET_ENV = "/run/flannel/subnet.env"  # Flannel is ready once it wrote this
+
+
+@dataclass(frozen=True)
+class Lab:
+    """The lab node and paths, from the site file's `vars.flannel`."""
+
+    node: Node
+    script_dir: str  # private copies of the startup script (guard-vN), never in git
+    lab_dir: str  # lab copies of some experiment plays
+    experiments: str
+    kubectl: str  # the kubectl the localhost plays use
+    api_host: str  # the API server address Flannel and Multus use with api_endpoint_direct
+    refresh_credentials: str  # refreshes the runner's SSH certificate (24 h)
+
+    @classmethod
+    def from_site(cls, t: Test) -> "Lab":
+        s = t.settings("flannel", {
+            "node": "beelink", "script_dir": "/work/private", "lab_dir": "/work",
+            "experiments": "/homelab/ansible-roles/experiments", "kubectl": "/tmp/k123-kubectl", "api_host": "10.1.1.28",
+            "refresh_credentials": "python3 /homelab/ansible-roles/operators/runner_credentials.py",
+        })
+        return cls(t.node(s.str("node")), s.str("script_dir"), s.str("lab_dir"), s.str("experiments"), s.str("kubectl"),
+                   s.str("api_host"), s.str("refresh_credentials"))
+
+    def flannel_ready(self) -> bool:
+        return bool(self.node.file(SUBNET_ENV))
+
+
+@dataclass(frozen=True)
+class BootCommand:
+    at: int  # seconds since boot
+    command: str
 
 
 class Chaos(Enum):
-    """One disruption in the new boot: the command byte for byte as trial.sh passed it to the boot_chaos play."""
+    """One disruption in the new boot: a shell command and the uptime (s) it starts at."""
 
     KILL_HOLD_SCRIPT = BootCommand(70, 'pkill -KILL -f "sbin/flannel-first\\$"')
     """SIGKILL the hold script (flannel-first) 70 s into the boot."""
@@ -57,123 +90,150 @@ class Chaos(Enum):
 
 @dataclass(frozen=True)
 class Conditions:
-    """The node and cluster conditions of one trial. Every option is off by default; each description ends
-    with its part of the lab label."""
+    """The node and cluster conditions of one trial. Every option is off by default."""
 
     api_endpoint_direct: bool = False
-    """Flannel and Multus reach the API server directly (KUBERNETES_SERVICE_HOST/PORT), not via the ClusterIP. (envapi)"""
+    """Flannel and Multus reach the API server directly (KUBERNETES_SERVICE_HOST/PORT), not via the ClusterIP."""
     endpoint_churn_every: int | None = None
-    """One backend Deployment is rolling-restarted every N s for the whole trial. (cN)"""
+    """One backend Deployment is rolling-restarted every N s for the whole trial."""
     hostport_pods: int | None = None
-    """N of the 80 work pods on the node have 4 hostPorts each (None: leave the load as it is). (hpN)"""
+    """N of the 80 work pods on the node have 4 hostPorts each (None: leave the load as it is)."""
     lock_contention_loops: int = 0
-    """N synthetic loops contending for the xtables lock from boot. (hN / gN)"""
+    """N synthetic loops contending for the xtables lock from boot."""
     lock_contention_decays: bool = False
-    """The contention decays as the node's pods come up (target 87 ready sandboxes). (gN)"""
+    """The contention decays as the node's pods come up (target 87 ready sandboxes)."""
     cpu_hog_loops: int = 0
-    """N CPU busy loops from boot, for 10 min (CPU starvation). (hogN)"""
+    """N CPU busy loops from boot, for 10 min (CPU starvation)."""
     hostport_daemonset: bool = False
-    """A DaemonSet pod with 4 hostPorts on the pod network runs on the node (a drain does not evict it). (dshp)"""
+    """A DaemonSet pod with 4 hostPorts on the pod network runs on the node (a drain does not evict it)."""
     flannel_delay: int = 0
-    """Flannel is kept off the node until N s after the API reports the new boot. (lateN)"""
+    """Flannel is kept off the node until N s after the API reports the new boot."""
     delete_kube_proxy_while_held: bool = False
-    """The node's kube-proxy pod is deleted 3 s after it starts in the new boot. (kpdel)"""
+    """The node's kube-proxy pod is deleted 3 s after it starts in the new boot."""
     delete_pods_before_flannel: bool = False
-    """Four work pods (work-10..13) are deleted 45 s after the new boot is reported (pods still waiting for Flannel). (earlydel)"""
+    """Four work pods (work-10..13) are deleted 45 s after the new boot is reported (pods still waiting for Flannel)."""
     chaos: Chaos | None = None
-    """One disruption in the new boot. (chaosNAME)"""
+    """One disruption in the new boot."""
 
 
-# How long a trial waits and watches (the lab's run-batch.sh limits).
-SETTLE_MAX = 120  # SETTLE_MAX_SECONDS: wait this long for a settled, programmed node, then reboot anyway
-TRIAL_MAX = 780  # TRIAL_MAX_SECONDS: watch the node this long after the reboot
+SETTLE_MAX = 120  # wait this long for a settled, programmed node, then reboot anyway
+TRIAL_MAX = 780  # watch the node this long after the reboot
 
-# Pods on the lab node when it is settled: the 80 work pods plus the system and load pods. Decaying lock
-# contention fades out as the node's ready sandboxes approach this number.
+# Decaying lock contention fades out as the node's ready sandboxes approach this (80 work pods + system pods).
 SETTLED_SANDBOXES = 87
-# How long systemd lets the startup script's unit run (RuntimeMaxSec), as the lab set it: the before-kubelet
-# unit (v11 and later; v14 holds at most 600 s) and the older after-kubelet unit.
+# RuntimeMaxSec of the startup script's unit: before kubelet (v11 and later) or after kubelet (older).
 BEFORE_KUBELET_RUNTIME_MAX = 720
 AFTER_KUBELET_RUNTIME_MAX = 3700
 
 FLANNEL_IMAGES = ["ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3", "ghcr.io/flannel-io/flannel:v0.28.9"]
 
+# Experiments of earlier investigations: always switched off.
+ALWAYS_OFF = ["{exp}/boot_delay/play.yml", "{work}/cni_conf_remove/play.yml", "{work}/uncordon_after_flannel/play.yml",
+              "{work}/exec_trace/play.yml"]
+
+
+def toggle(t: Test, play: str, node: Node | None, on: bool, vars: JSON | None = None, env: dict[str, str] | None = None) -> None:
+    """An experiment play: mode=install with its vars, or mode=uninstall. node=None for localhost plays.
+    No undo: every trial sets every experiment."""
+    if on:
+        t.ansible.play(play, limit=node, vars={"mode": "install", **(vars or {})}, env=env)
+    else:
+        t.ansible.play(play, limit=node, vars={"mode": "uninstall"}, env=env)
+
 
 def apply(t: Test, lab: Lab, c: Conditions, script: str) -> None:
-    """Set every experiment on the node on or off, in the lab's order (trial.sh before ab-scale.sh).
-    No undo: every trial sets every experiment, and the node stays as the last trial left it."""
+    """Set every experiment on the node on or off. The node stays as the last trial left it."""
     exp, work, node = lab.experiments, lab.lab_dir, lab.node
     kubectl = {"KUBECTL": lab.kubectl}
-    # The previous trial may have left the node rebooting: wait until it answers (at most 10 min).
+    # The previous trial may have left the node rebooting.
     t.wait.until(node.reachable, timeout=600, interval=5, what=f"{node.name} answers over SSH")
     if lab.refresh_credentials:
-        # Runner shells keep the SSH certificate fetched at startup (24 h); refresh it every trial.
-        t.shell(lab.refresh_credentials, timeout=120, check=True)
-    # Experiments of earlier trials that the final ones never turned on are switched off, as trial.sh did.
-    PlayToggle(f"{exp}/boot_delay/play.yml").set(t, node, False)
-    decay_target = 0  # 0: the contention does not decay
-    if c.lock_contention_decays:
-        decay_target = SETTLED_SANDBOXES
-    PlayToggle(f"{exp}/lock_contention/play.yml").set(t, node, c.lock_contention_loops > 0, {
-        "lock_contention_loops": c.lock_contention_loops, "lock_contention_decay_target": decay_target})
-    # containerd_wipe is the lab's prod boot flow: always installed, prefetching Flannel's and the pause image.
-    prefetch: JSON = {"containerd_wipe_prefetch": True, "containerd_wipe_prefetch_images": [*FLANNEL_IMAGES, "registry.k8s.io/pause:3.6"]}
-    PlayToggle(f"{exp}/containerd_wipe/play.yml").set(t, node, True, prefetch)
-    PlayToggle(f"{exp}/api_endpoint_env/play.yml", localhost=True).set(
-        t, node, c.api_endpoint_direct, {"api_endpoint_host": lab.api_host, "api_endpoint_port": 6443}, env=kubectl)
-    PlayToggle(f"{work}/multus_readiness/play.yml", localhost=True).set(t, node, False, env=kubectl)
-    gate = node.run('grep -o "readinessindicatorfile[^,]*" /etc/cni/net.d/00-multus.conf || echo no-readiness-gate', check=False).stdout.strip()
-    lab.note("cni-gate.log", f"multus conf on {node.name}: {gate}")
+        t.shell(lab.refresh_credentials, timeout=120)
+    for play in ALWAYS_OFF:
+        toggle(t, play.format(exp=exp, work=work), node, False)
+    toggle(t, f"{work}/multus_readiness/play.yml", None, False, env=kubectl)
+    toggle(t, f"{exp}/lock_contention/play.yml", node, c.lock_contention_loops > 0, {
+        "lock_contention_loops": c.lock_contention_loops,
+        "lock_contention_decay_target": SETTLED_SANDBOXES if c.lock_contention_decays else 0})
+    # containerd_wipe is the lab's prod boot flow: always on, prefetching Flannel's and the pause image.
+    toggle(t, f"{exp}/containerd_wipe/play.yml", node, True, {
+        "containerd_wipe_prefetch": True, "containerd_wipe_prefetch_images": [*FLANNEL_IMAGES, "registry.k8s.io/pause:3.6"]})
+    toggle(t, f"{exp}/api_endpoint_env/play.yml", None, c.api_endpoint_direct,
+           {"api_endpoint_host": lab.api_host, "api_endpoint_port": 6443}, env=kubectl)
     # Leaked pod-IP reservations from the previous boot would starve this trial; release them.
-    PlayToggle(f"{exp}/ipam_gc/play.yml").run(t, node, "run")
-    # The startup script: off for script "none"; otherwise its before-kubelet unit (v11 and later) or the
-    # older after-kubelet one (v10 and earlier). The after-kubelet play is also the one that removes the script.
-    after_kubelet_play = PlayToggle(f"{exp}/flannel_first/play.yml")
-    if script == "none":
-        after_kubelet_play.set(t, node, False)
-    else:
-        path = os.path.join(lab.script_dir, f"guard-{script}")
-        if not os.path.exists(path):
-            raise FileNotFoundError(path)
-        if _version(script) >= 11:
-            PlayToggle(f"{work}/flannel_first_v11/play.yml").set(t, node, True, {
-                "flannel_first_script": path, "flannel_first_runtime_max_seconds": BEFORE_KUBELET_RUNTIME_MAX})
-        else:
-            after_kubelet_play.set(t, node, True, {
-                "flannel_first_script": path, "flannel_first_needs_jq": True,
-                "flannel_first_runtime_max_seconds": AFTER_KUBELET_RUNTIME_MAX})
-    PlayToggle(f"{work}/multus_atomic_install/play.yml", localhost=True).set(t, node, True, env=kubectl)
-    PlayToggle(f"{work}/cni_conf_remove/play.yml").set(t, node, False)
+    t.ansible.play(f"{exp}/ipam_gc/play.yml", limit=node, vars={"mode": "run"})
+    _startup_script(t, lab, script)
+    toggle(t, f"{work}/multus_atomic_install/play.yml", None, True, env=kubectl)
     if c.hostport_pods is not None:
-        # Changes the lab's long-lived load (not created by this run): no undo, as in trial.sh.
-        t.k8s.apply(work_load(node.name, 80, c.hostport_pods, "work"), undo=False)
-    PlayToggle(f"{work}/exec_trace/play.yml").set(t, node, True)
-    PlayToggle(f"{work}/cpu_hog/play.yml").set(t, node, c.cpu_hog_loops > 0, {"cpu_hog_loops": c.cpu_hog_loops})
-    PlayToggle(f"{work}/uncordon_after_flannel/play.yml").set(t, node, False)
+        # Changes the lab's long-lived load: no undo.
+        t.k8s.apply(work_load(node.name, 80, c.hostport_pods), undo=False)
+    toggle(t, f"{work}/cpu_hog/play.yml", node, c.cpu_hog_loops > 0, {"cpu_hog_loops": c.cpu_hog_loops})
     if c.hostport_daemonset:
         t.k8s.apply(hostport_daemonset(node.name), undo=False)
-        # trial.sh: `kubectl rollout status ds/hostport-ds --timeout=300s >/dev/null` - the result was not
-        # checked, the trial went on either way (e.g. the node still loaded by the previous trial's contention).
-        try:
-            t.wait.until(lambda: _daemonset_ready(t), timeout=300, interval=5, what="hostport-ds rolled out")
-        except TimeoutError:
-            t.log("hostport-ds not rolled out after 300 s; going on, as trial.sh did")
+        # Not required: under the previous trial's contention it may still be rolling out.
+        t.wait.until(lambda: _daemonset_ready(t), timeout=300, interval=5, what="hostport-ds rolled out", on_timeout="return")
     elif t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) is not None:
         t.k8s.delete("apps/v1", "DaemonSet", "hostport-ds", namespace=NS)
     if c.chaos:
-        # The boot_chaos play's mechanism, generic: same files (the tag names them), same once-only runner.
-        node.at_boot(c.chaos.value, tag="homelab-boot-chaos")
+        at_next_boot(node, c.chaos.value)
 
 
-def _version(script: str) -> int:
-    """The number of a script version: "v14" -> 14."""
+def _startup_script(t: Test, lab: Lab, script: str) -> None:
+    """Off for "none"; otherwise guard-vN as the before-kubelet unit (v11 and later) or the older after-kubelet
+    one. The after-kubelet play also removes the script."""
+    after_kubelet = f"{lab.experiments}/flannel_first/play.yml"
+    if script == "none":
+        toggle(t, after_kubelet, lab.node, False)
+        return
+    path = os.path.join(lab.script_dir, f"guard-{script}")
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
     found = re.fullmatch(r"v(\d+)", script)
     if found is None:
         raise ValueError(f"script version {script!r} is not vN")
-    return int(found.group(1))
+    if int(found.group(1)) >= 11:
+        toggle(t, f"{lab.lab_dir}/flannel_first_v11/play.yml", lab.node, True, {
+            "flannel_first_script": path, "flannel_first_runtime_max_seconds": BEFORE_KUBELET_RUNTIME_MAX})
+    else:
+        toggle(t, after_kubelet, lab.node, True, {
+            "flannel_first_script": path, "flannel_first_needs_jq": True, "flannel_first_runtime_max_seconds": AFTER_KUBELET_RUNTIME_MAX})
 
 
 def _daemonset_ready(t: Test) -> bool:
     status = (t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) or Json()).obj("status")
     desired = status.int("desiredNumberScheduled", default=-1)
     return desired == status.int("numberReady", default=-2) == status.int("updatedNumberScheduled", default=-3)
+
+
+TAG = "homelab-boot-chaos"
+RUNNER = f"""#!/bin/sh
+# Run the command in /var/lib/{TAG}.armed (line 1: uptime, rest: command) once, at that uptime.
+f=/var/lib/{TAG}.armed
+[ -e "$f" ] || exit 0
+at=$(sed -n 1p "$f"); cmd=$(sed -n '2,$p' "$f")
+while [ "$(cut -d. -f1 /proc/uptime)" -lt "$at" ]; do sleep 0.5; done
+rm -f "$f"; sync
+logger -t {TAG} "uptime ${{at}}s: $cmd"
+sh -c "$cmd"
+"""
+UNIT = f"""[Unit]
+Description=run one command at a set uptime of the next boot, once
+DefaultDependencies=no
+After=local-fs.target
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/{TAG}
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def at_next_boot(node: Node, c: BootCommand) -> None:
+    """Run c.command once in the node's next boot, c.at s after boot. The armed file is removed (and synced)
+    before the command runs, so a command that crashes the node cannot repeat. Undone at cleanup."""
+    node.run(f"cat > /usr/local/sbin/{TAG} <<'EOF_RUNNER'\n{RUNNER}EOF_RUNNER\nchmod 0755 /usr/local/sbin/{TAG}\n"
+             f"cat > /etc/systemd/system/{TAG}.service <<'EOF_UNIT'\n{UNIT}EOF_UNIT\n"
+             f"printf '%s\\n%s\\n' {c.at} {shlex.quote(c.command)} > /var/lib/{TAG}.armed\n"
+             f"systemctl daemon-reload && systemctl enable --quiet {TAG}.service",
+             undo=f"systemctl disable --quiet {TAG}.service 2>/dev/null; rm -f /etc/systemd/system/{TAG}.service "
+                  f"/usr/local/sbin/{TAG} /var/lib/{TAG}.armed; systemctl daemon-reload")

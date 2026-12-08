@@ -18,6 +18,10 @@ git clone <this repo> && cd ktest
 ./ktest run scenarios/smoke.py   # a first, harmless test
 ```
 
+Simple tests to start from are in `scenarios/basics/`: pods schedule, run and
+go away (`pods.py`), a cordoned node takes no pods until uncordoned
+(`cordon.py --set node=<name>`), a DaemonSet runs once per node (`daemonset.py`).
+
 `./ktest init` writes `site.yaml`, the description of your site. With an
 Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
 fills in the nodes for you (their names must match the Kubernetes node names).
@@ -341,9 +345,12 @@ and a function of one argument, `stopping`, an event set when it should stop
 (pass other arguments with a lambda, so they are type-checked):
 
 ```python
-from ktest.workloads import churn
+def churn(t: Test, every: float, stopping: threading.Event) -> None:
+    while not stopping.is_set():
+        t.k8s.rollout_restart("Deployment", "web", "default")
+        stopping.wait(every)
 
-background = t.background("churn", lambda stopping: churn(t, "default", "app=web", 5, stopping))   # a restart every 5 s
+background = t.background("churn", lambda stopping: churn(t, 5, stopping))   # a restart every 5 s
 ...
 background.stop()             # or let the test's end stop it
 ```
@@ -381,25 +388,14 @@ specific to one test belong in the site's health recipes instead (see
 ### Sharing code between tests
 
 Put shared code in a `lib/` directory next to (or above) the tests; ktest adds
-the nearest one to the import path. Before writing a helper, check `ktest.*`:
-it already has generic building blocks used across tests:
+the nearest one to the import path (`scenarios/flannel/lib/flannel` is an example).
 
-| Module | What it does |
-|---|---|
-| `ktest.reboots` | `reboot_and_watch`: settle, reboot, watch the recovery with pod states and an abort rule; returns a `MeasuredReboot` with `expect_recovered()` and `expect_not_aborted()` |
-| `ktest.toggles` | `PlayToggle`: an experiment play switched on or off |
-| `ktest.workloads` | `churn`: rolling restarts every N seconds |
-| `ktest.pods` | `delete_and_time`: delete pods and time how long each takes to go |
-| `ktest.timing` | `after_new_boot`: wait for a new boot, then a delay |
-| `ktest.kube_proxy` | `programmed`: does kube-proxy have a chain for every Service? |
-| `ktest.health` | health recipes (see below) |
-| `node` / `pod` as network endpoints | `pod.run(cmd)` runs in the pod's netns with the node's tools; `interfaces()`, `address_of(ifname)`, `probe(other)` (`.via()`, `.size()`, `.count()`, `.run()` returning `expect_reachable/unreachable/path/mtu/loss/latency`), `tc(dev)` (`expect_qdisc`, `expect_filter(..., offloaded=)`, `packets()`) |
-
-New capabilities follow the same shape: a method on the object it concerns
-(`Node`, `Pod`, `Test`) that returns a result, and the result's `expect_*`
-methods record the checks. See DESIGN.md §17.1.
-| `node.at_boot(BootCommand(at, cmd))` | run a command N seconds into the next boot |
-| `t.settings(section, defaults)` | read site-specific settings from `site.yaml`'s `vars:` |
+Nodes and pods are also network endpoints: `pod.run(cmd)` runs in the pod's
+netns with the node's tools; `interfaces()`, `address_of(ifname)`, `probe(other)`
+(`.via()`, `.size()`, `.count()`, `.run()` returning
+`expect_reachable/unreachable/path/mtu/loss/latency`), `tc(dev)` (`expect_qdisc`,
+`expect_filter(..., offloaded=)`, `packets()`). `t.settings(section, defaults)`
+reads site-specific settings from `site.yaml`'s `vars:`.
 
 ### Checklist for a new test
 
@@ -506,59 +502,21 @@ The check returns a description of the problem, or `None` when all is well.
 - **Where findings go:** into `verdicts.json`. A sweep stops while a problem
   is unfixed.
 
-## The Flannel lab trials
+## The Flannel boot trials
 
-`scenarios/flannel/` reproduces the Flannel startup trials the lab ran on
-2026-11-12/13 with the final v14 startup script. One scenario, `trial.py`,
-runs one case: it does exactly what the lab's `trial.sh` + `ab-scale.sh` did
-for that combination of conditions.
+`scenarios/flannel/trial.py` reboots the lab node under one case's conditions
+and checks that it recovers: every pod on the node Running again within the
+watch window, Flannel not stalled, and the startup script left nothing behind.
 
 ```sh
 ./ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
 ./ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 ...
 ```
 
-The cases are one table, `lib/flannel/cases.py`: a name, the question, the
-lab's label, and the conditions:
-
-```python
-"kill_hold_script": Case(
-    "Does the node recover when the hold script is SIGKILLed mid-boot?",
-    "envapi-late240-chaoskill9-c5-hp8",
-    replace(HELD, chaos=Chaos.KILL_HOLD_SCRIPT)),
-```
-
-- **Conditions** are named options, each documented in
-  `lib/flannel/conditions.py` with the lab label part it stands for
-  (`envapi`, `late240`, ...). `Chaos` is the disruption in the new boot, the
-  command byte for byte as the lab ran it.
-- **`Trial`** (`lib/flannel/reboot.py`) runs the lab's three phases:
-  - `set_up` applies the conditions and starts the background disruptions;
-  - `reboot` waits for a settled node, reboots it through the site's backend
-    and watches it recover;
-  - `measure` times the boot and reads the end state.
-
-  A trial passes when every pod on the node is Running again, Flannel did not
-  stall, and the startup script left nothing behind.
-- **The label** is the lab's name for the combination: side logs start with
-  it, and it's how `compare_lab.py` finds the lab's runs.
-- **Words like "hold script" or "gated portmap"** are defined at the top of
-  `lib/flannel/__init__.py`. Lab paths (node, script directory, plays, API
-  address) come from the site file's `vars.flannel`.
-
-Each trial inherits the node state the trial before it left behind. To
-reproduce the lab's results, run them in the lab's order with the lab's
-between-batch steps (`lab_steps/`), then compare:
-
-```sh
-scenarios/flannel/run_lab_sequence.sh --site <lab site>    # --from N to resume
-python3 scenarios/flannel/tools/compare_lab.py <lab-data> <run dir>...
-```
-
-`lab_sequence.txt` lists the order. The runner stops where `ktest sweep`
-would: on incomplete cleanup or an unhealthy system. `compare_lab.py` parses
-both sides the same way and checks each number against the lab's final-v14
-runs, using the lab's own run-to-run variation as the tolerance.
+The cases are one table, `lib/flannel/cases.py`: a name, the question, and the
+conditions (`lib/flannel/conditions.py`, which also sets them with the lab's
+experiment plays). What the startup script does is described at the top of
+`lib/flannel/__init__.py`; lab paths come from the site file's `vars.flannel`.
 
 ## Development
 

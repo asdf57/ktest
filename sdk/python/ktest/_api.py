@@ -64,14 +64,6 @@ def _optional_name(node: "Node | str | None") -> str | None:
     return _name(node)
 
 
-@dataclass(frozen=True)
-class BootCommand:
-    """A command to run once in a node's next boot, `at` seconds since boot (see Node.at_boot)."""
-
-    at: float
-    command: str
-
-
 class CommandFailed(Exception):
     """A node command exited non-zero and check=True."""
 
@@ -233,7 +225,7 @@ class BootTimeline:
 
 @dataclass
 class Pod(Endpoint):
-    """A pod as the API reports it. It is also a network endpoint: read/exec run in the pod's network
+    """A pod as the API reports it. It is also a network endpoint: run() runs in the pod's network
     namespace, entered from its node with the node's own tools (see ktest.net)."""
 
     namespace: str
@@ -394,43 +386,6 @@ class Node(Endpoint):
         if args:
             cmd = "bash -s -- " + shlex.join(args)
         return self.run(cmd, sudo=sudo, timeout=timeout, stdin=script, check=check)
-
-    def at_boot(self, command: "str | BootCommand", at: float | None = None, tag: str = "ktest-at-boot") -> Result:
-        """Run `command` once in the node's NEXT boot, at `at` seconds since boot (sh -c, as root).
-        The arm file is removed and synced before the command runs, so a command that reboots or
-        crashes the node cannot repeat; the run is logged with `logger -t <tag>`. Undo removes it."""
-        if isinstance(command, BootCommand):
-            command, at = command.command, command.at
-        if at is None:
-            raise ValueError("at_boot needs `at` (seconds since boot)")
-        name = re.sub(r"[^a-z0-9-]", "-", tag.lower())
-        unit, runner, armed = f"/etc/systemd/system/{name}.service", f"/usr/local/sbin/{name}", f"/var/lib/{name}.armed"
-        runner_text = f"""#!/bin/sh
-# ktest at_boot: at the uptime in line 1 of the armed file, run the command in its remaining lines - once.
-f={armed}
-[ -e "$f" ] || exit 0
-at=$(sed -n 1p "$f"); cmd=$(sed -n '2,$p' "$f")
-while [ "$(cut -d. -f1 /proc/uptime)" -lt "$at" ]; do sleep 0.5; done
-rm -f "$f"; sync
-logger -t {tag} "uptime ${{at}}s: $cmd"
-sh -c "$cmd"
-"""
-        unit_text = f"""[Unit]
-Description=ktest at_boot: run one command at a set uptime, once
-DefaultDependencies=no
-After=local-fs.target
-[Service]
-Type=simple
-ExecStart={runner}
-[Install]
-WantedBy=multi-user.target
-"""
-        install = (f"cat > {runner} <<'KTEST_RUNNER'\n{runner_text}KTEST_RUNNER\nchmod 0755 {runner}\n"
-                   f"cat > {unit} <<'KTEST_UNIT'\n{unit_text}KTEST_UNIT\n"
-                   f"printf '%s\\n%s\\n' {shlex.quote(str(int(at)))} {shlex.quote(command)} > {armed}\nchmod 0600 {armed}\n"
-                   f"systemctl daemon-reload\nsystemctl enable --quiet {name}.service")
-        undo = f"systemctl disable --quiet {name}.service 2>/dev/null; rm -f {unit} {runner} {armed}; systemctl daemon-reload"
-        return self.run(install, undo=undo, timeout=60)
 
     def uptime(self) -> float:
         return float(self.run("cut -d' ' -f1 /proc/uptime", sudo=False, check=True).stdout)

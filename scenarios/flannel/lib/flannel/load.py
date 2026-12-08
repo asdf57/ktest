@@ -33,7 +33,7 @@ def _deployment(name: str, spec: JSON, replicas: int = 1, recreate: bool = True)
     return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NS}, "spec": dep_spec}
 
 
-def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80, prefix: str = "work") -> list[JSON]:
+def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) -> list[JSON]:
     """gen-load.sh: one pause pod per Deployment on the node; the first
     `hostport_deployments` get 4 unique hostPorts (portmap work on every CNI
     ADD/DEL), plus a hostNetwork control Deployment that bypasses CNI."""
@@ -54,7 +54,7 @@ def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80, 
             ]
         else:
             ports = [{"containerPort": 8080}]
-        objs.append(_deployment(f"{prefix}-{i:02d}", _pod_spec(node, ports)))
+        objs.append(_deployment(f"work-{i:02d}", _pod_spec(node, ports)))
     return objs
 
 

@@ -1,12 +1,8 @@
 """ktest scenario SDK.
 
-Generic building blocks beyond `t` (README "Sharing code between tests"):
-ktest.reboots (a measured reboot), ktest.toggles (PlayToggle), ktest.workloads
-(churn), ktest.pods (delete_and_time), ktest.timing (after_new_boot),
-ktest.kube_proxy (programmed), ktest.health (recipes), ktest.action (site
-actions: node.reboot(via="cold_boot"), node.action(...)); on a node: file, has_file, pods,
-k8s_object, at_boot, run_script; command results: .json(), .lines(); on t:
-shell, note, settings, background, wait.new_boot / wait.file.
+Beyond `t`: ktest.health (recipes), ktest.action (site actions: node.reboot(via="cold_boot"),
+node.action(...)). On a node: run, file, has_file, pods, k8s_object, run_script. Command results:
+.json(), .lines(). On t: shell, note, settings, background, wait.until / node_ready / new_boot.
 
 A scenario is one decorated function in a Python file:
 
@@ -30,7 +26,6 @@ from ._api import (
     Action,
     Background,
     Boot,
-    BootCommand,
     BootTimeline,
     CommandFailed,
     Duration,
@@ -54,7 +49,6 @@ from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from ._rpc import Cancelled, GuardRefused, KtestError
 from ._scenario import MISSING, Param, Scenario, param, scenario
 from .session import KtestClient, KtestConfig
-from .toggles import PlayToggle
 
 __all__ = [
     "JSON",
@@ -68,7 +62,6 @@ __all__ = [
     "Action",
     "Background",
     "Boot",
-    "BootCommand",
     "BootTimeline",
     "Cancelled",
     "CommandFailed",
@@ -82,7 +75,6 @@ __all__ = [
     "NodeGroup",
     "Observation",
     "Param",
-    "PlayToggle",
     "Pod",
     "Result",
     "Scenario",
