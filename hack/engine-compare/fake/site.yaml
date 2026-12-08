@@ -1,9 +1,0 @@
-# Two fake nodes (bin/ssh runs their commands here) on the kind cluster's API.
-kubeconfig: ../../../.cache/kind/kubeconfig
-discover: false
-nodes: [{name: a, address: a}, {name: b, address: b}]
-guards:
-  max_disrupted: 1
-results:
-  dir: ../runs
-actions: [actions.py]

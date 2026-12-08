@@ -1,5 +1,5 @@
 """Commands on nodes with the system OpenSSH client, so the user's ssh config, agent,
-certificates and jump hosts all apply (internal/backend/ssh in the Go engine)."""
+certificates and jump hosts all apply."""
 
 import os
 import subprocess

@@ -1,92 +1,21 @@
 #!/usr/bin/env bash
-# ktest wrapper: get the ktest binary for this checkout, then run it.
-#   1. $KTEST_BIN, if set.
-#   2. With a Go toolchain: build from this checkout into .cache/ (rebuilt when sources change).
-#   3. Without Go: download the release pinned in VERSION, verified against release.sha256.
+# ktest: run the engine (Python) from this checkout. The node agent is a Go binary: it is built
+# into .cache/ when Go is available and its sources changed, or taken from .cache/ as it is
+# (put there by `make agent` elsewhere, or a release).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export KTEST_HOME=$here
 cache=$here/.cache
 
-die() {
-  echo "ktest: $*" >&2
-  exit 2
-}
-
-if [[ -n ${KTEST_BIN:-} ]]; then
-  exec "$KTEST_BIN" "$@"
-fi
-
-# The engine in Python (KTEST_ENGINE=python): the node agent is still a Go binary, built
-# here when Go is available (or put into .cache/ by a release download).
-if [[ ${KTEST_ENGINE:-} == python ]]; then
-  if command -v go > /dev/null 2>&1; then
-    arch=$(go env GOARCH)
-    agent=$cache/ktest-agent-linux-$arch
-    if [[ ! -x $agent || -n $(find "$here/cmd/ktest-agent" "$here/internal/agent" -newer "$agent" -print -quit) ]]; then
-      mkdir -p "$cache"
-      (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$agent.tmp" ./cmd/ktest-agent)
-      mv "$agent.tmp" "$agent"
-    fi
-  fi
-  export PYTHONPATH=$here/sdk/python${PYTHONPATH:+:$PYTHONPATH}
-  exec "${KTEST_PYTHON:-python3}" -m ktest.engine "$@"
-fi
-
 if command -v go > /dev/null 2>&1; then
-  # The CLI and the node agent for this machine's architecture; agents for other
-  # architectures are built by the engine when a node needs one.
   arch=$(go env GOARCH)
-  build() {
-    local out=$1 pkg=$2
-    local stale=no
-    if [[ ! -x $out ]]; then
-      stale=yes
-    elif [[ -n $(find "$here/cmd" "$here/internal" "$here/go.mod" "$here/go.sum" -newer "$out" -print -quit) ]]; then
-      stale=yes
-    fi
-    if [[ $stale == yes ]]; then
-      mkdir -p "$cache"
-      (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/asdf57/ktest/internal/engine.Version=$(cat VERSION)-dev" -o "$out.tmp" "$pkg")
-      mv "$out.tmp" "$out"
-    fi
-  }
-  build "$cache/ktest-dev" ./cmd/ktest
-  build "$cache/ktest-agent-linux-$arch" ./cmd/ktest-agent
-  exec "$cache/ktest-dev" "$@"
+  agent=$cache/ktest-agent-linux-$arch
+  if [[ ! -x $agent || -n $(find "$here/cmd/ktest-agent" "$here/internal/agent" "$here/go.mod" -newer "$agent" -print -quit) ]]; then
+    mkdir -p "$cache"
+    (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$agent.tmp" ./cmd/ktest-agent)
+    mv "$agent.tmp" "$agent"
+  fi
 fi
-
-version=$(cat "$here/VERSION")
-case $(uname -m) in
-  x86_64) arch=amd64 ;;
-  aarch64 | arm64) arch=arm64 ;;
-  *) die "unsupported architecture $(uname -m)" ;;
-esac
-# fetch <file>: download one pinned release file into .cache/ and verify it.
-fetch() {
-  local name=$1
-  local sum
-  sum=$(awk -v f="$name" '$2 == f {print $1}' "$here/release.sha256")
-  if [[ -z $sum ]]; then
-    die "no Go toolchain and no release file $name pinned in release.sha256; install Go, set KTEST_BIN, or run 'make dist' elsewhere"
-  fi
-  if [[ -x $cache/$name ]]; then
-    return
-  fi
-  mkdir -p "$cache"
-  local url=${KTEST_RELEASE_URL:-https://github.com/asdf57/ktest/releases/download}/v$version/$name
-  echo "ktest: downloading $url" >&2
-  curl -fsSL -o "$cache/$name.tmp" "$url"
-  if ! echo "$sum  $cache/$name.tmp" | sha256sum -c --quiet -; then
-    rm -f "$cache/$name.tmp"
-    die "checksum mismatch for $name"
-  fi
-  chmod +x "$cache/$name.tmp"
-  mv "$cache/$name.tmp" "$cache/$name"
-}
-fetch "ktest-$version-linux-$arch"
-for agent_arch in amd64 arm64; do
-  fetch "ktest-agent-$version-linux-$agent_arch"
-done
-exec "$cache/ktest-$version-linux-$arch" "$@"
+export PYTHONPATH=$here/sdk/python${PYTHONPATH:+:$PYTHONPATH}
+exec "${KTEST_PYTHON:-python3}" -m ktest.engine "$@"

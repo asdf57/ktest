@@ -1,0 +1,102 @@
+"""Fake nodes and a fake API server for running real scenarios in tests.
+
+The nodes are state dirs: fake/ssh (first on PATH) runs their commands on this machine. The API
+server answers the one call a run makes at the start (list the nodes) with an empty list."""
+
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import threading
+from dataclasses import dataclass
+from typing import override
+
+from ktest import Json
+from ktest._json import get_dict, get_str, loads
+
+REPO = pathlib.Path(__file__).resolve().parents[4]
+FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
+
+
+RESOURCES = {"kind": "APIResourceList", "groupVersion": "v1", "resources": [
+    {"name": "nodes", "kind": "Node", "namespaced": False, "verbs": ["list"]},
+    {"name": "pods", "kind": "Pod", "namespaced": True, "verbs": ["list"]},
+    {"name": "events", "kind": "Event", "namespaced": True, "verbs": ["list"]},
+]}
+
+
+class _API(http.server.BaseHTTPRequestHandler):
+    """An empty cluster: no nodes, no pods, no events."""
+
+    def do_GET(self) -> None:
+        body = json.dumps(RESOURCES if self.path.split("?")[0] == "/api/v1" else {"items": []}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@dataclass
+class Run:
+    code: int
+    output: str
+    dir: pathlib.Path
+
+    def verdicts(self) -> Json:
+        return Json(get_dict(loads((self.dir / "verdicts.json").read_text())))
+
+    def checks(self) -> dict[str, str]:
+        """check name -> verdict"""
+        return {c.str("name"): c.str("verdict") for c in self.verdicts().objs("checks")}
+
+    def timeline(self) -> list[str]:
+        return [get_str(loads(line), "name") for line in (self.dir / "timeline.jsonl").read_text().splitlines()]
+
+
+class Cluster:
+    """Two fake nodes, a and b, in `root`. Site actions go in actions.py next to the site file."""
+
+    def __init__(self, root: str, actions: str = "") -> None:
+        self.root = pathlib.Path(root)
+        self.api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _API)
+        threading.Thread(target=self.api.serve_forever, daemon=True).start()
+        (self.root / "bin").mkdir()
+        shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")
+        for node in ("a", "b"):
+            (self.root / "nodes" / node).mkdir(parents=True)
+            (self.root / "nodes" / node / "boot_id").write_text("boot-1\n")
+        port = self.api.server_address[1]
+        (self.root / "kubeconfig").write_text(json.dumps({
+            "apiVersion": "v1", "kind": "Config", "current-context": "fake",
+            "clusters": [{"name": "fake", "cluster": {"server": f"http://127.0.0.1:{port}"}}],
+            "users": [{"name": "fake", "user": {"token": "x"}}],
+            "contexts": [{"name": "fake", "context": {"cluster": "fake", "user": "fake"}}],
+        }))
+        site = "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
+        if actions:
+            (self.root / "actions.py").write_text(actions)
+            site += "actions: [actions.py]\n"
+        (self.root / "site.yaml").write_text(site)
+
+    def close(self) -> None:
+        self.api.shutdown()
+        self.api.server_close()
+
+    def node_file(self, node: str, name: str) -> pathlib.Path:
+        return self.root / "nodes" / node / name
+
+    def run(self, scenario: str, *flags: str) -> Run:
+        """`ktest run` of a scenario given as source, with --yes."""
+        path = self.root / "scenario.py"
+        path.write_text(scenario)
+        env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", KTEST_FAKE_NODES=str(self.root / "nodes"))
+        done = subprocess.run([str(REPO / "ktest"), "run", str(path), "--site", str(self.root / "site.yaml"), "--yes", *flags],
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=120, check=False)
+        return Run(done.returncode, done.stdout + done.stderr, (self.root / "runs" / "latest").resolve())

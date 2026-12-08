@@ -1,5 +1,5 @@
 """The site file: what the nodes are, how to reach them over SSH, the kubeconfig,
-and which backend provides each capability (internal/site in the Go engine)."""
+and which backend provides each capability."""
 
 import json
 import os
@@ -278,8 +278,8 @@ class Site:
         return None
 
 
-# Capabilities with a selectable backend and their defaults.
-DEFAULT_BACKENDS = {"node.exec": "ssh", "node.reboot": "ssh"}
+# What a site can choose a backend for, and the default. (Commands always go over SSH.)
+DEFAULT_BACKENDS = {"node.reboot": "ssh"}
 
 
 def known_backend_capabilities() -> list[str]:
@@ -343,8 +343,6 @@ def _normalize(s: Site, base: str) -> None:
     for capability, name in DEFAULT_BACKENDS.items():
         if capability not in s.backends:
             s.backends[capability] = BackendSpec(name=name)
-    if s.backends["node.exec"].name != "ssh":
-        raise SiteError("backends: node.exec supports only ssh")
     s.ansible.project_dir = resolve_path(base, s.ansible.project_dir)
     s.ansible.inventory = resolve_path(base, s.ansible.inventory)
     if s.ansible.playbook == "":

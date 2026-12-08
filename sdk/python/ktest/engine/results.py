@@ -1,5 +1,5 @@
 """Checks, metrics, health findings and the timeline of one run; verdicts.json, metrics.json
-and junit.xml at the end (internal/engine/results.go)."""
+and junit.xml at the end."""
 
 import os
 import threading

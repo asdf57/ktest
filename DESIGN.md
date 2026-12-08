@@ -35,7 +35,7 @@ git clone <ktest> && cd ktest
   *backends* (SSH, Ansible, IPMI, ...). New backends and probes plug in without
   touching tests.
 - Easy tests: written in Python against a small SDK; all heavy work
-  (watches, sampling, safety, undo, results) lives in the Go engine.
+  (watches, sampling, safety, undo, results) lives in the engine.
 - Safe: every mutation has a registered undo that runs on any exit path and
   can be resumed after the runner dies.
 - Measurable: every run leaves a self-contained directory of raw data, a
@@ -75,7 +75,7 @@ Terminating pods from failed DELs; Multus init "Text file busy".
 
 ## 3. Architecture
 
-One Go binary, `ktest`, plays three roles:
+Two programs: the engine (`./ktest`, Python) on the runner host, and `ktest-agent` (Go) on the nodes:
 
 ```
                 ┌────────────────────────── runner host (laptop, homelabc container, CI) ─┐
@@ -97,28 +97,23 @@ One Go binary, `ktest`, plays three roles:
                          └─────────────────────────┘   └───────────────────────────┘
 ```
 
-- `ktest run|sweep|report|compare|recover|serve|init|doctor`: the CLI and engine.
-- `ktest agent`: the node agent (probes, samplers, collectors).
-- `ktest mesh`: the traffic endpoint used by dataplane tests (TCP/UDP/HTTP
-  echo, ICMP, sized DF probes, iperf-like throughput).
+- `./ktest run|sweep|compare|describe|recover|health|init|doctor`: the CLI and engine.
+- `ktest-agent`: the node agent (samplers, early-boot units), one static binary
+  copied over SSH, so the delivery path needs no registry.
 
-Same binary everywhere means one version, one supply chain, and the SSH
-delivery path needs no registry.
+### 3.1 Why one Python engine, a separate test process, and a Go agent
 
-### 3.1 Why Go engine + Python tests
-
-- The engine does the work that must be fast, concurrent and correct
-  (informers on thousands of pods, many SSH sessions, sampling at 100 ms,
-  undo on SIGINT). Go and client-go are the natural fit; kube-burner and
-  clusterloader2 made the same choice.
 - Tests are logic-heavy and change often; Python reads well and the people
   writing tests already write Ansible and Python operators.
-- Safety is in the engine, not the test: if a test script crashes, hangs or
-  is killed, the engine still runs undo and collectors. The SDK is a thin RPC
-  client, so a test cannot skip the safety layer by accident.
-- The protocol is the product: JSON-RPC 2.0 over a unix socket, with a JSON
-  Schema generated from Go types. Python is the first client; a Go or bash
-  client is possible later without engine changes.
+- The engine was first written in Go, then in Python as well; keeping two
+  engines equal cost more than Go bought. The engine is Python now, the same
+  language as the tests, the client (`KtestClient`) and the site actions.
+- Safety is in the engine, not the test: the test runs in its own process,
+  and if it crashes, hangs or is killed, the engine still runs undo and
+  collectors. The SDK is a thin RPC client over a unix socket, so a test
+  cannot skip the safety layer by accident.
+- The node agent (samplers at 100 ms, early-boot units) stays Go: one static
+  binary copied to a node, with nothing to install there.
 
 ### 3.2 Process model of a run
 
@@ -221,7 +216,7 @@ managers.
 ```python
 from ktest import scenario
 
-@scenario(requires=["cluster.apply"])
+@scenario
 def mesh(t):
     m = t.mesh.deploy(networks=["pod", "host"])          # DaemonSet of `ktest mesh`, undo = delete
     res = m.matrix(
@@ -241,7 +236,6 @@ def mesh(t):
 from ktest import scenario, param
 
 @scenario(
-    requires=["node.reboot", "node.exec"],
     params={
         "hostport_pods": param([0, 40, 80], default=0),
         "contention_loops": param([0, 64], default=0),
@@ -293,7 +287,7 @@ def density(t, pods_per_node, qps):
 ### 6.4 iptables contention study
 
 ```python
-@scenario(requires=["node.exec"], params={"services": param([1000, 10000, 25000])})
+@scenario(params={"services": param([1000, 10000, 25000])})
 def iptables_contention(t, services):
     node = t.node(params.node)
     t.load.services(count=services, endpoints_on=t.nodes.others(node))  # endpoints elsewhere, like the p23b lab fix
@@ -357,7 +351,6 @@ Every mutating call returns a handle and registers its undo in the engine;
 
 | Capability        | Default backend | Notes |
 |-------------------|-----------------|-------|
-| `node.exec`       | ssh             | `become` from site; mutating allowed |
 | `node.copy`       | ssh (sftp)      | used for agent delivery |
 | `node.reboot`     | ssh             | records `boot_id`, issues reboot, waits for SSH, **fails unless boot_id changed**; returns a boot handle with the timeline |
 | `node.drain`      | k8s             | cordon + eviction; undo = uncordon |
@@ -639,25 +632,15 @@ on the host against the bind-mounted `runs/`, or publish the port. The static
 
 ```
 ktest/
-  ktest                    # bash wrapper: fetch pinned release (sha256) into .cache/, exec it;
-                           # KTEST_DEV=1 or a Go toolchain -> go build instead
-  cmd/ktest/               # main: run, sweep, report, compare, recover, serve, init, doctor, agent, mesh
-  internal/engine/         # run lifecycle, RPC server, undo journal, guards, params/sweeps
-  internal/site/           # site file, discovery, ansible inventory import
-  internal/backend/{ssh,ansible,kube}/   # later: local, exec, ipmi
-  internal/agent/          # samplers and probes (node side)
-  internal/mesh/           # traffic endpoint and matrix logic
-  internal/load/           # templated object creation, QPS/burst, churn, lifecycle tracking
-  internal/observe/        # observer hub, timeline, series writer
-  internal/packs/{flannel,cilium,kubeproxy,multus,metallb,coredns}/
-  internal/report/         # verdicts, html, compare
-  sdk/python/ktest/        # Python SDK, standard library only
+  ktest                    # bash wrapper: builds the agent into .cache/ when Go is around, runs the engine
+  cmd/ktest-agent/         # the node agent (Go)
+  internal/agent/          # its samplers and probes
+  sdk/python/ktest/        # the SDK tests import (Test, Node, Json, KtestClient, ...)
+  sdk/python/ktest/engine/ # the engine: CLI, run lifecycle, RPC, undo journal, SSH, kube, Ansible
+  sdk/python/tests/        # unit tests and a run against fake nodes
   hack/kind.sh             # `make kind`: throwaway kind cluster with SSH-able nodes
   scenarios/               # built-in scenarios (section 9)
-  templates/               # load templates (pause pods, services, hostPort pods, ...)
-  plugins/                 # example exec plugins
-  deploy/                  # agent DaemonSet, mesh DaemonSet, RBAC, Grafana dashboards
-  docs/
+  demos/                   # KtestClient tours of a lab node
 ```
 
 Runtime dependencies on the runner: bash, curl, ssh, python3 (all in the

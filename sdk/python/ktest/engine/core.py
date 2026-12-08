@@ -1,6 +1,6 @@
 """One scenario run: start the Python test as a child process, serve its SDK calls over
 JSON-RPC, and on every exit path run collectors and the undo journal, then write the
-verdicts (internal/engine/engine.go, handlers.go, observe.go, agentnode.go, rpc.go)."""
+verdicts."""
 
 import hashlib
 import io
@@ -40,7 +40,6 @@ CODE_FAILED = 1
 CODE_GUARD = 2
 CODE_CANCELLED = 3
 
-KNOWN_CAPABILITIES = ["node.exec", "node.reboot", "cluster.apply", "ansible.play"]
 SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "xtables_lock"]
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
@@ -111,19 +110,16 @@ class Meta:
     """What a scenario declares, as printed by `python -m ktest.runner describe`."""
     name: str
     doc: str = ""
-    requires: list[str] = field(default_factory=list)
     params: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, raw: dict[str, Any]) -> "Meta":
-        return cls(str(raw.get("name") or ""), str(raw.get("doc") or ""), list(raw.get("requires") or []), dict(raw.get("params") or {}))
+        return cls(str(raw.get("name") or ""), str(raw.get("doc") or ""), dict(raw.get("params") or {}))
 
     def to_json(self) -> Struct:
         out = Struct(name=self.name)
         if self.doc:
             out["doc"] = self.doc
-        if self.requires:
-            out["requires"] = self.requires
         if self.params:
             specs: dict[str, Any] = {}
             for k, p in self.params.items():
@@ -369,7 +365,7 @@ type Handler = Callable[[Context, dict[str, Any]], Any]
 
 
 class Spec:
-    """Decode RPC params like the Go engine: unknown fields are an error, missing ones are zero."""
+    """Decode RPC params: unknown fields are an error, missing ones are zero."""
 
     def __init__(self, struct: str, **fields: str) -> None:
         self.struct = struct
@@ -501,16 +497,6 @@ class Run:
         if self.kube is None:
             raise RPCError(CODE_FAILED, "no cluster connection")
         return self.kube
-
-    def check_requires(self) -> None:
-        for capability in self.meta.requires:
-            if capability not in KNOWN_CAPABILITIES:
-                raise ParamError(f'scenario requires unknown capability "{capability}" (known: {", ".join(KNOWN_CAPABILITIES)})')
-            if capability == "ansible.play":
-                try:
-                    Runner(self.site.ansible, lambda _: None).available()
-                except AnsibleError as e:
-                    raise ParamError(f"scenario requires ansible.play: {e}") from None
 
     def create_dir(self) -> None:
         suffix = secrets.token_hex(2)
@@ -1575,7 +1561,6 @@ def dispatch(ctx: Context, methods: dict[str, Handler], method: str, params: Any
 def run_scenario(ctx: Context, env: Env, scenario: str, meta: Meta, params: dict[str, Any], opts: Options) -> tuple[int, str]:
     """A described scenario against a loaded environment: the exit code and run dir."""
     r = Run(env, scenario, meta, params, opts)
-    r.check_requires()
     r.create_dir()
     with open(os.path.join(r.dir, "log.txt"), "a", encoding="utf-8") as log_file:
         r.log = Logger(opts.out, log_file)

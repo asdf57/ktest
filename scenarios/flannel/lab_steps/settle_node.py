@@ -9,7 +9,7 @@ from ktest import Test, scenario
 MOST_NOT_RUNNING = 2
 
 
-@scenario(requires=["node.exec"])
+@scenario
 def settle_node(t: Test) -> None:
     lab = Lab(t)
 

@@ -1,5 +1,5 @@
 """`ktest` on the command line: run, sweep, compare, describe, doctor, health, recover, init,
-version (cmd/ktest and internal/engine/sweep.go, recover.go, doctor.go)."""
+version."""
 
 import json
 import os

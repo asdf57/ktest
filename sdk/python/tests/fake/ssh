@@ -1,0 +1,29 @@
+#!/bin/sh
+# A fake ssh for tests: runs the remote command here. Each node has a state dir,
+# $KTEST_FAKE_NODES/<host>, holding its boot ID. A reboot marks the node down (ssh exits
+# 255) and brings it back 3 s later with a new boot ID.
+# ssh [options] <host> -- <command>
+for arg; do
+  [ "$arg" = -- ] && host=$prev
+  prev=$arg
+done
+remote=$prev
+state=$KTEST_FAKE_NODES/$host
+case $remote in
+  *"systemctl reboot"*)
+    touch "$state/down"
+    (
+      sleep 3
+      echo "boot-$(date +%s%N)" > "$state/boot_id"
+      rm -f "$state/down"
+    ) > /dev/null 2>&1 &
+    exit 0
+    ;;
+esac
+if [ -e "$state/down" ]; then
+  echo "ssh: connect to host $host: Connection refused" >&2
+  exit 255
+fi
+remote=$(printf '%s' "$remote" | sed "s|/proc/sys/kernel/random/boot_id|$state/boot_id|g; s|sudo -n ||g")
+export KTEST_FAKE_NODE=$state
+exec sh -c "$remote"

@@ -33,7 +33,7 @@ def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | Non
     return name
 
 
-@scenario(requires=["node.exec"], params={"parent": param(str, "eth0", doc="the interface the VLANs are made on")})
+@scenario(params={"parent": param(str, "eth0", doc="the interface the VLANs are made on")})
 def vlan_connectivity(t: Test, parent: str) -> None:
     a, b = list(t.nodes)[:2]
 

@@ -11,7 +11,6 @@ from ktest import Test, param, scenario
 
 
 @scenario(
-    requires=["node.exec"],
     params={
         "node": param(str, doc="the node to restart kubelet on"),
         "restarts": param(int, 1, doc="how many times to restart kubelet"),

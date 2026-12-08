@@ -1,5 +1,5 @@
 """Ansible plays as ktest callables, with their output streamed to the run log, and the
-inventory's groups and vars (internal/backend/ansible in the Go engine)."""
+inventory's groups and vars."""
 
 import json
 import os

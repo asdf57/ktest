@@ -68,13 +68,12 @@ def _as_param(value: "Param | Value") -> Param:
 
 
 class Scenario:
-    def __init__(self, fn: Callable[..., object], name: str, requires: list[str], params: Mapping[str, Param | Value] | None,
+    def __init__(self, fn: Callable[..., object], name: str, params: Mapping[str, Param | Value] | None,
                  recover: Callable[..., object] | None = None) -> None:
         self.fn = fn
         self.recover = recover
         self.name = name
         self.doc = inspect.getdoc(fn) or ""
-        self.requires = list(requires)
         self.params = {key: _as_param(value) for key, value in (params or {}).items()}
         accepted = inspect.signature(fn).parameters
         for key in self.params:
@@ -85,7 +84,6 @@ class Scenario:
         return {
             "name": self.name,
             "doc": self.doc,
-            "requires": list(self.requires),
             "params": {key: p.describe() for key, p in self.params.items()},
         }
 
@@ -97,11 +95,11 @@ _registry: list[Scenario] = []
 def scenario[F: Callable[..., object]](fn: F, /) -> F: ...
 @overload
 def scenario[F: Callable[..., object]](
-    *, name: str | None = None, requires: list[str] | None = None, params: Mapping[str, Param | Value] | None = None,
+    *, name: str | None = None, params: Mapping[str, Param | Value] | None = None,
     recover: Callable[..., object] | None = None,
 ) -> Callable[[F], F]: ...
 def scenario[F: Callable[..., object]](
-    fn: F | None = None, /, *, name: str | None = None, requires: list[str] | None = None, params: Mapping[str, Param | Value] | None = None,
+    fn: F | None = None, /, *, name: str | None = None, params: Mapping[str, Param | Value] | None = None,
     recover: Callable[..., object] | None = None,
 ) -> F | Callable[[F], F]:
     """Mark the function that runs the test. It is called as fn(t, **params). `recover(t)`, if given,
@@ -109,7 +107,7 @@ def scenario[F: Callable[..., object]](
     for what only this test knows how to put right."""
 
     def wrap(f: F) -> F:
-        _registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), requires or [], params, recover))
+        _registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params, recover))
         return f
 
     if fn is not None:

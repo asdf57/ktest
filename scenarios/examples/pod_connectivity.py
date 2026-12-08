@@ -28,7 +28,7 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
     }
 
 
-@scenario(requires=["node.exec", "cluster.apply"], params={"mtu": param(int, 1500, doc="the pod network's expected MTU")})
+@scenario(params={"mtu": param(int, 1500, doc="the pod network's expected MTU")})
 def pod_connectivity(t: Test, mtu: int) -> None:
     nodes = list(t.nodes)
     namespace = "ktest-net-" + t.run_id[-4:]

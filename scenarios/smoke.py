@@ -19,7 +19,7 @@ def check_node(t: Test, node: Node) -> None:
     node.collect("uname.txt", "uname -a", sudo=False)
 
 
-@scenario(requires=["node.exec", "cluster.apply"])
+@scenario
 def smoke(t: Test) -> None:
     with t.step("every node answers over SSH"):
         t.nodes.run(lambda node: check_node(t, node))

@@ -30,7 +30,7 @@ def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> 
     }
 
 
-@scenario(requires=["node.exec", "cluster.apply"], params={"pods": param(int, 20), "node": param(str, doc="the node to observe")})
+@scenario(params={"pods": param(int, 20), "node": param(str, doc="the node to observe")})
 def observe_pods(t: Test, pods: int, node: str) -> None:
     target = t.node(node)
     with t.observe(target, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:

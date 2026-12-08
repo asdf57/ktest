@@ -22,10 +22,11 @@ git clone <this repo> && cd ktest
 Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
 fills in the nodes for you (their names must match the Kubernetes node names).
 
-`./ktest` builds itself from this checkout when Go is installed; otherwise it
-downloads the pinned release and verifies its checksum. Running tests needs
-only bash, ssh, curl and python3, so a fresh clone in a homelabc container
-works as is.
+`./ktest` runs the engine (Python 3.12+, plus PyYAML) from this checkout. The
+node agent is a small Go binary: `./ktest` builds it when Go is installed;
+on a runner without Go, copy in the `.cache/ktest-agent-linux-*` that
+`make agent` builds elsewhere. Otherwise running tests needs only bash, ssh
+and python3.
 
 ### Try it on a throwaway cluster
 
@@ -67,7 +68,6 @@ from ktest import Test, param, scenario
 
 
 @scenario(
-    requires=["node.exec"],
     params={
         "node": param(str, doc="the node to restart kubelet on"),
         "restarts": param(int, 1, doc="how many times to restart kubelet"),
@@ -101,9 +101,6 @@ Piece by piece:
 - **The docstring** says what question the test answers. `ktest describe`
   shows it, so write it for someone who has never seen the test.
 - **`@scenario`** marks the function ktest runs.
-  - `requires` lists what the test needs from the site (`node.exec`,
-    `node.reboot`, `ansible.play`, `cluster.apply`). If the site can't provide
-    one, the test is refused before it starts.
   - `params` are knobs you can set from the command line
     (`--set restarts=3`), each with a type, a description and, unless the
     test can't run without it (`node` here), a default.
@@ -385,7 +382,7 @@ recovery hook:
 def put_node_back(t: Test) -> None:
     t.nodes.get("beelink").exec("systemctl start kubelet")
 
-@scenario(requires=["node.exec"], recover=put_node_back)
+@scenario(recover=put_node_back)
 def my_test(t: Test) -> None: ...
 ```
 
@@ -580,6 +577,6 @@ runs, using the lab's own run-to-run variation as the tolerance.
 ## Development
 
 ```sh
-make test     # ty type checks, go vet, go test (incl. a fake-SSH reboot), Python unit tests
-make dist     # static linux/amd64 + arm64 binaries and their release.sha256 lines
+make test     # ty type checks, the agent's Go tests, the Python tests (incl. runs against fake nodes)
+make agent    # the node agent for amd64 and arm64 into .cache/ (for a runner without Go)
 ```

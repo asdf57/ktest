@@ -1,5 +1,5 @@
 """ktest's Kubernetes backend: generic apply/get/list/patch/delete of any kind, plus the
-node and pod reads the waits need (internal/backend/kube in the Go engine). Plain REST
+node and pod reads the waits need. Plain REST
 over http.client: the kubeconfig's certificates, tokens and exec plugins, API discovery
 for kind -> resource, server-side apply."""
 

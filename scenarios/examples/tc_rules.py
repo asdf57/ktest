@@ -19,7 +19,6 @@ PINGS = 5
     
 
 @scenario(
-    requires=["node.exec"],
     params={
         "node": param(str, doc="the node to put the rule on"),
         "dev": param(str, "eth0", doc="the interface to put the rule on"),

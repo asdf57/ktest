@@ -6,7 +6,7 @@ import time
 from ktest import Json, Test, param, scenario
 
 
-@scenario(requires=["node.exec", "node.reboot"], params={"node": param(str, doc="the node to reboot")})
+@scenario(params={"node": param(str, doc="the node to reboot")})
 def observe_reboot(t: Test, node: str) -> None:
     n = t.node(node)
     with t.observe(n, "pressure", "kube_proxy", "xtables_lock", max_duration="30m") as obs:

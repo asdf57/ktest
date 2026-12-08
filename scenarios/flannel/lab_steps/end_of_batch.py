@@ -7,7 +7,7 @@ from flannel.lab import Lab
 from ktest import PlayToggle, Test, scenario
 
 
-@scenario(requires=["ansible.play"])
+@scenario
 def end_of_batch(t: Test) -> None:
     lab = Lab(t)
     boot_load_plays = [

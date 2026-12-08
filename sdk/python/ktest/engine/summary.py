@@ -1,4 +1,4 @@
-"""Summaries of the JSON lines ktest-agent samplers write (internal/observe). Raw series
+"""Summaries of the JSON lines ktest-agent samplers write. Raw series
 stay in the run dir; summaries go to the scenario. Numbers are float64 like in Go."""
 
 import json

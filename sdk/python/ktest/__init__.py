@@ -12,7 +12,7 @@ A scenario is one decorated function in a Python file:
 
     from ktest import Test, param, scenario
 
-    @scenario(requires=["node.exec"], params={"count": param(int, 3)})
+    @scenario(params={"count": param(int, 3)})
     def my_test(t: Test, count: int) -> None:
         for node in t.nodes:
             res = node.read("uname -r")

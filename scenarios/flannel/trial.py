@@ -14,7 +14,6 @@ from ktest import Test, param, scenario
 
 
 @scenario(
-    requires=["node.exec", "node.reboot", "ansible.play", "cluster.apply"],
     params={
         "case": param(str, choices=list(CASES), doc="which trial (lib/flannel/cases.py)"),
         "script": param(str, "v14", doc="startup script version: none or vN"),
