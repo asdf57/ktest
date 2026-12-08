@@ -7,7 +7,7 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
-from ._go import Context, Struct, dumps, run_command
+from .proc import Context, run_command
 from .site import AnsibleCfg, SiteError, group_hosts
 
 
@@ -23,8 +23,7 @@ class Runner:
     def available(self) -> None:
         """Raises unless ansible-playbook can be run."""
         if shutil.which(self.cfg.playbook) is None:
-            how = "executable file not found in $PATH" if "/" not in self.cfg.playbook else "no such file or directory"
-            raise AnsibleError(f'{self.cfg.playbook} not found: exec: "{self.cfg.playbook}": {how}')
+            raise AnsibleError(f"{self.cfg.playbook} not found")
 
     def resolve(self, play: str) -> str:
         """The play path: absolute, or relative to the project dir."""
@@ -40,7 +39,7 @@ class Runner:
         if limit:
             args += ["-l", limit]
         if vars_:
-            args += ["-e", dumps(vars_)]
+            args += ["-e", json.dumps(vars_)]
         environ = dict(os.environ)
         environ.update({"ANSIBLE_FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1"})
         environ.update(env or {})
@@ -57,12 +56,12 @@ class Runner:
         try:
             done = run_command(ctx, [self.cfg.playbook, *args], cwd=self.cfg.project_dir or None, env=environ, on_line=line, merge_stderr=True)
         except FileNotFoundError as e:
-            raise AnsibleError(f"exec: {e}") from None
+            raise AnsibleError(f"running {self.cfg.playbook}: {e}") from None
         if done.rc != 0:
-            status = "signal: killed" if done.killed else f"exit status {done.rc}"
+            status = "killed" if done.killed else f"exit status {done.rc}"
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
 
-    def inventory(self, ctx: Context) -> Struct:
+    def inventory(self, ctx: Context) -> dict[str, Any]:
         """The site's inventory: once as Ansible resolves it (merged hostvars), once with
         --export (each group's own vars)."""
         if not self.cfg.inventory:
@@ -78,13 +77,13 @@ class Runner:
         try:
             done = run_command(ctx, [binary, "-i", self.cfg.inventory, "--list", *extra], cwd=self.cfg.project_dir or None)
         except FileNotFoundError:
-            raise AnsibleError(f'ansible-inventory: exec: "{binary}": executable file not found in $PATH') from None
+            raise AnsibleError(f"{binary} not found") from None
         if done.rc != 0:
             raise AnsibleError("ansible-inventory: " + done.stderr.decode(errors="replace").strip())
         return done.stdout
 
 
-def parse_inventory(listing: bytes, export: bytes) -> Struct:
+def parse_inventory(listing: bytes, export: bytes) -> dict[str, Any]:
     """`ansible-inventory --list` and `--list --export` combined:
     {"hosts": {host: {"groups", "hostvars"}}, "groups": {group: own vars}}."""
     try:
@@ -96,13 +95,13 @@ def parse_inventory(listing: bytes, export: bytes) -> Struct:
     except ValueError as e:
         raise AnsibleError(f"ansible-inventory --list: {e}") from None
     hostvars: dict[str, Any] = (merged.get("_meta") or {}).get("hostvars") or {}
-    hosts: dict[str, Struct] = {}
+    hosts: dict[str, dict[str, Any]] = {}
 
-    def host(name: str) -> Struct:
+    def host(name: str) -> dict[str, Any]:
         h = hosts.get(name)
         if h is None:
             vars_ = hostvars.get(name)
-            h = Struct(groups=[], hostvars=vars_ if vars_ is not None else {})
+            h = {"groups": [], "hostvars": vars_ if vars_ is not None else {}}
         return h
 
     for name in hostvars:
@@ -123,4 +122,4 @@ def parse_inventory(listing: bytes, export: bytes) -> Struct:
             hosts[name] = h
     for h in hosts.values():
         h["groups"].sort()
-    return Struct(hosts=hosts, groups=own)
+    return {"hosts": hosts, "groups": own}

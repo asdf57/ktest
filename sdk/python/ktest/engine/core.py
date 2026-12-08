@@ -2,6 +2,7 @@
 JSON-RPC, and on every exit path run collectors and the undo journal, then write the
 verdicts."""
 
+import datetime
 import hashlib
 import io
 import json
@@ -21,13 +22,13 @@ from dataclasses import dataclass, field
 from typing import Any, TextIO
 
 from . import journal as undo
-from ._go import (Context, GoTime, Number, Struct, loads_numbers, background, dumps, format_go_duration, parse_duration, run_command,
-                  stamp)
+from .. import seconds
 from .ansible import AnsibleError, Runner
 from .journal import Journal, UndoAction
 from .kube import Client as KubeClient
 from .kube import KubeError, ListOptions, Ref, count_states, decode, format_counts
-from .results import EXIT_CODES, Results, print_verdicts, write_json
+from .proc import Context, background, run_command
+from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
 from .site import Node, Site, SiteError, load, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
@@ -73,22 +74,21 @@ def ktest_home() -> str:
 
 
 def version() -> str:
-    home = ktest_home()
+    """The VERSION file of the checkout (recorded in run.json)."""
     try:
-        with open(os.path.join(home, "VERSION"), encoding="utf-8") as f:
-            return f.read().strip() + "-dev"
+        with open(os.path.join(ktest_home(), "VERSION"), encoding="utf-8") as f:
+            return f.read().strip()
     except OSError:
-        return "dev"
+        return "unknown"
 
 
-def go_os_error(op: str, path: str, e: OSError) -> str:
-    """An os error as Go words it: "open /x: permission denied"."""
-    text = e.strerror or str(e)
-    return f"{op} {path}: {text[:1].lower()}{text[1:]}"
+def stamp() -> str:
+    """Now as a run dir name part: 20261207T100000Z."""
+    return datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def is_local(path: str) -> bool:
-    """filepath.IsLocal: a relative path that stays inside its directory."""
+    """A relative path that stays inside its directory."""
     if path == "" or os.path.isabs(path) or "\x00" in path:
         return False
     clean = os.path.normpath(path)
@@ -97,10 +97,6 @@ def is_local(path: str) -> bool:
 
 def truncate(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n] + "..."
-
-
-def compact(v: Any) -> str:
-    return dumps(v)
 
 
 # --- params -------------------------------------------------------------------------------------
@@ -116,14 +112,14 @@ class Meta:
     def from_json(cls, raw: dict[str, Any]) -> "Meta":
         return cls(str(raw.get("name") or ""), str(raw.get("doc") or ""), dict(raw.get("params") or {}))
 
-    def to_json(self) -> Struct:
-        out = Struct(name=self.name)
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name}
         if self.doc:
             out["doc"] = self.doc
         if self.params:
             specs: dict[str, Any] = {}
             for k, p in self.params.items():
-                spec = Struct(type=str(p.get("type") or ""))
+                spec: dict[str, Any] = {"type": str(p.get("type") or "")}
                 if p.get("default") is not None:
                     spec["default"] = p["default"]
                 spec["has_default"] = bool(p.get("has_default"))
@@ -141,59 +137,25 @@ class ParamError(Exception):
 
 
 PARAM_TYPES = ["str", "int", "float", "bool", "duration"]
-
-
-def _go_bool(raw: str) -> bool:
-    if raw in ("1", "t", "T", "TRUE", "true", "True"):
-        return True
-    if raw in ("0", "f", "F", "FALSE", "false", "False"):
-        return False
-    raise ParamError(f'strconv.ParseBool: parsing "{raw}": invalid syntax')
-
-
-def _go_int(raw: str) -> int:
-    import re
-    if not re.fullmatch(r"[+-]?[0-9]+", raw):
-        raise ParamError(f'strconv.Atoi: parsing "{raw}": invalid syntax')
-    return int(raw)
-
-
-def _go_float(raw: str) -> float:
-    import re
-    if not re.fullmatch(r"[+-]?(inf|infinity|nan|[0-9_]*\.?[0-9_]*([eE][+-]?[0-9]+)?|0[xX][0-9a-fA-F_.]+([pP][+-]?[0-9]+)?)", raw, re.IGNORECASE) or raw in ("", "+", "-", "."):
-        raise ParamError(f'strconv.ParseFloat: parsing "{raw}": invalid syntax')
-    try:
-        return float(raw.replace("_", ""))
-    except ValueError:
-        raise ParamError(f'strconv.ParseFloat: parsing "{raw}": invalid syntax') from None
+BOOLS = {"true": True, "yes": True, "on": True, "1": True, "false": False, "no": False, "off": False, "0": False}
 
 
 def convert(typ: str, raw: str) -> Any:
-    if typ == "int":
-        return _go_int(raw)
-    if typ == "float":
-        return _go_float(raw)
+    """A --set value as the param's declared type (a duration stays a string)."""
+    try:
+        if typ == "int":
+            return int(raw)
+        if typ == "float":
+            return float(raw)
+        if typ == "duration":
+            seconds(raw)
+    except ValueError:
+        raise ParamError(f"not {'a duration' if typ == 'duration' else 'an int' if typ == 'int' else 'a float'}: {raw!r}") from None
     if typ == "bool":
-        return _go_bool(raw)
-    if typ == "duration":
-        try:
-            parse_duration(raw)
-        except ValueError as e:
-            raise ParamError(str(e)) from None
-        return raw
+        if raw.lower() not in BOOLS:
+            raise ParamError(f"not true or false: {raw!r}")
+        return BOOLS[raw.lower()]
     return raw
-
-
-def _go_value(v: Any) -> str:
-    """%v of a JSON value."""
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, list):
-        return "[" + " ".join(_go_value(x) for x in v) + "]"
-    if isinstance(v, float):
-        from ._go import go_float
-        return go_float(v)
-    return str(v)
 
 
 def resolve_params(meta: Meta, sets: list[str]) -> dict[str, Any]:
@@ -221,8 +183,8 @@ def resolve_params(meta: Meta, sets: list[str]) -> dict[str, Any]:
         else:
             raise ParamError(f"param {name} is required (--set {name}=...)")
         choices = spec.get("choices") or []
-        if choices and not any(dumps(c) == dumps(value) for c in choices):
-            raise ParamError(f"param {name}: {_go_value(value)} is not one of {_go_value(choices)}")
+        if choices and value not in choices:
+            raise ParamError(f"param {name}: {value!r} is not one of {choices}")
         out[name] = value
     return out
 
@@ -300,10 +262,9 @@ def load_env(ctx: Context, site_path: str, warn: TextIO) -> Env:
     s = load(site_path)
     k = KubeClient(s.kubeconfig)
     discovered = k.discover_nodes(ctx)
-    from .site import Discovered
     nodes, warnings = [], []
     try:
-        nodes, warnings = resolve(s, [Discovered(d.name, d.internal_ip) for d in discovered])
+        nodes, warnings = resolve(s, discovered)
     finally:
         for w in warnings:
             warn.write(f"warning: {w}\n")
@@ -334,10 +295,9 @@ class Observation:
     id: int
     nodes: list[str]
     samplers: list[str]
-    flags: list[str]
     max_age: float
     active: dict[str, Segment] = field(default_factory=dict)
-    results: dict[str, list[Struct]] = field(default_factory=dict)
+    results: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -364,89 +324,60 @@ type Handler = Callable[[Context, dict[str, Any]], Any]
 
 
 class Spec:
-    """Decode RPC params: unknown fields are an error, missing ones are zero."""
+    """Decode RPC params: unknown fields and values of the wrong type are errors; missing ones are
+    empty ("", False, 0) or None for the other kinds."""
 
-    def __init__(self, struct: str, **fields: str) -> None:
-        self.struct = struct
+    def __init__(self, **fields: str) -> None:
         self.fields = fields
 
     def decode(self, raw: Any) -> dict[str, Any]:
         if raw is None:
             raw = {}
         if not isinstance(raw, dict):
-            raise params_error(f"bad params: json: cannot unmarshal {_json_kind(raw)} into Go value of type {self.struct or 'struct'}")
+            raise params_error(f"bad params: want an object, got {raw!r}")
         out: dict[str, Any] = {}
-        lowered = {k.lower(): k for k in self.fields}
         for key, value in raw.items():
-            name = key if key in self.fields else lowered.get(key.lower())
-            if name is None:
-                raise params_error(f'bad params: json: unknown field "{key}"')
-            out[name] = self._check(name, self.fields[name], value)
+            if key not in self.fields:
+                raise params_error(f'bad params: unknown field "{key}"')
+            out[key] = self._check(key, self.fields[key], value)
         for name, kind in self.fields.items():
-            if name not in out or out[name] is None:
-                out[name] = _zero(kind)
+            if out.get(name) is None:
+                out[name] = {"str": "", "bool": False, "int": 0, "float": 0.0}.get(kind)
         return out
 
-    def _check(self, name: str, kind: str, value: Any) -> Any:
-        if value is None:
-            return None
-
-        def text(v: Any) -> bool:
-            return isinstance(v, str) and not isinstance(v, Number)
-
+    @staticmethod
+    def _check(name: str, kind: str, value: Any) -> Any:
+        if value is None or kind == "any":
+            return value
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
         ok = {
-            "str": text(value),
+            "str": isinstance(value, str),
             "bool": isinstance(value, bool),
             "optbool": isinstance(value, bool),
-            "int": isinstance(value, Number),
-            "optint": isinstance(value, Number),
-            "float": isinstance(value, Number),
-            "any": True,
+            "int": isinstance(value, int) and not isinstance(value, bool),
+            "optint": isinstance(value, int) and not isinstance(value, bool),
+            "float": number,
             "map": isinstance(value, dict),
-            "strmap": isinstance(value, dict) and all(text(v) for v in value.values()),
-            "strlist": isinstance(value, list) and all(text(v) for v in value),
+            "strmap": isinstance(value, dict) and all(isinstance(v, str) for v in value.values()),
+            "strlist": isinstance(value, list) and all(isinstance(v, str) for v in value),
             "list": isinstance(value, list),
         }[kind]
-        gotype = {"str": "string", "bool": "bool", "optbool": "bool", "int": "int", "optint": "int64", "float": "float64",
-                  "map": "map[string]interface {}", "strmap": "string", "strlist": "string", "list": "[]interface {}"}.get(kind, "")
         if not ok:
-            raise params_error(f"bad params: json: cannot unmarshal {_json_kind(value)} into Go struct field {self.struct}.{name} of type {gotype}")
-        if kind == "float":
-            return float(value)
-        if kind in ("int", "optint"):
-            try:
-                return int(value)
-            except ValueError:
-                raise params_error(f"bad params: json: cannot unmarshal number {value} into Go struct field {self.struct}.{name} of type {gotype}") from None
-        return value
-
-
-def _zero(kind: str) -> Any:
-    return {"str": "", "bool": False, "int": 0, "float": 0.0}.get(kind)
-
-
-def _json_kind(v: Any) -> str:
-    if isinstance(v, bool):
-        return "bool"
-    if isinstance(v, (int, float, Number)):
-        return "number"
-    if isinstance(v, str):
-        return "string"
-    if isinstance(v, list):
-        return "array"
-    if isinstance(v, dict):
-        return "object"
-    return "null"
+            raise params_error(f"bad params: {name}: want {kind}, got {value!r}")
+        return float(value) if kind == "float" else value
 
 
 def duration_or(v: Any, fallback: float) -> float:
-    """A duration param in seconds, or the fallback when it was not given."""
+    """A duration param (a number of seconds or "90s", "5m", "1h30m") in seconds, or the fallback
+    when it was not given."""
     if v is None:
         return fallback
     try:
-        return parse_duration(v) / 1e9
-    except ValueError as e:
-        raise params_error(str(e)) from None
+        if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+            raise ValueError
+        return seconds(v)
+    except ValueError:
+        raise params_error(f"not a duration: {v!r}") from None
 
 
 class Run:
@@ -476,7 +407,7 @@ class Run:
         self.collected = False
         self.cwd = os.path.dirname(self.site.path)  # where local commands (t.shell) run
         self._inventory_once = threading.Lock()
-        self._inventory: tuple[Struct | None, Exception | None] | None = None
+        self._inventory: tuple[dict[str, Any] | None, Exception | None] | None = None
 
     # --- setup ---
 
@@ -514,10 +445,10 @@ class Run:
             pass
         shutil.copyfile(self.site.path, os.path.join(self.dir, "site.yaml"))
         write_json(os.path.join(self.dir, "params.json"), self.params)
-        write_json(os.path.join(self.dir, "run.json"), dict(  # a map in Go: sorted keys
+        write_json(os.path.join(self.dir, "run.json"), dict(
             id=self.id, label=self.label, scenario=self.scenario, meta=self.meta.to_json(), site=self.site.path,
             cluster=self.kube.host if self.kube is not None else "", nodes=[n.to_json() for n in self.nodes],
-            version=version(), started=GoTime.now().rfc3339()))
+            version=version(), started=timestamp(fraction=False)))
 
     def node(self, name: str) -> Node:
         for n in self.nodes:
@@ -529,8 +460,8 @@ class Run:
 
     def execute(self, parent: Context) -> int:
         """Run the scenario child, then collectors and undo, and write the verdicts."""
-        started = GoTime.now()
-        self.log.printf(f"run {self.id}: scenario {self.meta.name} params {compact(self.params)}")
+        started = timestamp(fraction=False)
+        self.log.printf(f"run {self.id}: scenario {self.meta.name} params {json.dumps(self.params)}")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
         signals = {"count": 0}
@@ -584,7 +515,7 @@ class Run:
 
     def run_child(self, ctx: Context, sock: str) -> None:
         """`python3 -m ktest.runner run <scenario>` with the SDK on PYTHONPATH."""
-        env = dict(os.environ, PYTHONPATH=sdk_path(), PYTHONUNBUFFERED="1", KTEST_SOCKET=sock, KTEST_RUN_DIR=self.dir)
+        env = dict(os.environ, PYTHONPATH=sdk_path(), PYTHONUNBUFFERED="1", KTEST_SOCKET=sock)
         out = self.log.prefixed("scenario| ")
         try:
             proc = subprocess.Popen([python(), "-m", "ktest.runner", "run", self.scenario], env=env, stdin=subprocess.DEVNULL,
@@ -689,19 +620,19 @@ class Run:
                 "actions": self.site.actions, "run_dir": self.dir, "scenario": self.meta.name, "params": self.params}
 
     def rpc_error(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", message="str").decode(raw)
+        p = Spec(message="str").decode(raw)
         self.r.error(p["message"])
 
     def rpc_log(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", message="str").decode(raw)
+        p = Spec(message="str").decode(raw)
         self.log.printf(p["message"])
 
     def rpc_event(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", name="str", node="str", attrs="map").decode(raw)
+        p = Spec(name="str", node="str", attrs="map").decode(raw)
         self.r.event("scenario", p["name"], p["node"], p["attrs"])
 
     def rpc_check(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", name="str", ok="bool", severity="str", node="str", evidence="any").decode(raw)
+        p = Spec(name="str", ok="bool", severity="str", node="str", evidence="any").decode(raw)
         severity = p["severity"] or "fail"
         if severity not in ("fail", "warn"):
             raise params_error("severity must be fail or warn")
@@ -710,7 +641,7 @@ class Run:
         return {"verdict": verdict}
 
     def rpc_artifact(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", name="str", content="str").decode(raw)
+        p = Spec(name="str", content="str").decode(raw)
         if not is_local(p["name"]):
             raise params_error("artifact name must be a relative path inside the run dir")
         path = os.path.join(self.dir, "artifacts", os.path.normpath(p["name"]))
@@ -719,11 +650,11 @@ class Run:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(p["content"])
         except OSError as e:
-            raise RPCError(CODE_FAILED, go_os_error("open", path, e)) from None
+            raise RPCError(CODE_FAILED, f"writing {path}: {e.strerror or e}") from None
         return {"path": path}
 
     def rpc_collect(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("collector", name="str", node="str", cmd="str", sudo="bool").decode(raw)
+        p = Spec(name="str", node="str", cmd="str", sudo="bool").decode(raw)
         self.node(p["node"])
         if not is_local(p["name"]):
             raise params_error("collector name must be a relative path")
@@ -747,7 +678,7 @@ class Run:
         return value
 
     def rpc_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("execParams", node="str", cmd="str", sudo="optbool", timeout="any", stdin="str", undo="str").decode(raw)
+        p = Spec(node="str", cmd="str", sudo="optbool", timeout="any", stdin="str", undo="str").decode(raw)
         n = self.node(p["node"])
         sudo = p["sudo"] is None or p["sudo"]
         timeout = duration_or(p["timeout"], 60)
@@ -758,7 +689,7 @@ class Run:
         return {"rc": res.rc, "stdout": res.stdout, "stderr": res.stderr, "duration": res.duration, "undo_id": undo_id}
 
     def rpc_boot_id(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", node="str").decode(raw)
+        p = Spec(node="str").decode(raw)
         n = self.node(p["node"])
         return {"boot_id": self.ssh.boot_id(ctx.with_timeout(30), n)}
 
@@ -826,7 +757,7 @@ class Run:
         return {"boot_id": pending.old}
 
     def rpc_reboot_end(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("rebootParams", node="str", timeout="any", via="str", error="str").decode(raw)
+        p = Spec(node="str", timeout="any", via="str", error="str").decode(raw)
         n = self.node(p["node"])
         with self._lock:
             pending = self.reboots.pop(n.name, None)
@@ -839,7 +770,7 @@ class Run:
 
     def start_reboot(self, ctx: Context, raw: dict[str, Any], backend: str) -> tuple[Node, PendingReboot]:
         """Check the guards, note the boot ID, pause observations of the node."""
-        p = Spec("rebootParams", node="str", timeout="any", via="str", error="str").decode(raw)
+        p = Spec(node="str", timeout="any", via="str", error="str").decode(raw)
         n = self.node(p["node"])
         timeout = duration_or(p["timeout"], 15 * 60)
         via = f"action {p['via']}" if p["via"] else backend
@@ -862,13 +793,13 @@ class Run:
 
     def await_reboot(self, ctx: Context, n: Node, pending: PendingReboot) -> Any:
         """Succeeds only when the node answers with a different boot ID."""
-        issued = GoTime.now()
+        issued = timestamp()
         self.r.event("engine", "reboot.issued", n.name, None)
-        down: GoTime | None = None
+        down: str | None = None
         first = True
         while True:
             if time.monotonic() > pending.deadline:
-                raise RunError(f"reboot of {n.name}: boot ID still {pending.old} after {format_go_duration(round(pending.timeout) * 1_000_000_000)} (down seen: {'true' if down else 'false'})")
+                raise RunError(f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s (down seen: {'yes' if down else 'no'})")
             # Check before sleeping: an exec, ansible or action backend returns once the node is back,
             # and the clock of "N s after the reboot" starts when the new boot ID is first seen.
             if not first:
@@ -880,14 +811,14 @@ class Run:
                 bid = self.ssh.boot_id(ctx.with_timeout(15), n)
             except Exception:
                 if down is None:
-                    down = GoTime.now()
+                    down = timestamp()
                     self.r.event("engine", "node.unreachable", n.name, None)
                     self.log.printf(f"{n.name} is down")
                 continue
             if bid != pending.old:
-                up = GoTime.now()
+                up = timestamp()
                 self.r.event("engine", "node.booted", n.name, {"boot_id": bid})
-                self.log.printf(f"{n.name} is back with boot_id {bid}, {up.seconds() - pending.requested:.0f}s after the reboot was requested")
+                self.log.printf(f"{n.name} is back with boot_id {bid}, {time.time() - pending.requested:.0f}s after the reboot was requested")
                 self.after_reboot(ctx, n, pending.paused)
                 return {"node": n.name, "old_boot_id": pending.old, "new_boot_id": bid, "issued_at": issued,
                         "down_at": down, "up_at": up}
@@ -895,13 +826,13 @@ class Run:
     # --- cluster ---
 
     def rpc_apply(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", manifest="str", undo="optbool").decode(raw)
+        p = Spec(manifest="str", undo="optbool").decode(raw)
         with_undo = p["undo"] is None or p["undo"]
         try:
             objs = decode(p["manifest"])
         except KubeError as e:
             raise params_error(str(e)) from None
-        refs: list[Struct] = []
+        refs: list[dict[str, Any]] = []
         undo_ids: list[int] = []
         for obj in objs:
             ref = self.k.ref_of(ctx, obj)
@@ -917,21 +848,21 @@ class Run:
         return {"refs": refs, "undo_ids": undo_ids}
 
     def rpc_get(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("Ref", api_version="str", kind="str", namespace="str", name="str").decode(raw)
+        p = Spec(api_version="str", kind="str", namespace="str", name="str").decode(raw)
         return {"object": self.k.get(ctx, Ref(p["api_version"], p["kind"], p["name"], p["namespace"]))}
 
     def rpc_list(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("ListOptions", api_version="str", kind="str", namespace="str", all_namespaces="bool", label_selector="str",
+        p = Spec(api_version="str", kind="str", namespace="str", all_namespaces="bool", label_selector="str",
                  field_selector="str").decode(raw)
         return {"items": self.k.list(ctx, ListOptions(p["api_version"], p["kind"], p["namespace"], p["all_namespaces"],
                                                       p["label_selector"], p["field_selector"]))}
 
     def _ref(self, raw: Any) -> Ref:
-        p = Spec("Ref", api_version="str", kind="str", namespace="str", name="str").decode(raw)
+        p = Spec(api_version="str", kind="str", namespace="str", name="str").decode(raw)
         return Ref(p["api_version"], p["kind"], p["name"], p["namespace"])
 
     def rpc_patch(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", ref="map", type="str", patch="any", undo_patch="any").decode(raw)
+        p = Spec(ref="map", type="str", patch="any", undo_patch="any").decode(raw)
         ref = self._ref(p["ref"])
         patch_type = p["type"] or "merge"
         self.r.event("engine", "k8s.patch", "", {"ref": str(ref), "patch": p["patch"]})
@@ -942,33 +873,33 @@ class Run:
         return {"undo_id": undo_id}
 
     def rpc_delete(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", ref="map", wait="any").decode(raw)
+        p = Spec(ref="map", wait="any").decode(raw)
         ref = self._ref(p["ref"])
         wait = duration_or(p["wait"], 0)
         self.r.event("engine", "k8s.delete", "", {"ref": str(ref)})
         self.k.delete(ctx, ref, wait)
 
     def rpc_play(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", play="str", limit="str", vars="map", undo_play="str", undo_limit="str", undo_vars="map", env="strmap").decode(raw)
+        p = Spec(play="str", limit="str", vars="map", undo_play="str", undo_limit="str", undo_vars="map", env="strmap").decode(raw)
         self.ansible.available()
         path = self.ansible.resolve(p["play"])
         if not os.path.exists(path):
-            raise params_error(f"play {p['play']}: stat {path}: no such file or directory")
+            raise params_error(f"play {p['play']}: {path} does not exist")
         self.r.event("engine", "ansible.play", p["limit"], {"play": p["play"], "vars": p["vars"]})
         undo_id = 0
         if p["undo_play"] or p["undo_vars"] is not None:
             play = p["undo_play"] or p["play"]
             limit = p["undo_limit"] or p["limit"]
-            undo_id = self.j.push(f"play {play} limit={limit} vars={compact(p['undo_vars'])}", undo.ansible(play, limit, p["undo_vars"], p["env"]))
+            undo_id = self.j.push(f"play {play} limit={limit} vars={json.dumps(p['undo_vars'])}", undo.ansible(play, limit, p["undo_vars"], p["env"]))
         self.ansible.play(ctx, p["play"], p["limit"], p["vars"], p["env"])
         return {"undo_id": undo_id}
 
     def rpc_undo_run(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", id="int").decode(raw)
+        p = Spec(id="int").decode(raw)
         self.j.run_one(ctx, p["id"], self.undo)
 
     def rpc_undo_release(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", id="int").decode(raw)
+        p = Spec(id="int").decode(raw)
         self.j.release(p["id"])
 
     def undo(self, ctx: Context, a: UndoAction) -> None:
@@ -993,7 +924,7 @@ class Run:
     # --- waits ---
 
     def rpc_wait_node_ready(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", node="str", boot_id="str", timeout="any").decode(raw)
+        p = Spec(node="str", boot_id="str", timeout="any").decode(raw)
         n = self.node(p["node"])
         timeout = duration_or(p["timeout"], 600)
         start = time.monotonic()
@@ -1017,7 +948,7 @@ class Run:
                 raise RunError(str(e))
 
     def rpc_wait_pods_settled(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", node="str", namespace="str", timeout="any", interval="any").decode(raw)
+        p = Spec(node="str", namespace="str", timeout="any", interval="any").decode(raw)
         n = self.node(p["node"])
         timeout = duration_or(p["timeout"], 600)
         interval = duration_or(p["interval"], 5)
@@ -1047,19 +978,19 @@ class Run:
                 raise RunError(str(e))
 
     def rpc_logs(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", namespace="str", pod="str", container="str", previous="bool", since="any", tail="optint").decode(raw)
+        p = Spec(namespace="str", pod="str", container="str", previous="bool", since="any", tail="optint").decode(raw)
         since = duration_or(p["since"], 0)
         return {"text": self.k.logs(ctx, p["namespace"], p["pod"], p["container"], p["previous"], since, p["tail"])}
 
     def rpc_metric(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("Metric", name="str", value="float", unit="str", node="str", ts="any").decode(raw)
+        p = Spec(name="str", value="float", unit="str", node="str", ts="any").decode(raw)
         if not p["name"]:
             raise params_error("metric needs a name")
         self.r.metric(p["name"], p["value"], p["unit"], p["node"])
 
     # --- local commands ---
 
-    def local_run(self, ctx: Context, cmd: str, env: dict[str, str] | None, stream: bool) -> Struct:
+    def local_run(self, ctx: Context, cmd: str, env: dict[str, str] | None, stream: bool) -> dict[str, Any]:
         """sh -c cmd on the runner, in the site file's directory; with stream every line also
         goes to the run log."""
         environ = dict(os.environ)
@@ -1067,17 +998,17 @@ class Run:
         on_line = self.log.prefixed("local| ") if stream else None
         done = run_command(ctx, ["sh", "-c", cmd], cwd=self.cwd, env=environ, on_line=on_line)
         rc = done.rc if done.rc >= 0 else -1
-        return Struct(rc=rc, stdout=done.stdout.decode(errors="replace"), stderr=done.stderr.decode(errors="replace"), duration=done.duration)
+        return {"rc": rc, "stdout": done.stdout.decode(errors="replace"), "stderr": done.stderr.decode(errors="replace"), "duration": done.duration}
 
     def rpc_local_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", cmd="str", timeout="any", env="strmap", stream="bool").decode(raw)
+        p = Spec(cmd="str", timeout="any", env="strmap", stream="bool").decode(raw)
         timeout = duration_or(p["timeout"], 60)
         self.r.event("engine", "local.exec", "", {"cmd": truncate(p["cmd"], 300)})
         return self.local_run(ctx.with_timeout(timeout), p["cmd"], p["env"], p["stream"])
 
     def rpc_health_report(self, ctx: Context, raw: dict[str, Any]) -> Any:
         from .results import health_finding
-        p = Spec("", phase="str", findings="list").decode(raw)
+        p = Spec(phase="str", findings="list").decode(raw)
         self.r.health([health_finding(f, p["phase"]) for f in p["findings"] or []])
 
     def rpc_collect_run(self, ctx: Context, raw: dict[str, Any]) -> Any:
@@ -1095,36 +1026,17 @@ class Run:
     # --- observations ---
 
     def rpc_observe_start(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", nodes="strlist", samplers="strlist", options="map", max_duration="any").decode(raw)
-        o = Spec("observeOptions", lock_file="str", lock_every="any", exec_every="any", cni_bin_dir="str", watch="strlist",
-                 metrics_url="str").decode(p["options"])
-        samplers = [str(x) for x in p["samplers"] or []]
-        nodes = [str(x) for x in p["nodes"] or []]
+        p = Spec(nodes="strlist", samplers="strlist", max_duration="any").decode(raw)
+        samplers = list(p["samplers"] or [])
+        nodes = list(p["nodes"] or [])
         for s in samplers:
             if s not in SAMPLERS:
                 raise params_error(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
         if not samplers or not nodes:
             raise params_error("observe needs nodes and samplers")
         max_age = duration_or(p["max_duration"], 6 * 3600)
-        flags: list[str] = []
-
-        def add(name: str, value: str) -> None:
-            if value:
-                flags.append(f"--{name}={value}")
-
-        add("lock-file", o["lock_file"])
-        add("cni-bin-dir", o["cni_bin_dir"])
-        add("metrics-url", o["metrics_url"])
-        add("watch", ",".join(o["watch"] or []))
-        for name, value in (("lock-every", o["lock_every"]), ("exec-every", o["exec_every"])):
-            if value is None:
-                continue
-            try:
-                add(name, format_go_duration(parse_duration(value)))
-            except ValueError as e:
-                raise params_error(str(e)) from None
         with self._lock:
-            obs = Observation(len(self.observations) + 1, nodes, samplers, flags, max_age)
+            obs = Observation(len(self.observations) + 1, nodes, samplers, max_age)
             self.observations.append(obs)
         for name in nodes:
             n = self.node(name)
@@ -1136,7 +1048,7 @@ class Run:
         return {"id": obs.id}
 
     def rpc_observe_stop(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", id="int").decode(raw)
+        p = Spec(id="int").decode(raw)
         with self._lock:
             obs = self.observations[p["id"] - 1] if 1 <= p["id"] <= len(self.observations) else None
         if obs is None:
@@ -1171,7 +1083,7 @@ class Run:
         directory = f"{self.node_dir()}/o{obs.id}-s{seq}"
         undo_id = self.j.push(f"stop {unit} on {n.name}", undo.exec_(n.name, f"systemctl stop {unit} 2>/dev/null; true", True))
         cmd = (f"systemd-run --quiet --collect --unit={unit} --property=RuntimeMaxSec={int(obs.max_age)} {path} sample "
-               f"--out={directory} --samplers={','.join(obs.samplers)} {quote_all(obs.flags)}")
+               f"--out={directory} --samplers={','.join(obs.samplers)}")
         res = self.ssh.run(ctx.with_timeout(30), n, cmd, True)
         if res.rc != 0:
             raise RunError(f"starting {unit}: rc={res.rc} {res.stderr.strip()}")
@@ -1181,7 +1093,8 @@ class Run:
         """Stop a node's samplers, pull and summarize their data."""
         s = obs.active.pop(n.name)
         local = os.path.join("series", n.name, f"o{obs.id}-s{s.seq}")
-        result = Struct(seq=s.seq, boot_id="", from_boot=s.boot, started=0.0, stopped=0.0, path=local, summaries={})
+        result: dict[str, Any] = {"seq": s.seq, "boot_id": "", "from_boot": s.boot, "started": 0.0, "stopped": 0.0, "path": local,
+                                  "summaries": {}}
         errors: dict[str, str] = {}
         err: str | None = None
         try:
@@ -1202,7 +1115,7 @@ class Run:
             result["errors"] = errors
         obs.results.setdefault(n.name, []).append(result)
 
-    def summarize(self, result: Struct, errors: dict[str, str], directory: str, samplers: list[str]) -> None:
+    def summarize(self, result: dict[str, Any], errors: dict[str, str], directory: str, samplers: list[str]) -> None:
         meta: dict[str, Any] = {}
         try:
             with open(os.path.join(directory, "meta.json"), encoding="utf-8") as f:
@@ -1279,7 +1192,7 @@ ConditionPathExists={directory}/arm
 
 [Service]
 ExecStartPre=/bin/rm -f {directory}/arm
-ExecStart={directory}/ktest-agent sample --out={self.node_dir()}/boot-o{o.id} --samplers={','.join(o.samplers)} {quote_all(o.flags)}
+ExecStart={directory}/ktest-agent sample --out={self.node_dir()}/boot-o{o.id} --samplers={','.join(o.samplers)}
 RuntimeMaxSec={int(o.max_age)}
 
 [Install]
@@ -1363,30 +1276,24 @@ mv "$d/ktest-agent.tmp" "$d/ktest-agent\""""
 
 
 def _release(j: Journal, undo_id: int) -> None:
-    """Release a segment's undo; a boot segment has none (ID 0), and Go ignores that error."""
+    """Release a segment's undo; a boot segment has none (ID 0)."""
     try:
         j.release(undo_id)
     except Exception:
         pass
 
 
-def quote_all(args: list[str]) -> str:
-    return " ".join(quote(a) for a in args)
-
-
 def agent_binary(arch: str) -> bytes:
     """ktest-agent for a node architecture: in $KTEST_HOME/.cache, or built there with Go."""
     name = "ktest-agent-linux-" + arch
     home = ktest_home()
-    if home:
-        for candidate in (name, f"ktest-agent-{version().removesuffix('-dev')}-linux-{arch}"):
-            try:
-                with open(os.path.join(home, ".cache", candidate), "rb") as f:
-                    return f.read()
-            except OSError:
-                pass
     if not home:
-        raise RunError(f"no {name} next to the ktest binary (set KTEST_HOME to a checkout to build it)")
+        raise RunError(f"no ktest checkout to find {name} in (set KTEST_HOME)")
+    try:
+        with open(os.path.join(home, ".cache", name), "rb") as f:
+            return f.read()
+    except OSError:
+        pass
     if shutil.which("go") is None:
         raise RunError(f"no {name} in {home}/.cache and no Go toolchain to build it")
     out = os.path.join(home, ".cache", name)
@@ -1471,23 +1378,23 @@ class RPCServer:
                     return
                 if not line:
                     return
-                resp: dict[str, Any] = Struct(jsonrpc="2.0")
+                resp: dict[str, Any] = {"jsonrpc": "2.0"}
                 try:
-                    req = loads_numbers(line)
+                    req = json.loads(line)
                     if not isinstance(req, dict):
-                        raise ValueError("json: cannot unmarshal into Go value of type engine.rpcRequest")
+                        raise ValueError("a request must be an object")
                 except ValueError as e:
                     resp["id"] = None
-                    resp["error"] = Struct(code=-32700, message=f"parse error: {e}")
+                    resp["error"] = {"code": -32700, "message": f"parse error: {e}"}
                 else:
                     resp["id"] = req.get("id")
                     result, error = self._call(req)
                     if error is not None:
-                        resp["error"] = Struct(code=error.code, message=error.message)
+                        resp["error"] = {"code": error.code, "message": error.message}
                     else:
                         resp["result"] = result
                 try:
-                    f.write((dumps(resp) + "\n").encode())
+                    f.write((json.dumps(resp) + "\n").encode())
                     f.flush()
                 except OSError:
                     return

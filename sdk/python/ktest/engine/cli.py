@@ -1,254 +1,114 @@
-"""`ktest` on the command line: run, sweep, compare, describe, doctor, health, recover, init,
-version."""
+"""`ktest` on the command line: run, sweep, compare, describe, doctor, health, recover, init."""
 
+import argparse
 import json
 import os
+import shutil
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from ._go import Context, Struct, TabWriter, background, dumps, stamp
 from .ansible import AnsibleError, Runner
 from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted, load_env,
-                   python, resolve_params, run, run_scenario, sdk_path, version)
+                   python, resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
+from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, SiteError, render
 
-USAGE = """usage: ktest <command> [flags]
 
-commands:
-  run <scenario.py>     run a scenario (--set key=value, --yes)
-  sweep <scenario.py>...  run scenarios --repeat N times, interleaved (--set, --resume DIR, --yes)
-  compare <dir>...      metrics per scenario over the runs of a sweep (or run dirs)
-  describe <scenario.py> print a scenario's params and requirements
-  doctor                check the site: API, SSH, sudo, clocks, tools on every node
-  init                  write a site file (nodes, SSH, kubeconfig)
-  recover <run-dir>     replay the pending undo entries of a run
-  health                check the site's health recipes and fix what is broken
-  version               print the version
+def parser() -> argparse.ArgumentParser:
+    site = argparse.ArgumentParser(add_help=False)
+    site.add_argument("--site", default=os.environ.get("KTEST_SITE") or "site.yaml", help="site file (default $KTEST_SITE or ./site.yaml)")
+    yes = argparse.ArgumentParser(add_help=False)
+    yes.add_argument("--yes", action="store_true", help="do not ask before guarded actions (reboots)")
+    p = argparse.ArgumentParser(prog="ktest")
+    sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
 
-global: --site FILE (default $KTEST_SITE or ./site.yaml)
-"""
+    c = sub.add_parser("run", parents=[site, yes], help="run a scenario")
+    c.add_argument("scenario")
+    c.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="scenario param (repeatable)")
 
+    c = sub.add_parser("sweep", parents=[site, yes], help="run scenarios --repeat N times, interleaved")
+    c.add_argument("scenarios", nargs="+")
+    c.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="param for every scenario that declares it (repeatable)")
+    c.add_argument("--repeat", type=int, default=1, help="runs per scenario")
+    c.add_argument("--resume", default="", metavar="DIR", help="continue this sweep dir")
 
-# --- Go's flag package ---------------------------------------------------------------------------
+    c = sub.add_parser("compare", help="metrics per scenario over the runs of a sweep (or run dirs)")
+    c.add_argument("dirs", nargs="+")
 
-class FlagError(Exception):
-    pass
+    c = sub.add_parser("describe", help="print a scenario's params")
+    c.add_argument("scenario")
 
+    sub.add_parser("doctor", parents=[site], help="check the site: API, SSH, sudo, clocks, tools on every node")
+    sub.add_parser("health", parents=[site], help="check the site's health recipes and fix what is broken")
 
-@dataclass
-class Flag:
-    name: str
-    kind: str  # "string", "bool", "int", "multi"
-    default: Any
-    usage: str
-    value: Any = None
-    set: bool = False
+    c = sub.add_parser("recover", help="replay the pending undo entries of a run")
+    c.add_argument("run_dir")
+    c.add_argument("--site", default="", help="site file (default: the one the run used)")
 
-
-@dataclass
-class FlagSet:
-    name: str
-    flags: dict[str, Flag] = field(default_factory=dict)
-
-    def add(self, name: str, kind: str, default: Any, usage: str) -> None:
-        self.flags[name] = Flag(name, kind, default, usage, [] if kind == "multi" else default)
-
-    def get(self, name: str) -> Any:
-        return self.flags[name].value
-
-    def parse(self, args: list[str], err: TextIO) -> list[str]:
-        """flag.FlagSet.Parse, then again after each positional (parseInterspersed)."""
-        positional: list[str] = []
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if len(a) < 2 or a[0] != "-":
-                positional.append(a)
-                i += 1
-                continue
-            if a == "--":
-                positional += args[i + 1:]
-                break
-            name = a[2:] if a.startswith("--") else a[1:]
-            if not name or name[0] in "-=":
-                self._fail(f"bad flag syntax: {a}", err)
-            value: str | None = None
-            if "=" in name:
-                name, value = name.split("=", 1)
-            if name in ("h", "help") and name not in self.flags:
-                self.usage(err)
-                raise FlagError("flag: help requested")
-            f = self.flags.get(name)
-            if f is None:
-                self._fail(f"flag provided but not defined: -{name}", err)
-            assert f is not None
-            if f.kind == "bool":
-                if value is None:
-                    f.value = True
-                else:
-                    if value not in ("1", "t", "T", "TRUE", "true", "True", "0", "f", "F", "FALSE", "false", "False"):
-                        self._fail(f'invalid boolean value "{value}" for -{name}: parse error', err)
-                    f.value = value in ("1", "t", "T", "TRUE", "true", "True")
-            else:
-                if value is None:
-                    if i + 1 >= len(args):
-                        self._fail(f"flag needs an argument: -{name}", err)
-                    i += 1
-                    value = args[i]
-                if f.kind == "int":
-                    try:
-                        f.value = int(value, 0)
-                    except ValueError:
-                        self._fail(f'invalid value "{value}" for flag -{name}: parse error', err)
-                elif f.kind == "multi":
-                    f.value.append(value)
-                else:
-                    f.value = value
-            f.set = True
-            i += 1
-        return positional
-
-    def _fail(self, message: str, err: TextIO) -> None:
-        err.write(message + "\n")
-        self.usage(err)
-        raise FlagError(message)
-
-    def usage(self, err: TextIO) -> None:
-        err.write(f"Usage of {self.name}:\n")
-        for name in sorted(self.flags):
-            f = self.flags[name]
-            line = f"  -{name}"
-            typ = {"string": "string", "int": "int", "multi": "value", "bool": ""}[f.kind]
-            if "`" in f.usage:
-                pre, rest = f.usage.split("`", 1)
-                typ, post = rest.split("`", 1)
-                usage = pre + typ + post
-            else:
-                usage = f.usage
-            if typ:
-                line += " " + typ
-            line += "\n    \t" if len(line) > 4 else "\t"
-            line += usage.replace("\n", "\n    \t")
-            if f.kind == "string" and f.default != "":
-                line += f' (default "{f.default}")'
-            elif f.kind == "int" and f.default != 0:
-                line += f" (default {f.default})"
-            err.write(line + "\n")
-
-
-def _flagset(command: str) -> FlagSet:
-    fs = FlagSet("ktest " + command)
-    fs.add("site", "string", os.environ.get("KTEST_SITE") or "site.yaml", "site file")
-    return fs
+    c = sub.add_parser("init", parents=[site], help="write a site file (nodes, SSH, kubeconfig)")
+    c.add_argument("--kubeconfig", default=os.environ.get("KUBECONFIG", ""), help="kubeconfig path (required)")
+    c.add_argument("--ssh-user", default="", help="SSH user")
+    c.add_argument("--identity", default="", help="SSH private key")
+    c.add_argument("--certificate", default="", help="SSH certificate")
+    c.add_argument("--proxy-jump", default="", help="SSH jump host")
+    c.add_argument("--become", default="sudo", choices=["sudo", "none"])
+    c.add_argument("--from-ansible-inventory", default="", metavar="INVENTORY", help="take node addresses/users from this Ansible inventory")
+    c.add_argument("--group", default="", help="inventory group to import (default all)")
+    c.add_argument("--ansible-project-dir", default="", help="base dir for ansible.play paths")
+    c.add_argument("--force", action="store_true", help="overwrite an existing site file")
+    return p
 
 
 # --- commands ----------------------------------------------------------------------------------
 
 def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
-    if not argv:
-        err.write(USAGE)
-        return 2
+    try:
+        a = parser().parse_args(argv)
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else 2
     ctx = background()
-    command, args = argv[0], argv[1:]
-    fs = _flagset(command)
     code = 0
     try:
-        if command == "run":
-            fs.add("set", "multi", None, "scenario param key=value (repeatable)")
-            fs.add("yes", "bool", False, "do not ask before guarded actions (reboots)")
-            pos = fs.parse(args, err)
-            if len(pos) != 1:
-                err.write("usage: ktest run <scenario.py> [--set key=value ...] [--yes]\n")
-                return 2
-            code = run(ctx, Options(fs.get("site"), pos[0], fs.get("set"), fs.get("yes"), out))
-        elif command == "sweep":
-            fs.add("set", "multi", None, "param key=value for every scenario that declares it (repeatable)")
-            fs.add("repeat", "int", 1, "runs per scenario")
-            fs.add("resume", "string", "", "continue this sweep dir")
-            fs.add("yes", "bool", False, "do not ask before guarded actions (reboots)")
-            pos = fs.parse(args, err)
-            if not pos:
-                err.write("usage: ktest sweep <scenario.py>... [--repeat N] [--set key=value] [--resume DIR] [--yes]\n")
-                return 2
-            code = sweep(ctx, fs.get("site"), pos, fs.get("set"), fs.get("repeat"), fs.get("resume"), fs.get("yes"), out)
-        elif command == "compare":
-            pos = fs.parse(args, err)
-            if not pos:
-                err.write("usage: ktest compare <sweep-or-run-dir>...\n")
-                return 2
-            compare(pos, out)
-        elif command == "describe":
-            pos = fs.parse(args, err)
-            if len(pos) != 1:
-                err.write("usage: ktest describe <scenario.py>\n")
-                return 2
-            meta = describe(ctx, pos[0])
-            out.write(dumps(meta.to_json(), indent="  ") + "\n")
-        elif command == "doctor":
-            fs.parse(args, err)
-            code = doctor(ctx, fs.get("site"), out)
-        elif command == "health":
-            fs.parse(args, err)
-            code = health(ctx, fs.get("site"), out)
-        elif command == "recover":
-            pos = fs.parse(args, err)
-            if len(pos) != 1:
-                err.write("usage: ktest recover <run-dir> [--site FILE]\n")
-                return 2
-            code = recover(ctx, pos[0], fs.get("site") if fs.flags["site"].set else "", out)
-        elif command == "init":
-            code = init_site(fs, args, out, err)
-        elif command == "version":
-            out.write(version() + "\n")
-        elif command in ("-h", "--help", "help"):
-            out.write(USAGE)
-        else:
-            err.write(f'unknown command "{command}"\n\n{USAGE}')
-            return 2
-    except FlagError:
-        return 2
-    except (ParamError, SiteError, RunError, AnsibleError, OSError, Exception) as e:
+        if a.command == "run":
+            code = run(ctx, Options(a.site, a.scenario, a.set, a.yes, out))
+        elif a.command == "sweep":
+            code = sweep(ctx, a.site, a.scenarios, a.set, a.repeat, a.resume, a.yes, out)
+        elif a.command == "compare":
+            compare(a.dirs, out)
+        elif a.command == "describe":
+            out.write(json.dumps(describe(ctx, a.scenario).to_json(), indent=2) + "\n")
+        elif a.command == "doctor":
+            code = doctor(ctx, a.site, out)
+        elif a.command == "health":
+            code = health(ctx, a.site, out)
+        elif a.command == "recover":
+            code = recover(ctx, a.run_dir, a.site, out)
+        elif a.command == "init":
+            code = init_site(a, out)
+    except Exception as e:
         out.flush()
         err.write(f"ktest: {e}\n")
         return code or 2
     return code
 
 
-def init_site(fs: FlagSet, args: list[str], out: TextIO, err: TextIO) -> int:
-    fs.add("kubeconfig", "string", os.environ.get("KUBECONFIG", ""), "kubeconfig path (required)")
-    fs.add("ssh-user", "string", "", "SSH user")
-    fs.add("identity", "string", "", "SSH private key")
-    fs.add("certificate", "string", "", "SSH certificate")
-    fs.add("proxy-jump", "string", "", "SSH jump host")
-    fs.add("become", "string", "sudo", "sudo or none")
-    fs.add("from-ansible-inventory", "string", "", "take node addresses/users from this Ansible inventory")
-    fs.add("group", "string", "", "inventory group to import (default all)")
-    fs.add("ansible-project-dir", "string", "", "base dir for ansible.play paths")
-    fs.add("force", "bool", False, "overwrite an existing site file")
-    try:
-        fs.parse(args, err)
-    except FlagError:
-        return 2
-    opts = InitOptions(fs.get("kubeconfig"), fs.get("ssh-user"), fs.get("identity"), fs.get("certificate"), fs.get("proxy-jump"),
-                       fs.get("become"), fs.get("from-ansible-inventory"), fs.get("group"), fs.get("ansible-project-dir"))
+def init_site(a: argparse.Namespace, out: TextIO) -> int:
+    opts = InitOptions(a.kubeconfig, a.ssh_user, a.identity, a.certificate, a.proxy_jump, a.become, a.from_ansible_inventory, a.group,
+                       a.ansible_project_dir)
     if not opts.kubeconfig:
         raise ParamError("init: --kubeconfig is required (or set KUBECONFIG)")
     if opts.inventory and not opts.project_dir:
         opts.project_dir = "."
-    if opts.become not in ("sudo", "none"):
-        raise ParamError("init: --become must be sudo or none")
-    path = fs.get("site")
-    if os.path.exists(path) and not fs.get("force"):
-        raise ParamError(f"init: {path} exists (use --force to overwrite)")
+    if os.path.exists(a.site) and not a.force:
+        raise ParamError(f"init: {a.site} exists (use --force to overwrite)")
     data = render(opts)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(a.site, "w", encoding="utf-8") as f:
         f.write(data)
-    out.write(f"wrote {path}; check it with: ktest doctor --site {path}\n")
+    out.write(f"wrote {a.site}; check it with: ktest doctor --site {a.site}\n")
     return 0
 
 
@@ -288,8 +148,8 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
             out.flush()
             code, run_dir = run_scenario(ctx, env, path, meta, params, Options(site_path, path, [], yes, out))
             status = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, "")
-            append_ledger(ledger, Struct(index=index, scenario=path, repeat=r, run_dir=run_dir, status=status, exit=code,
-                                         finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+            append_ledger(ledger, {"index": index, "scenario": path, "repeat": r, "run_dir": run_dir, "status": status, "exit": code,
+                                   "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
             worst = max(worst, code)
             if health_broken(run_dir):
                 out.write(f"sweep stopped: the system is unhealthy after {meta.name} (a health recipe could not fix it); fix it, check with `ktest health`, then resume with --resume {directory}\n")
@@ -321,9 +181,18 @@ def read_ledger(path: str) -> list[dict[str, Any]] | None:
     return entries
 
 
-def append_ledger(path: str, e: Struct) -> None:
+def append_ledger(path: str, e: dict[str, Any]) -> None:
     with open(path, "a", encoding="utf-8") as f:
-        f.write(dumps(e) + "\n")
+        f.write(json.dumps(e) + "\n")
+
+
+def table(rows: list[list[str]]) -> str:
+    """Rows as text columns, each as wide as its widest cell plus two spaces."""
+    widths: dict[int, int] = {}
+    for row in rows:
+        for i, cell in enumerate(row[:-1]):
+            widths[i] = max(widths.get(i, 0), len(cell) + 2)
+    return "".join("".join(cell.ljust(widths[i]) for i, cell in enumerate(row[:-1])) + row[-1] + "\n" for row in rows)
 
 
 def health_broken(run_dir: str) -> bool:
@@ -360,7 +229,7 @@ def compare(paths: list[str], out: TextIO) -> None:
         except ValueError:
             info = {}
         add(str(((info or {}).get("meta") or {}).get("name") or ""), p)
-    w = TabWriter(out.write, 0, 4, 2)
+    rows: list[list[str]] = []
     for name in order:
         values: dict[str, list[float]] = {}
         statuses: dict[str, int] = {}
@@ -380,16 +249,11 @@ def compare(paths: list[str], out: TextIO) -> None:
             for m in metrics:
                 values.setdefault(str(m.get("name") or ""), []).append(float(m.get("value") or 0))
         st = sorted(f"{k}={n}" for k, n in statuses.items())
-        w.write(f"{name}\t{len(runs[name])} runs\t{' '.join(st)}\t\t\n")
+        rows.append([name, f"{len(runs[name])} runs", " ".join(st)])
         for k in sorted(values):
             v = sorted(values[k])
-            w.write(f"  {k}\tmedian {_f1(v[len(v) // 2])}\tmin {_f1(v[0])}\tmax {_f1(v[-1])}\tn={len(v)}\n")
-    w.flush()
-
-
-def _f1(f: float) -> str:
-    """%.1f (round half to even on the binary value, like Go)."""
-    return f"{f:.1f}"
+            rows.append([f"  {k}", f"median {v[len(v) // 2]:.1f}", f"min {v[0]:.1f}", f"max {v[-1]:.1f}", f"n={len(v)}"])
+    out.write(table(rows))
 
 
 # --- recover --------------------------------------------------------------------------------------
@@ -424,51 +288,17 @@ def update_verdicts(path: str, left: int) -> None:
     """The new undo count and status. A run without verdicts lost its runner before it finished."""
     try:
         with open(path, encoding="utf-8") as f:
-            v = json.load(f, object_pairs_hook=lambda pairs: Struct(pairs) if pairs and pairs[0][0] == "status" else dict(pairs))
+            v = json.load(f)
     except FileNotFoundError:
         errs = ["the runner died before the run finished; cleanup was done by ktest recover"]
-        write_json(path, Struct(status=compute_status([], errs, left), checks=[], errors=errs, undo_left=left, started_at="", finished_at=""))
+        write_json(path, {"status": compute_status([], errs, left), "checks": [], "errors": errs, "undo_left": left,
+                          "started_at": "", "finished_at": ""})
         return
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
     v["undo_left"] = left
     v["status"] = compute_status(v.get("checks") or [], v.get("errors") or [], left)
-    write_json(path, _verdicts_struct(v))
-
-
-def _verdicts_struct(v: dict[str, Any]) -> Struct:
-    """Verdicts re-encoded in Go's field order (what Go decodes and writes back)."""
-    out = Struct(status=v.get("status", ""), checks=[_check_struct(c) for c in v.get("checks") or []])
-    if v.get("errors"):
-        out["errors"] = v["errors"]
-    if v.get("health"):
-        out["health"] = [_finding_struct(f) for f in v["health"]]
-    if v.get("health_broken"):
-        out["health_broken"] = True
-    out["undo_left"] = v.get("undo_left", 0)
-    out["started_at"] = v.get("started_at", "")
-    out["finished_at"] = v.get("finished_at", "")
-    return out
-
-
-def _check_struct(c: dict[str, Any]) -> Struct:
-    out = Struct(name=c.get("name", ""), verdict=c.get("verdict", ""), severity=c.get("severity", ""))
-    if c.get("node"):
-        out["node"] = c["node"]
-    if c.get("evidence") is not None:
-        out["evidence"] = c["evidence"]
-    out["ts"] = c.get("ts", "0001-01-01T00:00:00Z")
-    return out
-
-
-def _finding_struct(f: dict[str, Any]) -> Struct:
-    out = Struct(phase=f.get("phase", ""), recipe=f.get("recipe", ""), problem=f.get("problem", ""), fixed=bool(f.get("fixed")))
-    if f.get("after"):
-        out["after"] = f["after"]
-    if f.get("error"):
-        out["error"] = f["error"]
-    out["ts"] = f.get("ts", "0001-01-01T00:00:00Z")
-    return out
+    write_json(path, v)
 
 
 # --- doctor ---------------------------------------------------------------------------------------
@@ -492,7 +322,6 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     except AnsibleError as e:
         out.write(f"ansible:  not available ({e}); ansible.play scenarios will refuse to start\n")
     sdk = sdk_path()
-    import shutil
     if not sdk:
         out.write("sdk:      NOT FOUND (set KTEST_HOME to the ktest checkout)\n")
     elif shutil.which(python()) is None:
@@ -511,19 +340,18 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     for th in threads:
         th.join()
     code = 0
-    table = TabWriter(out.write, 0, 4, 2)
-    table.write("NODE\tADDRESS\tSSH\tSUDO\tSKEW\tKERNEL / MISSING TOOLS\n")
+    rows = [["NODE", "ADDRESS", "SSH", "SUDO", "SKEW", "KERNEL / MISSING TOOLS"]]
     for rep, n in zip(reports, env.nodes, strict=True):
         addr = f"{n.user}@{n.address}" if n.user else n.address
         if rep.get("err"):
             code = 1
-            table.write(f"{n.name}\t{addr}\tFAIL\t{first_line(rep['err'])}\n")
+            rows.append([n.name, addr, "FAIL", first_line(rep["err"])])
             continue
         missing = " / missing: " + " ".join(rep["missing"]) if rep["missing"] else ""
-        table.write(f"{n.name}\t{addr}\tok\t{rep['sudo']}\t{rep['skew']:.1f}s\t{rep['kernel']}{missing}\n")
+        rows.append([n.name, addr, "ok", rep["sudo"], f"{rep['skew']:.1f}s", rep["kernel"] + missing])
         if rep["sudo"] == "FAIL":
             code = 1
-    table.flush()
+    out.write(table(rows))
     return code
 
 
@@ -545,8 +373,7 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
     try:
         remote = float(lines[2])
         mid = (before + after) / 2e9
-        x = (remote - mid) * 10
-        skew = (float(int(x)) + (1.0 if x - int(x) >= 0.5 else -1.0 if x - int(x) <= -0.5 else 0.0)) / 10
+        skew = round(remote - mid, 1)
     except ValueError:
         pass
     rep: dict[str, Any] = {"boot_id": lines[0], "kernel": lines[1], "skew": skew,

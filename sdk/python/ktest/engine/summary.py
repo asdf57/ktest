@@ -1,9 +1,9 @@
 """Summaries of the JSON lines ktest-agent samplers write. Raw series
-stay in the run dir; summaries go to the scenario. Numbers are float64 like in Go."""
+stay in the run dir; summaries go to the scenario."""
 
 import json
 import math
-from typing import Any
+from typing import Any, TypeGuard
 
 type Record = dict[str, Any]
 
@@ -21,29 +21,18 @@ def summarize(sampler: str, data: bytes) -> dict[str, Any]:
     return {"records": len(records)}
 
 
+def _is_num(v: object) -> TypeGuard[int | float]:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _num(r: Record, key: str) -> float:
     v = r.get(key)
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return float(v)
-    return 0.0
+    return float(v) if _is_num(v) else 0.0
 
 
 def _str(r: Record, key: str) -> str:
     v = r.get(key)
     return v if isinstance(v, str) else ""
-
-
-def _floats(v: Any) -> Any:
-    """encoding/json decodes every number into float64."""
-    if isinstance(v, bool) or v is None or isinstance(v, str):
-        return v
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, dict):
-        return {k: _floats(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [_floats(x) for x in v]
-    return v
 
 
 def _parse(data: bytes) -> list[Record]:
@@ -54,20 +43,10 @@ def _parse(data: bytes) -> list[Record]:
         except ValueError:
             continue
         if isinstance(r, dict):
-            out.append(_floats(r))
-        elif r is None:
-            out.append({})  # Go unmarshals `null` into a nil map
-    out.sort(key=lambda r: _num(r, "t"))  # stable, like sort.SliceStable
+            out.append(r)
+    out.sort(key=lambda r: _num(r, "t"))
     return out
 
-
-def _round(f: float) -> float:
-    """math.Round(f*1000)/1000: halves away from zero."""
-    x = f * 1000
-    r = float(math.trunc(x))
-    if abs(x - r) >= 0.5:
-        r += math.copysign(1.0, x)
-    return r / 1000
 
 
 def _window(records: list[Record]) -> dict[str, Any] | None:
@@ -92,7 +71,7 @@ def _lock(records: list[Record]) -> dict[str, Any]:
         d = at - current["start"]
         if d > longest_seconds:
             longest_seconds = d
-            longest = {"comm": current["comm"], "cmd": current["cmd"], "seconds": _round(d), "at": _round(current["start"])}
+            longest = {"comm": current["comm"], "cmd": current["cmd"], "seconds": round(d, 3), "at": round(current["start"], 3)}
         current = None
 
     for i, r in enumerate(records):
@@ -106,7 +85,7 @@ def _lock(records: list[Record]) -> dict[str, Any]:
         counts = r.get("waiting")
         if isinstance(counts, dict):
             for comm, n in counts.items():
-                if isinstance(n, float) and n > waiters_by_comm.get(comm, 0.0):
+                if _is_num(n) and n > waiters_by_comm.get(comm, 0.0):
                     waiters_by_comm[comm] = n
         holders = r.get("holders")
         if not isinstance(holders, list) or not holders:
@@ -124,9 +103,9 @@ def _lock(records: list[Record]) -> dict[str, Any]:
     return {
         "records": len(records),
         "window": _window(records),
-        "held_seconds": _round(held),
-        "held_by_comm": {k: _round(v) for k, v in by_comm.items()},
-        "waiting_seconds": _round(waiting),
+        "held_seconds": round(held, 3),
+        "held_by_comm": {k: round(v, 3) for k, v in by_comm.items()},
+        "waiting_seconds": round(waiting, 3),
         "max_waiters": max_waiters,
         "max_waiters_by_comm": waiters_by_comm,
         "longest_hold": longest,
@@ -139,9 +118,9 @@ def _stats(values: list[float]) -> dict[str, Any]:
     values = sorted(values)
 
     def pct(p: float) -> float:
-        return _round(values[math.ceil(p * len(values)) - 1])
+        return round(values[math.ceil(p * len(values)) - 1], 3)
 
-    return {"count": len(values), "total": _round(sum(values)), "p50": pct(0.5), "p90": pct(0.9), "max": _round(values[-1])}
+    return {"count": len(values), "total": round(sum(values), 3), "p50": pct(0.5), "p90": pct(0.9), "max": round(values[-1], 3)}
 
 
 def _exec(records: list[Record]) -> dict[str, Any]:
@@ -190,7 +169,7 @@ def _pressure(records: list[Record]) -> dict[str, Any]:
     maxes: dict[str, float] = {}
     for r in records:
         for k, v in r.items():
-            if not isinstance(v, float) or k in ("t", "ts"):
+            if not _is_num(v) or k in ("t", "ts"):
                 continue
             if len(k) > 6 and k.endswith("_total"):
                 continue
@@ -224,8 +203,8 @@ def _kube_proxy(records: list[Record]) -> dict[str, Any]:
         return out
     out["first_reachable"] = _num(first, "t")
     out["syncs"] = _num(last, "syncs") - _num(first, "syncs")
-    out["sync_seconds"] = _round(_num(last, "sync_seconds") - _num(first, "sync_seconds"))
-    out["max_mean_sync_seconds"] = _round(max_sync)
+    out["sync_seconds"] = round(_num(last, "sync_seconds") - _num(first, "sync_seconds"), 3)
+    out["max_mean_sync_seconds"] = round(max_sync, 3)
     out["restore_failures"] = _num(last, "restore_failures") - _num(first, "restore_failures")
     out["last"] = last
     return out

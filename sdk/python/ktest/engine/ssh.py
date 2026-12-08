@@ -6,7 +6,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from ._go import Context, run_command
+from .proc import Context, run_command
 from .site import SSH, Node
 
 
@@ -64,7 +64,7 @@ class Client:
             raise SSHError(f"ssh {n.name}: {e}")
         if done.rc == 255:  # ssh's own failure; a remote command exiting 255 is reported the same way
             raise ConnectError(n.name, res.stderr)
-        if done.rc < 0:  # killed by a signal: exec.ExitError.ExitCode() is -1
+        if done.rc < 0:  # killed by a signal
             res.rc = -1
         return res
 

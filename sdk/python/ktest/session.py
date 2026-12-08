@@ -123,10 +123,10 @@ class KtestClient(Test):
 def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     """Load the site, open a run dir and route SDK calls to its handlers: run.info and the closer."""
     from .engine import core
-    from .engine._go import background, dumps, loads_numbers
     from .engine.ansible import Runner
     from .engine.journal import Journal
-    from .engine.results import Results
+    from .engine.proc import background
+    from .engine.results import Results, timestamp
 
     out = cfg.get("out") or cast("TextIO", sys.stdout)
     site = cfg.get("site") or _write_site(cfg)
@@ -141,7 +141,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     r.ansible = Runner(env.site.ansible, r.log.prefixed(""))
     r.journal = Journal(os.path.join(r.dir, "undo.jsonl"))
     r.results = Results(r.dir)
-    started = core.GoTime.now()
+    started = timestamp(fraction=False)
     control = tempfile.mkdtemp(prefix="ktest-")
     r.ssh.multiplex(control)
     r.log.printf(f"session {r.id}")
@@ -150,11 +150,10 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
 
     def direct(method: str, params: Mapping[str, JSONInput]) -> JSONValue:
         # The same JSON round trip as over the socket, so results and errors are identical.
-        result, error = core.dispatch(ctx, methods, method, loads_numbers(dumps(plain(params))))
+        result, error = core.dispatch(ctx, methods, method, json.loads(json.dumps(plain(params))))
         if error is not None:
             return {"error": {"code": error.code, "message": error.message}}
-        # Engine side: Go-style numbers (json.Number); SDK side: plain JSON, as the socket client reads it.
-        return {"result": json.loads(dumps(result))}
+        return {"result": json.loads(json.dumps(result))}
 
     def close() -> str:
         _rpc.direct = None

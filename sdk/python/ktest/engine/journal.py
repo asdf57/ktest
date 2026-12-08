@@ -7,7 +7,8 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from ._go import Context, GoTime, Struct, dumps
+from .proc import Context
+from .results import timestamp
 
 PENDING = "pending"
 DONE = "done"
@@ -31,27 +32,27 @@ class Entry:
         self.error = error
 
 
-def k8s_delete(ref: Struct) -> UndoAction:
-    return Struct(k8s_delete=ref)
+def k8s_delete(ref: dict[str, Any]) -> UndoAction:
+    return {"k8s_delete": ref}
 
 
-def k8s_patch(ref: Struct, patch_type: str, patch: Any) -> UndoAction:
-    return Struct(k8s_patch=Struct(ref=ref, type=patch_type, patch=patch))
+def k8s_patch(ref: dict[str, Any], patch_type: str, patch: Any) -> UndoAction:
+    return {"k8s_patch": {"ref": ref, "type": patch_type, "patch": patch}}
 
 
 def ansible(play: str, limit: str, vars_: dict[str, Any] | None, env: dict[str, str] | None) -> UndoAction:
-    body = Struct(play=play)
+    body: dict[str, Any] = {"play": play}
     if limit:
         body["limit"] = limit
     if vars_:
         body["vars"] = vars_
     if env:
         body["env"] = env
-    return Struct(ansible=body)
+    return {"ansible": body}
 
 
 def exec_(node: str, cmd: str, sudo: bool) -> UndoAction:
-    return Struct(exec=Struct(node=node, cmd=cmd, sudo=sudo))
+    return {"exec": {"node": node, "cmd": cmd, "sudo": sudo}}
 
 
 class Journal:
@@ -82,10 +83,10 @@ class Journal:
             if id_ >= self._next:
                 self._next = id_ + 1
 
-    def _write(self, entry: Struct) -> None:
+    def _write(self, entry: dict[str, Any]) -> None:
         fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         try:
-            os.write(fd, (dumps(entry) + "\n").encode())
+            os.write(fd, (json.dumps(entry) + "\n").encode())
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -94,12 +95,12 @@ class Journal:
         """Journal a pending undo and return its ID. Call it before the change."""
         with self._lock:
             id_ = self._next
-            line = Struct(id=id_)
+            line: dict[str, Any] = {"id": id_}
             if desc:
                 line["desc"] = desc
             line["action"] = action
             line["state"] = PENDING
-            line["ts"] = GoTime.now()
+            line["ts"] = timestamp()
             try:
                 self._write(line)
             except OSError as e:
@@ -113,11 +114,11 @@ class Journal:
             e = self._entries.get(id_)
             if e is None:
                 raise JournalError(f"no undo entry {id_}")
-            line = Struct(id=id_, state=state)
+            line: dict[str, Any] = {"id": id_, "state": state}
             error = str(cause) if cause is not None else ""
             if error:
                 line["error"] = error
-            line["ts"] = GoTime.now()
+            line["ts"] = timestamp()
             self._write(line)
             e.state = state
             e.error = error

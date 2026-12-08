@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from typing import Any, override
 
-from ktest.engine._go import Struct, background
 from ktest.engine.journal import Journal, exec_
+from ktest.engine.proc import background
 from ktest.engine.results import compute_status
 
 
@@ -56,7 +56,7 @@ class JournalTest(unittest.TestCase):
 
 class StatusTest(unittest.TestCase):
     def test_worst_outcome_wins(self) -> None:
-        passed, failed = Struct(verdict="pass"), Struct(verdict="fail")
+        passed, failed = {"verdict": "pass"}, {"verdict": "fail"}
         self.assertEqual(compute_status([passed], [], 0), "passed")
         self.assertEqual(compute_status([passed, failed], [], 0), "failed")
         self.assertEqual(compute_status([failed], ["boom"], 0), "error")

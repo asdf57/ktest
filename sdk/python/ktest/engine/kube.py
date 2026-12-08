@@ -19,7 +19,8 @@ from typing import Any, override
 
 import yaml
 
-from ._go import Context, Struct, dumps, omit
+from .proc import Context
+from .site import Discovered
 
 RUN_LABEL = "ktest.io/run"
 JSON = dict[str, Any]
@@ -30,7 +31,7 @@ class KubeError(Exception):
 
 
 class StatusError(KubeError):
-    """An API error response; str() is the Status message, like client-go's StatusError."""
+    """An API error response; str() is the Status message."""
 
     def __init__(self, code: int, reason: str, message: str) -> None:
         super().__init__(message)
@@ -55,8 +56,11 @@ class Ref:
             return f"{self.kind}/{self.name}"
         return f"{self.kind}/{self.namespace}/{self.name}"
 
-    def to_json(self) -> Struct:
-        return Struct(omit(api_version=self.api_version, kind=self.kind, namespace=self.namespace or None, name=self.name))
+    def to_json(self) -> JSON:
+        out: JSON = {"api_version": self.api_version, "kind": self.kind, "name": self.name}
+        if self.namespace:
+            out["namespace"] = self.namespace
+        return out
 
     @classmethod
     def from_json(cls, raw: JSON) -> "Ref":
@@ -93,13 +97,13 @@ def _load_kubeconfig(path: str) -> _Auth:
         with open(path, encoding="utf-8") as f:
             cfg = yaml.safe_load(f) or {}
     except FileNotFoundError:
-        raise KubeError(f"kubeconfig {path}: stat {path}: no such file or directory") from None
+        raise KubeError(f"kubeconfig {path}: no such file") from None
     except yaml.YAMLError as e:
         raise KubeError(f"kubeconfig {path}: {e}") from None
     base = os.path.dirname(os.path.abspath(path))
     current = cfg.get("current-context") or ""
     if not current:
-        raise KubeError(f"kubeconfig {path}: invalid configuration: no configuration has been provided, try setting KUBERNETES_MASTER environment variable")
+        raise KubeError(f"kubeconfig {path}: no current-context")
 
     def named(section: str, name: str) -> JSON:
         for item in cfg.get(section) or []:
@@ -109,12 +113,12 @@ def _load_kubeconfig(path: str) -> _Auth:
 
     context = named("contexts", current)
     if not context:
-        raise KubeError(f'kubeconfig {path}: context was not found for specified context: {current}')
+        raise KubeError(f'kubeconfig {path}: no context "{current}"')
     cluster = named("clusters", str(context.get("cluster") or ""))
     user = named("users", str(context.get("user") or ""))
     server = str(cluster.get("server") or "")
     if not server:
-        raise KubeError(f"kubeconfig {path}: invalid configuration: no server found for cluster \"{context.get('cluster')}\"")
+        raise KubeError(f"kubeconfig {path}: no server for cluster \"{context.get('cluster')}\"")
 
     def rel(p: Any) -> str:
         p = str(p or "")
@@ -175,8 +179,8 @@ class NodeStatus:
     boot_id: str
     unschedulable: bool
 
-    def to_json(self) -> Struct:
-        return Struct(ready=self.ready, boot_id=self.boot_id, unschedulable=self.unschedulable)
+    def to_json(self) -> JSON:
+        return {"ready": self.ready, "boot_id": self.boot_id, "unschedulable": self.unschedulable}
 
 
 @dataclass
@@ -186,14 +190,8 @@ class PodState:
     state: str
     settled: bool
 
-    def to_json(self) -> Struct:
-        return Struct(namespace=self.namespace, name=self.name, state=self.state, settled=self.settled)
-
-
-@dataclass
-class Discovered:
-    name: str
-    internal_ip: str
+    def to_json(self) -> JSON:
+        return {"namespace": self.namespace, "name": self.name, "state": self.state, "settled": self.settled}
 
 
 class Client:
@@ -442,7 +440,7 @@ class Client:
             raise KubeError(f'patch type must be merge, strategic or json, not "{patch_type}"')
         m = self._mapping(ctx, ref.api_version, ref.kind)
         try:
-            self.request(ctx, "PATCH", self._url(m, ref.namespace, ref.name), {"fieldManager": "ktest"}, dumps(patch).encode(), content)
+            self.request(ctx, "PATCH", self._url(m, ref.namespace, ref.name), {"fieldManager": "ktest"}, json.dumps(patch).encode(), content)
         except KubeError as e:
             raise KubeError(f"patch {ref}: {e}") from None
 
@@ -466,7 +464,7 @@ class Client:
             except KubeError:
                 pass
             if time.monotonic() > deadline:
-                raise KubeError(f"delete {ref}: still present after {_go_dur(wait)}")
+                raise KubeError(f"delete {ref}: still present after {wait:g}s")
             e = ctx.sleep(1)
             if e is not None:
                 raise KubeError(str(e))
@@ -569,190 +567,30 @@ def _status_error(code: int, data: bytes) -> StatusError:
         status = None
     if isinstance(status, dict) and status.get("kind") == "Status":
         return StatusError(code, str(status.get("reason") or ""), str(status.get("message") or ""))
-    # client-go's messages for error responses without a Status body
-    reason, message = {
-        400: ("BadRequest", "the server rejected our request for an unknown reason"),
-        401: ("Unauthorized", "the server has asked for the client to provide credentials"),
-        403: ("Forbidden", "the server does not allow access to the requested resource"),
-        404: ("NotFound", "the server could not find the requested resource"),
-        405: ("MethodNotAllowed", "the server does not allow this method on the requested resource"),
-        409: ("Conflict", "the server reported a conflict"),
-        422: ("Invalid", "the server rejected our request due to an error in our request"),
-        429: ("TooManyRequests", "the server has received too many requests and has asked us to try again later"),
-        500: ("InternalError", "an error on the server has prevented the request from succeeding"),
-        503: ("ServiceUnavailable", "the server is currently unable to handle the request"),
-        504: ("Timeout", "the server was unable to return a response in the time allotted, but may still be processing the request"),
-    }.get(code, ("Unknown", f"an error on the server (\"{data.decode(errors='replace').strip()[:200]}\") has prevented the request from succeeding"))
-    return StatusError(code, reason, message)
-
-
-def _go_dur(seconds: float) -> str:
-    from ._go import format_go_duration
-    return format_go_duration(int(seconds * 1_000_000_000))
+    return StatusError(code, "", f"HTTP {code}: {data.decode(errors='replace').strip()[:200]}")
 
 
 # --- manifests --------------------------------------------------------------------------------
 
 class _ManifestLoader(yaml.SafeLoader):
-    """YAML 1.1 like go-yaml; timestamps stay strings (sigs.k8s.io/yaml writes them as JSON strings)."""
+    """safe_load_all, but timestamps stay strings (the API wants them as written)."""
 
 
 _ManifestLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
 
 
-def _quote_char(c: str) -> str:
-    """How encoding/json quotes a character in a syntax error."""
-    if c == "'":
-        return "'\\''"
-    if c == '"':
-        return "'\"'"
-    return "'" + _go_string(c)[1:-1] + "'"
-
-
-def _go_string(s: str) -> str:
-    """strconv.Quote for printable text and the usual escapes."""
-    out = []
-    for ch in s:
-        if ch in '"\\':
-            out.append("\\" + ch)
-        elif ch == "\n":
-            out.append("\\n")
-        elif ch == "\t":
-            out.append("\\t")
-        elif ch == "\r":
-            out.append("\\r")
-        elif not ch.isprintable():
-            out.append(f"\\x{ord(ch):02x}" if ord(ch) < 0x80 else f"\\u{ord(ch):04x}")
-        else:
-            out.append(ch)
-    return '"' + "".join(out) + '"'
-
-
-_JSON_CONTEXT = {
-    "Expecting value": "looking for beginning of value",
-    "Expecting ',' delimiter": "after object key:value pair",
-    "Expecting ':' delimiter": "after object key",
-    "Expecting property name enclosed in double quotes": "looking for beginning of object key string",
-}
-
-
-class _JSONStreamError(Exception):
-    def __init__(self, message: str, syntax_offset: int | None) -> None:
-        super().__init__(message)
-        self.message = message
-        self.syntax_offset = syntax_offset  # set for a json.SyntaxError
-
-
-def _json_value(text: str, pos: int) -> tuple[Any, int]:
-    """One value of a JSON stream from pos (after whitespace), as encoding/json.Decoder reads it."""
-    try:
-        return json.JSONDecoder().raw_decode(text, pos)
-    except json.JSONDecodeError as e:
-        if e.pos >= len(text) or not text[e.pos:].strip() and e.msg != "Expecting value":
-            raise _JSONStreamError("unexpected EOF", None) from None
-        if e.msg.startswith("Unterminated string") or e.msg.startswith("Expecting value") and e.pos >= len(text.rstrip()):
-            raise _JSONStreamError("unexpected EOF", None) from None
-        where = _JSON_CONTEXT.get(e.msg, "looking for beginning of value")
-        if e.msg == "Expecting ',' delimiter" and _in_array(text, pos, e.pos):
-            where = "after array element"
-        message = f"invalid character {_quote_char(text[e.pos])} {where}"
-        raise _JSONStreamError(message, len(text[:e.pos].encode()) + 1) from None
-
-
-def _in_array(text: str, start: int, pos: int) -> bool:
-    """Whether pos is directly inside an array (for the error wording)."""
-    stack: list[str] = []
-    in_string = escaped = False
-    for ch in text[start:pos]:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = True
-        elif ch in "[{":
-            stack.append(ch)
-        elif ch in "]}" and stack:
-            stack.pop()
-    return bool(stack) and stack[-1] == "["
-
-
-def _go_kind(v: Any) -> str:
-    if isinstance(v, bool):
-        return "bool"
-    if isinstance(v, (int, float)):
-        return "number"
-    if isinstance(v, str):
-        return "string"
-    return "array"
-
-
 def decode(manifest: str) -> list[JSON]:
-    """Split a multi-document YAML or JSON manifest into objects, like utilyaml.YAMLOrJSONDecoder:
-    a JSON stream when it starts with "{"; after a JSON error with at most one object read, the rest
-    is read as YAML (and the JSON error is reported if that fails too). Each object is checked as it
-    is read, so an earlier bad object is reported before a later syntax error."""
+    """The objects of a multi-document YAML (or JSON) manifest."""
+    try:
+        docs = list(yaml.load_all(manifest, Loader=_ManifestLoader))  # noqa: S506 - a SafeLoader subclass
+    except yaml.YAMLError as e:
+        raise KubeError(f"manifest: {e}") from None
     objs: list[JSON] = []
-
-    def add(raw: Any) -> None:
-        if not raw:
-            return
-        obj: JSON = json.loads(json.dumps(raw, default=str))
-        meta = obj.get("metadata")
-        if not obj.get("apiVersion") or not obj.get("kind") or not isinstance(meta, dict) or not meta.get("name"):
-            raise KubeError("every object needs apiVersion, kind and metadata.name")
-        objs.append(obj)
-
-    text = manifest
-    rest = text
-    first: KubeError | None = None
-    if text.lstrip().startswith("{"):
-        pos = count = consumed = 0
-        while True:
-            while pos < len(text) and text[pos].isspace():
-                pos += 1
-            if pos >= len(text):
-                return objs
-            try:
-                value, end = _json_value(text, pos)
-                if value is not None and not isinstance(value, dict):
-                    raise _JSONStreamError(f"json: cannot unmarshal {_go_kind(value)} into Go value of type map[string]interface {{}}", None)
-            except _JSONStreamError as e:
-                if count > 1:
-                    raise KubeError(e.message) from None
-                first = KubeError(f"json: offset {e.syntax_offset}: {e.message}" if e.syntax_offset is not None else e.message)
-                # Back to after the last object; whitespace up to the first newline is dropped.
-                i = consumed
-                while i < len(text) and text[i].isspace():
-                    i += 1
-                    if text[i - 1] == "\n":
-                        break
-                rest = text[i:]
-                break
-            count += 1
-            add(value)
-            pos = consumed = end
+    for doc in docs:
+        if doc is None:
             continue
-    docs = yaml.load_all(rest, Loader=_ManifestLoader)  # noqa: S506 - a SafeLoader subclass
-    while True:
-        try:
-            raw = next(docs)
-        except StopIteration:
-            return objs
-        except yaml.YAMLError as e:
-            raise first or KubeError(f"error converting YAML to JSON: yaml: {_yaml_message(e)}") from None
-        if raw is not None and not isinstance(raw, dict):
-            raise first or KubeError(f"error unmarshaling JSON: while decoding JSON: json: cannot unmarshal {_go_kind(raw)} into Go value of type map[string]interface {{}}")
-        add(raw)
-
-
-def _yaml_message(e: yaml.YAMLError) -> str:
-    """A PyYAML error in go-yaml's shape: "line N: problem"."""
-    mark = getattr(e, "problem_mark", None)
-    problem = getattr(e, "problem", None)
-    if mark is not None and problem:
-        return f"line {mark.line + 1}: {problem}"
-    return str(e)
+        meta = doc.get("metadata") if isinstance(doc, dict) else None
+        if not isinstance(doc, dict) or not doc.get("apiVersion") or not doc.get("kind") or not isinstance(meta, dict) or not meta.get("name"):
+            raise KubeError("every object needs apiVersion, kind and metadata.name")
+        objs.append(doc)
+    return objs

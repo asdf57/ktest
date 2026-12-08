@@ -1,172 +1,45 @@
 """The site file: what the nodes are, how to reach them over SSH, the kubeconfig,
 and which backend provides each capability."""
 
+import dataclasses
 import json
 import os
 import subprocess
+import types
+import typing
 from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
-
-from ._go import Struct, dumps, omit
 
 
 class SiteError(Exception):
     pass
 
 
-# --- strict YAML -> typed values, like sigs.k8s.io/yaml.UnmarshalStrict ----------------------
-
-class _StrictLoader(yaml.SafeLoader):
-    """YAML 1.1 like go-yaml v2; duplicate keys are an error; timestamps stay strings."""
+class _Loader(yaml.SafeLoader):
+    """safe_load, but a key given twice is an error and timestamps stay strings."""
 
 
-def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+def _mapping(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
     loader.flatten_mapping(node)
     out: dict[Any, Any] = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
         if key in out:
-            raise SiteError(f'error converting YAML to JSON: yaml: unmarshal errors:\n  line {key_node.start_mark.line + 1}: key {json.dumps(str(key))} already set in map')
+            raise SiteError(f"line {key_node.start_mark.line + 1}: {key} is given twice")
         out[key] = loader.construct_object(value_node, deep=deep)
     return out
 
 
-_StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
-_StrictLoader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
-
-
-def yaml_to_json(text: str) -> Any:
-    """YAML to the JSON value sigs.k8s.io/yaml would produce (map keys become strings)."""
-    try:
-        data = yaml.load(text, Loader=_StrictLoader)  # noqa: S506 - a SafeLoader subclass
-    except yaml.YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f"line {mark.line + 1}: " if mark is not None else ""
-        raise SiteError(f"error converting YAML to JSON: yaml: {where}{getattr(e, 'problem', None) or e}") from None
-    return _jsonify(data)
-
-
-def _jsonify(v: Any) -> Any:
-    if isinstance(v, dict):
-        return {_key(k): _jsonify(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [_jsonify(x) for x in v]
-    return v
-
-
-def _key(k: Any) -> str:
-    if isinstance(k, bool):
-        return "true" if k else "false"
-    if k is None:
-        return "null"
-    if isinstance(k, float) and k.is_integer():
-        return str(int(k))
-    return str(k)
-
-
-def _json_type(v: Any) -> str:
-    if isinstance(v, bool):
-        return "bool"
-    if isinstance(v, (int, float)):
-        return "number"
-    if isinstance(v, str):
-        return "string"
-    if isinstance(v, list):
-        return "array"
-    if isinstance(v, dict):
-        return "object"
-    return "null"
-
-
-class _Field:
-    def __init__(self, name: str, kind: Any) -> None:
-        self.name = name
-        self.kind = kind  # "str", "int", "bool", "any", ("list", kind), ("map", kind), a schema class, or a callable
-
-
-def _decode(value: Any, kind: Any, struct: str, path: str) -> Any:
-    def bad(gotype: str) -> SiteError:
-        return SiteError(f"error unmarshaling JSON: while decoding JSON: json: cannot unmarshal {_json_type(value)} into Go struct field {struct}.{path} of type {gotype}")
-
-    if value is None:
-        return None
-    if kind == "any":
-        return value
-    if kind == "str":
-        if not isinstance(value, str):
-            raise bad("string")
-        return value
-    if kind == "int":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise bad("int")
-        if isinstance(value, float) and not value.is_integer():
-            raise SiteError(f"error unmarshaling JSON: while decoding JSON: json: cannot unmarshal number {value} into Go struct field {struct}.{path} of type int")
-        return int(value)
-    if kind == "bool":
-        if not isinstance(value, bool):
-            raise bad("bool")
-        return value
-    if isinstance(kind, tuple) and kind[0] == "list":
-        if not isinstance(value, list):
-            raise bad("[]" + _gotype(kind[1]))
-        return [_decode(x, kind[1], struct, path) for x in value]
-    if isinstance(kind, tuple) and kind[0] == "map":
-        if not isinstance(value, dict):
-            raise bad("map[string]" + _gotype(kind[1]))
-        return {k: _decode(x, kind[1], struct, path + "." + k) for k, x in value.items()}
-    if isinstance(kind, type) and hasattr(kind, "FIELDS"):
-        if not isinstance(value, dict):
-            raise bad(str(getattr(kind, "GOTYPE")))
-        return _decode_struct(value, kind, path)
-    if callable(kind):
-        return kind(value)
-    raise AssertionError(kind)
-
-
-def _gotype(kind: Any) -> str:
-    if kind == "str":
-        return "string"
-    if kind == "any":
-        return "interface {}"
-    if isinstance(kind, str):
-        return kind
-    if isinstance(kind, type):
-        return str(getattr(kind, "GOTYPE", kind.__name__))
-    return "?"
-
-
-def _decode_struct[T](value: dict[str, Any], cls: type[T], path: str) -> T:
-    obj = cls()
-    fields: dict[str, tuple[str, Any]] = getattr(cls, "FIELDS")
-    for key, item in value.items():
-        match = fields.get(key)
-        attr = key
-        if match is None:  # encoding/json matches field names case-insensitively
-            for name, f in fields.items():
-                if name.lower() == key.lower():
-                    match, attr = f, name
-                    break
-        if match is None:
-            raise SiteError(f'error unmarshaling JSON: while decoding JSON: json: unknown field "{key}"')
-        sub = f"{path}.{attr}" if path else attr
-        decoded = _decode(item, match[1], str(getattr(cls, "GOTYPE")), sub)
-        if decoded is not None or match[1] in ("any",):
-            setattr(obj, match[0], decoded)
-    return obj
+_Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+_Loader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
 
 
 # --- the site file ------------------------------------------------------------------------
 
 @dataclass
 class SSH:
-    GOTYPE = "SSH"
-    FIELDS = {"user": ("user", "str"), "port": ("port", "int"), "identity": ("identity", "str"),
-              "certificate": ("certificate", "str"), "proxy_jump": ("proxy_jump", "str"),
-              "known_hosts": ("known_hosts", "str"), "strict_host_keys": ("strict_host_keys", "bool"),
-              "become": ("become", "str"), "connect_timeout": ("connect_timeout", "int"),
-              "options": ("options", ("list", "str"))}
     user: str = ""
     port: int = 0
     identity: str = ""
@@ -181,9 +54,6 @@ class SSH:
 
 @dataclass
 class NodeSpec:
-    GOTYPE = "NodeSpec"
-    FIELDS = {"name": ("name", "str"), "address": ("address", "str"), "user": ("user", "str"), "port": ("port", "int"),
-              "options": ("options", ("list", "str"))}
     name: str = ""
     address: str = ""
     user: str = ""
@@ -193,16 +63,12 @@ class NodeSpec:
 
 @dataclass
 class Guards:
-    GOTYPE = "Guards"
-    FIELDS = {"max_disrupted": ("max_disrupted", "int"), "require_confirm": ("require_confirm", ("list", "str"))}
     max_disrupted: int = 0
-    require_confirm: list[str] | None = None
+    require_confirm: list[str] | None = None  # None: the default; [] asks for nothing
 
 
 @dataclass
 class AnsibleCfg:
-    GOTYPE = "Ansible"
-    FIELDS = {"project_dir": ("project_dir", "str"), "inventory": ("inventory", "str"), "playbook": ("playbook", "str")}
     project_dir: str = ""
     inventory: str = ""
     playbook: str = ""
@@ -210,8 +76,6 @@ class AnsibleCfg:
 
 @dataclass
 class Results:
-    GOTYPE = "Results"
-    FIELDS = {"dir": ("dir", "str")}
     dir: str = ""
 
 
@@ -228,36 +92,23 @@ class BackendSpec:
     ansible: AnsiblePlay | None = None
     exec_command: str | None = None
 
-    def to_json(self) -> Any:
-        if self.ansible is not None:
-            return {"ansible": Struct(omit(play=self.ansible.play) | ({"vars": self.ansible.vars} if self.ansible.vars else {}))}
-        if self.exec_command is not None:
-            return {"exec": Struct(command=self.exec_command)}
-        return self.name
 
-
-def _backend(value: Any) -> BackendSpec:
+def _backend(value: Any, where: str) -> BackendSpec:
     if isinstance(value, str):
         return BackendSpec(name=value)
     if not isinstance(value, dict):
-        raise SiteError(f"backend must be a name or an object: json: cannot unmarshal {_json_type(value)} into Go value of type struct {{ Ansible *site.AnsiblePlay \"json:\\\"ansible\\\"\"; Exec *site.ExecCommand \"json:\\\"exec\\\"\" }}")
+        raise SiteError(f"{where}: want a backend name or an object, got {value!r}")
     ans, ex = value.get("ansible"), value.get("exec")
     if isinstance(ans, dict):
         vars_ = ans.get("vars")
         return BackendSpec(name="ansible", ansible=AnsiblePlay(play=str(ans.get("play") or ""), vars=vars_ if isinstance(vars_, dict) else None))
     if isinstance(ex, dict) and ex.get("command"):
         return BackendSpec(name="exec", exec_command=str(ex["command"]))
-    raise SiteError("backend object needs one of: ansible, exec (with a command)")
+    raise SiteError(f"{where}: a backend object needs one of: ansible, exec (with a command)")
 
 
 @dataclass
 class Site:
-    GOTYPE = "Site"
-    FIELDS = {"kubeconfig": ("kubeconfig", "str"), "ssh": ("ssh", SSH), "discover": ("discover", "bool"),
-              "nodes": ("nodes", ("list", NodeSpec)), "guards": ("guards", Guards),
-              "backends": ("backends", ("map", _backend)), "ansible": ("ansible", AnsibleCfg),
-              "results": ("results", Results), "vars": ("vars", ("map", "any")),
-              "health": ("health", ("list", "str")), "actions": ("actions", ("list", "str"))}
     kubeconfig: str = ""
     ssh: SSH = field(default_factory=SSH)
     discover: bool | None = None
@@ -266,16 +117,59 @@ class Site:
     backends: dict[str, BackendSpec] = field(default_factory=dict)
     ansible: AnsibleCfg = field(default_factory=AnsibleCfg)
     results: Results = field(default_factory=Results)
-    vars: dict[str, Any] | None = None
-    health: list[str] | None = None  # None (absent) and [] differ in run.info, as in Go
-    actions: list[str] | None = None
-    path: str = ""
+    vars: dict[str, Any] = field(default_factory=dict)
+    health: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
+    path: str = field(default="", init=False)  # the file itself, not a key in it
 
     def spec(self, name: str) -> NodeSpec | None:
         for n in self.nodes:
             if n.name == name:
                 return n
         return None
+
+
+_SCALARS: dict[Any, str] = {str: "a string", int: "an integer", bool: "true or false"}
+
+
+def _value(value: Any, hint: Any, where: str) -> Any:
+    """value checked against a field's type hint; dataclasses are filled from mappings."""
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if hint is Any:
+        return value
+    if origin is types.UnionType:  # X | None; a null was already left out
+        return _value(value, args[0], where)
+    if origin is list:
+        if not isinstance(value, list):
+            raise SiteError(f"{where}: want a list, got {value!r}")
+        return [_value(v, args[0], f"{where}[{i}]") for i, v in enumerate(value)]
+    if origin is dict:
+        if not isinstance(value, dict):
+            raise SiteError(f"{where}: want a mapping, got {value!r}")
+        return {str(k): _value(v, args[1], f"{where}.{k}") for k, v in value.items()}
+    if hint is BackendSpec:
+        return _backend(value, where)
+    if dataclasses.is_dataclass(hint):
+        return _fill(typing.cast("type", hint), value, where)
+    if isinstance(value, hint) and (hint is bool or not isinstance(value, bool)):
+        return value
+    raise SiteError(f"{where}: want {_SCALARS[hint]}, got {value!r}")
+
+
+def _fill[T](cls: type[T], data: Any, where: str) -> T:
+    """A dataclass from a mapping: unknown keys and values of the wrong type are errors."""
+    if not isinstance(data, dict):
+        raise SiteError(f"{where or 'the top level'}: want a mapping, got {data!r}")
+    hints = typing.get_type_hints(cls)
+    keys = {f.name for f in dataclasses.fields(typing.cast("Any", cls)) if f.init}
+    obj = cls()
+    for key, value in data.items():
+        name = f"{where}.{key}" if where else str(key)
+        if key not in keys:
+            raise SiteError(f"{name}: unknown key")
+        if value is not None:
+            setattr(obj, key, _value(value, hints[key], name))
+    return obj
 
 
 # What a site can choose a backend for, and the default. (Commands always go over SSH.)
@@ -291,25 +185,13 @@ def load(path: str) -> Site:
     abs_path = os.path.abspath(path)
     try:
         with open(abs_path, encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
-        raise SiteError(f"open {abs_path}: no such file or directory") from None
-    try:
-        data = yaml_to_json(text)
-        if data is None:
-            data = {}
-        if not isinstance(data, dict):
-            raise SiteError(f"error unmarshaling JSON: while decoding JSON: json: cannot unmarshal {_json_type(data)} into Go value of type site.Site")
-        s = _decode_struct(data, Site, "")
-    except SiteError as e:
-        raise SiteError(f"{path}: {e}") from None
-    s.path = abs_path
-    try:
+            data = yaml.load(f, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+        s = _fill(Site, data if data is not None else {}, "")
+        s.path = abs_path
         _normalize(s, os.path.dirname(abs_path))
-    except SiteError as e:
+    except (OSError, yaml.YAMLError, SiteError) as e:
         raise SiteError(f"{path}: {e}") from None
     return s
-
 
 def _normalize(s: Site, base: str) -> None:
     if s.kubeconfig == "":
@@ -350,10 +232,8 @@ def _normalize(s: Site, base: str) -> None:
     if s.results.dir == "":
         s.results.dir = "runs"
     s.results.dir = resolve_path(base, s.results.dir)
-    if s.health is not None:
-        s.health = [resolve_path(base, h) for h in s.health]
-    if s.actions is not None:
-        s.actions = [resolve_path(base, a) for a in s.actions]
+    s.health = [resolve_path(base, h) for h in s.health]
+    s.actions = [resolve_path(base, a) for a in s.actions]
 
 
 def resolve_path(base: str, p: str) -> str:
@@ -381,8 +261,8 @@ class Node:
     options: list[str] = field(default_factory=list)
     in_cluster: bool = False
 
-    def to_json(self) -> Struct:
-        out = Struct(name=self.name, address=self.address)
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name, "address": self.address}
         if self.user:
             out["user"] = self.user
         if self.port:
@@ -422,7 +302,6 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
         n.options = spec.options
         by_name[spec.name] = n
     nodes: list[Node] = []
-    # Go ranges over the map in random order; the first node without an address is the error.
     for n in sorted(by_name.values(), key=lambda n: n.name):
         if n.address == "":
             raise SiteError(f"node {n.name} has no address: set nodes[].address in the site file")
@@ -457,7 +336,7 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
     try:
         proc = subprocess.run(["ansible-inventory", "-i", inventory, "--list"], capture_output=True, check=False)
     except FileNotFoundError:
-        raise SiteError('ansible-inventory: exec: "ansible-inventory": executable file not found in $PATH') from None
+        raise SiteError("ansible-inventory not found") from None
     if proc.returncode != 0:
         raise SiteError("ansible-inventory: " + proc.stderr.decode(errors="replace").strip())
     inv = json.loads(proc.stdout)
@@ -542,7 +421,7 @@ def render(opts: InitOptions) -> str:
             if n.port:
                 out.append(f"    port: {n.port}")
             if n.options:
-                out.append("    options: " + dumps(n.options).replace('","', '", "'))
+                out.append("    options: " + json.dumps(n.options))
     else:
         out.append("nodes: []")
     out += ["", "guards:", "  max_disrupted: 1                 # nodes disrupted at the same time",
