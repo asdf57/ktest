@@ -6,7 +6,7 @@ SSH to them, and a kubeconfig) and write tests as short Python files. A Go
 engine does the actual work, records an undo for every change a test makes,
 and puts everything back when the test ends, however it ends.
 
-[DESIGN.md](DESIGN.md) has the full design. This README is the practical
+[DESIGN.md](DESIGN.md) has the design (for changing ktest itself). This README is the practical
 guide: how to run tests and, mostly, how to write them.
 
 ## Quick start
