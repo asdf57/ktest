@@ -87,13 +87,6 @@ class Client:
             raise SSHError(f"empty boot_id on {n.name}")
         return bid
 
-    def issue_reboot(self, ctx: Context, n: Node) -> None:
-        """systemd reboots two seconds from now, so the SSH session returns cleanly first."""
-        res = self.run(ctx, n, "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot",
-                       True)
-        if res.rc != 0:
-            raise SSHError(f"issuing reboot on {n.name}: rc={res.rc} {res.stderr.strip()}")
-
     def _args(self, n: Node) -> list[str]:
         strict = "yes"
         if self.cfg.strict_host_keys is not None and not self.cfg.strict_host_keys:

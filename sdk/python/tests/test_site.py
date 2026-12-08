@@ -25,7 +25,6 @@ class SiteFileTest(unittest.TestCase):
         s = load(self.site("kubeconfig: kube.yaml\nssh: {identity: ~/.ssh/id_ed25519}\n"))
         self.assertEqual(s.kubeconfig, os.path.join(self.dir, "kube.yaml"))
         self.assertFalse(s.ssh.identity.startswith("~"))
-        self.assertEqual(s.reboot, "")
         self.assertTrue(s.confirm_reboot)
         self.assertEqual(s.results.dir, os.path.join(self.dir, "runs"))
 
@@ -35,7 +34,8 @@ class SiteFileTest(unittest.TestCase):
                                "true or false"), ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n",
                                                   "listed twice"), ("kubeconfig: k\nssh: {become: doas}\n", "become"),
                               ("kubeconfig: k\nguards: {max_disrupted: 2}\n",
-                               "guards"), ("kubeconfig: k\nkubeconfig: j\n", "kubeconfig")):
+                               "guards"), ("kubeconfig: k\nkubeconfig: j\n",
+                                           "kubeconfig"), ("kubeconfig: k\nreboot: ./x.sh\n", "reboot")):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
                 load(self.site(text))
 

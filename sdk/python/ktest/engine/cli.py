@@ -361,8 +361,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     except AnsibleError as e:
         out.write(f"ansible:  not available ({e}); ansible.play scenarios will refuse to start\n")
     sdk = sdk_path()
-    out.write(f"sdk:      {sdk} ({sys.executable})\n")
-    out.write(f"reboot:   {env.site.reboot or 'systemctl reboot over SSH'}\n\n")
+    out.write(f"sdk:      {sdk} ({sys.executable})\n\n")
     reports: list[dict[str, Any]] = [{} for _ in env.nodes]
 
     def check(i: int) -> None:

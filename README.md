@@ -232,11 +232,39 @@ for confirmation on the terminal. To skip the question, use `--yes` or set
 `confirm_reboot: false` in the site file. ktest reboots only one node at a time:
 it refuses a second reboot until `t.wait.node_ready` sees the first node again.
 
-By default, ktest runs `systemctl reboot` over SSH. To use a different method
-(for example a BMC power cycle), set `reboot: ./my-reboot.sh` in the site file.
-ktest runs this command on this machine with `KTEST_NODE`, `KTEST_NODE_ADDRESS`
-and `KTEST_BOOT_ID` set. The command only starts the reboot. ktest waits for
-the new boot ID.
+A reboot has three steps: ktest reads the boot ID, a mechanism starts the
+reboot, and ktest waits for a new boot ID. The default mechanism runs
+`systemctl reboot` over SSH. `via=` selects a different one:
+
+```python
+from ktest import reboot, shell
+
+node.reboot(via=reboot.command("./bmc-cycle.sh"))   # on this machine, with KTEST_NODE,
+                                                    # KTEST_NODE_ADDRESS and KTEST_BOOT_ID set
+
+def power_cycle(node: Node) -> int:                 # a mechanism is a function: node -> exit code
+    return shell(f"ipmitool -H {node.address}-bmc chassis power cycle", check=False).rc
+
+node.reboot(via=power_cycle)
+```
+
+The mechanism only starts the reboot and returns its exit code (0: started).
+`ktest.reboot` has the built-in mechanisms. A mechanism is set in code, not in
+the site file.
+
+### Extensions
+
+An extension adds methods to a node. It is a class in `ktest/ext/` that wraps
+the node:
+
+```python
+from ktest.ext.osb import Osb, osb_cold_boot
+
+Osb(node).entry().lom              # the node's LOM address from the OSB API
+node.reboot(via=osb_cold_boot)     # a cold boot through the LOM
+```
+
+`ktest/ext/__init__.py` shows how to write one.
 
 ### Ansible plays
 

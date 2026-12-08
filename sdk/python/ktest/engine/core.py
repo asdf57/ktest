@@ -391,6 +391,7 @@ class Run:
         self.results: Results | None = None
         self._lock = threading.Lock()
         self.disrupted: dict[str, bool] = {}
+        self.pending_reboots: dict[str, PendingReboot] = {}
         self.confirmed: dict[str, bool] = {}
         self.collectors: list[Collector] = []
         self.observations: list[Observation] = []
@@ -626,7 +627,8 @@ class Run:
             "inventory.get": self.rpc_inventory,
             "node.exec": self.rpc_exec,
             "node.boot_id": self.rpc_boot_id,
-            "node.reboot": self.rpc_reboot,
+            "node.reboot.begin": self.rpc_reboot_begin,
+            "node.reboot.end": self.rpc_reboot_end,
             "k8s.apply": self.rpc_apply,
             "k8s.get": self.rpc_get,
             "k8s.list": self.rpc_list,
@@ -764,30 +766,34 @@ class Run:
                     f"{capability} on {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
             self.disrupted[n.name] = True
 
-    def rpc_reboot(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        """Reboot with the site's reboot command, or systemctl reboot over SSH."""
-        via = "command" if self.site.reboot else "ssh"
-        n, pending = self.start_reboot(ctx, raw, via)
-        try:
-            if self.site.reboot:
-                res = self.local_run(ctx.with_deadline(pending.deadline), self.site.reboot, {
-                    "KTEST_NODE": n.name,
-                    "KTEST_NODE_ADDRESS": n.address,
-                    "KTEST_BOOT_ID": pending.old
-                }, True)
-                if res["rc"] != 0:
-                    raise RunError(f"rc={res['rc']}")
-            else:
-                self.ssh.issue_reboot(ctx.with_timeout(60), n)
-        except Exception as e:
-            self.abandon_reboot(ctx, n, pending, str(e))
-            raise RunError(f"reboot of {n.name} via {via}: {e}") from None
+    def rpc_reboot_begin(self, ctx: Context, raw: dict[str, Any]) -> Any:
+        """Step 1 of node.reboot(): check the guards, read the boot ID, prepare the observations.
+        Step 2, the reboot itself, runs in the test process (the mechanism)."""
+        p = Spec(node="str", timeout="any", via="str").decode(raw)
+        n, pending = self.start_reboot(ctx, p)
+        with self._lock:
+            self.pending_reboots[n.name] = pending
+        return {"old_boot_id": pending.old}
+
+    def rpc_reboot_end(self, ctx: Context, raw: dict[str, Any]) -> Any:
+        """Step 3: wait for a new boot ID. If the mechanism failed (rc != 0 or an error), the reboot
+        did not occur: observations continue in this boot."""
+        p = Spec(node="str", rc="int", error="str").decode(raw)
+        n = self.node(p["node"])
+        with self._lock:
+            pending = self.pending_reboots.pop(n.name, None)
+        if pending is None:
+            raise params_error(f"no reboot of {n.name} was started")
+        if p["error"] or p["rc"] != 0:
+            reason = p["error"] or f"rc={p['rc']}"
+            self.abandon_reboot(ctx, n, pending, reason)
+            raise RunError(f"reboot of {n.name} via {pending.via}: {reason}")
         return self.await_reboot(ctx, n, pending)
 
-    def start_reboot(self, ctx: Context, raw: dict[str, Any], via: str) -> tuple[Node, PendingReboot]:
+    def start_reboot(self, ctx: Context, p: dict[str, Any]) -> tuple[Node, PendingReboot]:
         """Check the guards, note the boot ID, pause observations of the node."""
-        p = Spec(node="str", timeout="any").decode(raw)
         n = self.node(p["node"])
+        via = p["via"]
         timeout = duration_or(p["timeout"], 15 * 60)
         self.confirm("node.reboot", n.name)
         self.disrupt(n, "node.reboot")
@@ -816,8 +822,7 @@ class Run:
             if time.monotonic() > pending.deadline:
                 raise RunError(f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s"
                                f" (down seen: {'yes' if down else 'no'})")
-            # Check before sleeping: an exec, ansible or action backend returns once the node is back,
-            # and the clock of "N s after the reboot" starts when the new boot ID is first seen.
+            # Check before sleeping: some mechanisms return only when the node is back.
             if not first:
                 e = ctx.sleep(3)
                 if e is not None:
@@ -1017,26 +1022,25 @@ class Run:
 
     # --- local commands ---
 
-    def local_run(self, ctx: Context, cmd: str, env: dict[str, str] | None, stream: bool) -> dict[str, Any]:
-        """sh -c cmd on the runner, in the site file's directory; with stream every line also
-        goes to the run log."""
+    def rpc_local_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
+        """sh -c cmd on this machine, in the site file's directory. With stream, each output line
+        also goes to the run log."""
+        p = Spec(cmd="str", timeout="any", env="strmap", stream="bool").decode(raw)
+        timeout = duration_or(p["timeout"], 60)
+        self.r.event("engine", "local.exec", "", {"cmd": truncate(p["cmd"], 300)})
         environ = dict(os.environ)
-        environ.update(env or {})
-        on_line = self.log.prefixed("local| ") if stream else None
-        done = run_command(ctx, ["sh", "-c", cmd], cwd=self.cwd, env=environ, on_line=on_line)
-        rc = done.rc if done.rc >= 0 else -1
+        environ.update(p["env"] or {})
+        on_line = self.log.prefixed("local| ") if p["stream"] else None
+        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", p["cmd"]],
+                           cwd=self.cwd,
+                           env=environ,
+                           on_line=on_line)
         return {
-            "rc": rc,
+            "rc": done.rc if done.rc >= 0 else -1,
             "stdout": done.stdout.decode(errors="replace"),
             "stderr": done.stderr.decode(errors="replace"),
             "duration": done.duration
         }
-
-    def rpc_local_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(cmd="str", timeout="any", env="strmap", stream="bool").decode(raw)
-        timeout = duration_or(p["timeout"], 60)
-        self.r.event("engine", "local.exec", "", {"cmd": truncate(p["cmd"], 300)})
-        return self.local_run(ctx.with_timeout(timeout), p["cmd"], p["env"], p["stream"])
 
     def rpc_health_report(self, ctx: Context, raw: dict[str, Any]) -> Any:
         p = Spec(phase="str", findings="list").decode(raw)

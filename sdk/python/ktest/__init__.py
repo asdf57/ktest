@@ -35,6 +35,7 @@ from ._api import (
     NodeGroup,
     Observation,
     Pod,
+    RebootMechanism,
     Result,
     Segment,
     Test,
@@ -42,6 +43,7 @@ from ._api import (
     WaitResult,
     WaitTimeout,
     seconds,
+    shell,
 )
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from ._rpc import Cancelled, GuardRefused, KtestError
@@ -73,6 +75,7 @@ __all__ = [
     "Observation",
     "Param",
     "Pod",
+    "RebootMechanism",
     "Result",
     "Scenario",
     "Segment",
@@ -83,4 +86,5 @@ __all__ = [
     "param",
     "scenario",
     "seconds",
+    "shell",
 ]

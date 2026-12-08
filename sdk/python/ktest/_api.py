@@ -337,6 +337,26 @@ class Pod(Endpoint):
         return self.phase == "Running" and self.ready and not self.deleting
 
 
+def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
+    """Run sh -c cmd on this machine, in the site file's directory. The output also goes to the run
+    log. check=True raises CommandFailed if the exit code is not 0."""
+    res = Result.from_raw(call_obj("local.exec", cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True))
+    if check and not res.ok:
+        raise CommandFailed("local", cmd, res)
+    return res
+
+
+# A reboot mechanism: it issues the reboot of the node and returns an exit code (0: issued).
+RebootMechanism: TypeAlias = Callable[["Node"], int]
+
+
+def ssh_reboot(node: "Node") -> int:
+    """systemctl reboot over SSH, in two seconds, so that the SSH session ends cleanly first."""
+    return node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot",
+                    timeout=60,
+                    check=False).rc
+
+
 class Node(Endpoint):
     """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
 
@@ -410,11 +430,23 @@ class Node(Endpoint):
         except KtestError:
             return False
 
-    def reboot(self, timeout: Duration = "15m") -> Boot:
-        """Reboot with the site's `reboot:` command (or systemctl reboot over SSH). Returns only
-        once the node answers with a new boot ID; raises otherwise. Running observations continue
-        in the new boot from before containerd/kubelet start."""
-        return Boot.from_raw(call_obj("node.reboot", node=self.name, timeout=timeout))
+    def reboot(self, via: "RebootMechanism | None" = None, timeout: Duration = "15m") -> Boot:
+        """Reboot the node in three steps: ktest reads the boot ID, `via` issues the reboot, and
+        ktest waits for a new boot ID. Returns only when the node answers with a new boot ID;
+        raises otherwise. `via` is a function that takes the node and returns an exit code
+        (0: the reboot was issued); ktest.reboot has the built-in ones. Default: systemctl
+        reboot over SSH. Running observations continue in the new boot from before containerd
+        and kubelet start."""
+        mechanism = via or ssh_reboot
+        name = getattr(mechanism, "__name__", type(mechanism).__name__)
+        call("node.reboot.begin", node=self.name, timeout=timeout, via=name)
+        try:
+            rc = mechanism(self)
+        except BaseException as e:
+            with contextlib.suppress(KtestError):  # the engine reports the failed reboot; e is the cause
+                call("node.reboot.end", node=self.name, rc=-1, error=f"{type(e).__name__}: {e}")
+            raise
+        return Boot.from_raw(call_obj("node.reboot.end", node=self.name, rc=rc))
 
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
@@ -1048,13 +1080,8 @@ class Test:
         return bool(ok)
 
     def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-        """Run sh -c cmd here, on the machine running ktest (in the site file's directory), output
-        streamed to the run log. check=True raises CommandFailed unless it exits 0."""
-        res = Result.from_raw(
-            call_obj("local.exec", cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True))
-        if check and not res.ok:
-            raise CommandFailed("local", cmd, res)
-        return res
+        """Run sh -c cmd on this machine (see ktest.shell)."""
+        return shell(cmd, timeout=timeout, check=check, env=env)
 
     def metric(self, name: str, value: float, unit: str = "", node: "Node | str | None" = None) -> None:
         """Record a number for comparing runs (metrics.json, timeline)."""

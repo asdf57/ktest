@@ -62,7 +62,6 @@ ssh: { user: keiichi, identity: ~/.ssh/id_ed25519, become: sudo }   # also certi
 discover: true                         # true: nodes from the API; false: only the listed nodes
 nodes:
   - { name: beelink, address: 10.1.1.28, user: root }
-reboot: ./reboot.sh                    # command that reboots $KTEST_NODE; default: systemctl reboot over SSH
 confirm_reboot: true                   # ask on the terminal before a reboot, unless --yes
 ansible: { inventory: /homelab/inventory/inventory.yaml, project_dir: /homelab }
 results: { dir: ./runs }
@@ -84,7 +83,9 @@ on each node.
 - **Guards:** ktest reboots one node at a time. It refuses a reboot while another node is down
   (until `wait.node_ready` sees that node). With `confirm_reboot`, it asks before a reboot unless
   `--yes` is set.
-- **Reboots:** a reboot returns only when the node has a new boot ID. Otherwise it fails.
+- **Reboots:** the engine checks the guards and reads the boot ID (`node.reboot.begin`), the
+  mechanism in the test process starts the reboot, and the engine waits for a new boot ID
+  (`node.reboot.end`). A reboot returns only when the node has a new boot ID. Otherwise it fails.
 - **Verdicts come from state:** a wait that times out fails with the observed state.
 - **Health recipes** (`ktest.health`): a check that does not change the system, and an optional
   fix. A fix runs one time. It counts only if the check is clean after it. Recipes run before each
@@ -135,6 +136,8 @@ runs/<UTC time>-<scenario>-<id>/
 - Put a method on the object that it concerns (`Node`, `Pod`, `Test`, `t.k8s`, `t.wait`). An action
   or measurement returns a result. Checks (`t.check`, `expect_*` methods) judge results. Thus a
   test can also only record numbers.
+- Put methods that a site adds to a node in an extension (`ktest/ext/`): a class that wraps the
+  node. Put reboot mechanisms there or next to the tests that use them.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
 - All Python code passes ty (types), pylint (lint) and yapf (format); `make test` runs all three, and

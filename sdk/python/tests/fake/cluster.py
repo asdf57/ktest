@@ -121,10 +121,6 @@ class Cluster:
         site = "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
         (self.root / "site.yaml").write_text(site)
 
-    def reboot_command(self, command: str) -> None:
-        with (self.root / "site.yaml").open("a") as f:
-            f.write(f"reboot: {json.dumps(command)}\n")
-
     def close(self) -> None:
         self.api.shutdown()
         self.api.server_close()

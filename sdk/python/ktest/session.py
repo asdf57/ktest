@@ -49,8 +49,6 @@ class KtestConfig(TypedDict, total=False):
     ssh_user: the SSH user (default: the inventory's, then ssh's own config).
     known_hosts, strict_host_keys: host key checking (default strict); False accepts new keys.
     sudo: node commands under sudo (default: unless ssh_user is root).
-    reboot: a command that reboots a node, for node.reboot() (with KTEST_NODE, KTEST_NODE_ADDRESS
-        and KTEST_BOOT_ID set); default `systemctl reboot` over SSH.
     vars: free-form settings (api.vars, api.settings()).
     yes: do not ask on the terminal before reboots.
     out: where the log also goes, e.g. sys.stderr (default: nowhere; a session prints nothing).
@@ -66,7 +64,6 @@ class KtestConfig(TypedDict, total=False):
     strict_host_keys: bool
     sudo: bool
     site: str
-    reboot: str
     vars: dict[str, JSONValue]
     yes: bool
     out: TextIO
@@ -247,8 +244,6 @@ def _write_site(cfg: KtestConfig, state: str) -> str:
             node["options"] = [*(options if isinstance(options, list) else []), "IdentityFile=" + path(k)]
     if nodes:
         data["nodes"] = list(nodes.values())
-    if "reboot" in cfg:
-        data["reboot"] = cfg["reboot"]
     if "vars" in cfg:
         data["vars"] = cfg["vars"]
     site = os.path.join(state, "session.yaml")

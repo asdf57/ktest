@@ -81,7 +81,6 @@ class Site:
     ssh: SSH = field(default_factory=SSH)
     discover: bool | None = None
     nodes: list[NodeSpec] = field(default_factory=list)
-    reboot: str = ""  # a command on this host that reboots $KTEST_NODE; empty: systemctl reboot over SSH
     confirm_reboot: bool = True  # ask on the terminal before a reboot unless --yes
     ansible: AnsibleCfg = field(default_factory=AnsibleCfg)
     results: Results = field(default_factory=Results)
@@ -378,10 +377,7 @@ def render(opts: InitOptions) -> str:
                 out.append("    options: " + json.dumps(n.options))
     else:
         out.append("nodes: []")
-    out += [
-        "", "# reboot: ./reboot.sh       # how node.reboot() reboots $KTEST_NODE (default: systemctl reboot over SSH)",
-        "confirm_reboot: true        # ask on the terminal before a reboot unless --yes"
-    ]
+    out += ["", "confirm_reboot: true        # ask on the terminal before a reboot unless --yes"]
     if opts.project_dir or opts.inventory:
         out += ["", "ansible:"]
         if opts.project_dir:
