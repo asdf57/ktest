@@ -1,142 +1,142 @@
 # ktest design
 
-What ktest is, how a run works, and the rules that keep it simple. README.md is the user guide;
-this file is for changing ktest itself. It describes what exists, nothing planned.
+This file is for changes to ktest. It describes only what exists. README.md is the user guide.
 
-## 1. What it is
+## 1. Purpose
 
-ktest tests a running Kubernetes cluster as a platform: what happens to a node across a reboot,
-whether pods schedule, run and go away, whether pods and nodes reach each other, what the
-node-level state (iptables, tc, interfaces) looks like. It needs three things: the nodes, SSH to
-them, and a kubeconfig.
+ktest tests a running Kubernetes cluster: node reboots, pod scheduling, network paths, and node
+state (iptables, tc, interfaces). It needs a kubeconfig and SSH access to the nodes.
 
-Tests are Python files (scenarios). The engine does everything a test must not be able to skip:
-undo on every exit path, guards on disruptive actions, collectors, and the results.
+A test is a Python file (a scenario). The engine does the work that a test must not skip: undo,
+guards, collectors, and results.
 
-Not goals: building clusters (Ansible's job; ktest can run a play), conformance testing, being a
-long-running service.
+ktest does not build clusters (Ansible does; a test can run a play), run conformance tests, or
+run as a service.
 
-## 2. Pieces
+## 2. Parts
 
 ```
-runner host                                                        nodes
-scenario.py ──JSON-RPC, unix socket──► engine (uv run ktest)   ──SSH──► commands, ktest-agent
-  (its own process, the SDK)             site, undo journal, guards,        (samplers, Go)
+this machine                                                       nodes
+scenario.py ──JSON-RPC, unix socket──► engine (uv run ktest) ──SSH──► commands, ktest-agent
+  (own process, the SDK)                 site, undo journal, guards,     (samplers, Go)
                                          kube REST, ansible, results
                                                     │
                                                     └──REST──► kube API
 ```
 
-- **Engine** (`sdk/python/ktest/engine/`): the CLI, a run's lifecycle, the RPC handlers, the undo
-  journal, SSH (the system OpenSSH client, so `~/.ssh/config`, agents, certificates and jump hosts
-  apply), a small kube REST client, Ansible plays, and the results.
-- **SDK** (`sdk/python/ktest/`): what tests import (`Test`, `Node`, `Pod`, `Json`, `KtestClient`).
-  Every call is one RPC to the engine. Standard library only, so any `python3` runs a test.
-- **Test process**: a scenario runs in its own process (`python -m ktest.runner run x.py`, on the engine's own Python), so a
-  test that crashes, hangs or is killed cannot skip undo or collectors.
-- **KtestClient** runs the same engine inside the caller's process for interactive use and
-  scripts; closing it (or leaving the `with` block) is the end of the run.
-- **ktest-agent** (`cmd/ktest-agent`, `internal/agent`, Go): one static binary copied to a node
-  over SSH, for the samplers that must run on the node at sub-second intervals (section 6).
+- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the RPC handlers, the undo
+  journal, SSH, a small kube REST client, Ansible plays, and results. SSH uses the system OpenSSH
+  client, so `~/.ssh/config`, agents, certificates and jump hosts apply.
+- **SDK** (`sdk/python/ktest/`): the API that tests import (`Test`, `Node`, `Pod`, `Json`,
+  `KtestClient`). Each call is one RPC to the engine. The SDK uses only the standard library.
+- **Test process:** each scenario runs in its own process (`python -m ktest.runner run x.py`, with
+  the Python of the engine). If the test crashes, hangs or is killed, the engine still does undo
+  and collectors.
+- **KtestClient:** runs the engine in the process of the caller. The run ends when the client
+  closes.
+- **ktest-agent** (`cmd/ktest-agent`, `internal/agent`, Go): one static binary. The engine copies
+  it to a node over SSH. It runs the samplers that need sub-second intervals (section 6).
 
 ## 3. A run
 
-1. `uv run ktest run x.py` loads the site file, asks the scenario for its params
-   (`python -m ktest.runner describe x.py`) and converts `--set` values to their types.
-2. The site's health recipes run; a problem that is not fixed means the scenario does not run.
-3. The engine opens `runs/<id>/`, starts the scenario process with the socket, and serves its
-   calls.
-4. When the scenario returns, raises, times out, is interrupted or loses the socket: collectors
-   run, then the health recipes (after a failure), then the undo journal newest first, then the
-   verdicts are written. The exit code is the status: 0 passed, 1 failed, 2 error, 3 cleanup
-   incomplete.
+1. `ktest run x.py` loads the site file. It gets the params of the scenario
+   (`python -m ktest.runner describe x.py`) and converts the `--set` values to their types.
+2. The engine opens `runs/<id>/`, starts the test process, and serves its calls.
+3. The test process runs the health recipes. If a problem stays, the scenario does not run.
+4. The scenario runs.
+5. At the end (return, exception, timeout, interrupt, or lost socket): collectors run. After a
+   failure, the health recipes run. Then the engine runs the undo journal, newest entry first, and
+   writes the verdicts.
 
-`uv run ktest sweep` runs scenarios `--repeat` times, interleaved so drift does not bias one variant,
-and stops while the system is unhealthy or cleanup is incomplete. `uv run ktest compare` prints each
-metric per scenario over a sweep's runs.
+The exit code is the status: 0 passed, 1 failed, 2 error, 3 cleanup incomplete.
 
-## 4. The site file
+`ktest sweep` runs scenarios `--repeat` times in alternating order, so drift affects all variants
+equally. It stops while the system is unhealthy or cleanup is incomplete. `ktest compare` prints
+each metric for each scenario over the runs of a sweep.
+
+## 4. Site file
 
 ```yaml
 kubeconfig: ~/.kube/config            # or $KUBECONFIG
 ssh: { user: keiichi, identity: ~/.ssh/id_ed25519, become: sudo }   # also certificate, proxy_jump, known_hosts, port
-discover: true                         # nodes from the API (name + InternalIP); false: only those listed
+discover: true                         # true: nodes from the API; false: only the listed nodes
 nodes:
   - { name: beelink, address: 10.1.1.28, user: root }
-reboot: ./reboot.sh                    # how node.reboot() reboots $KTEST_NODE; default systemctl reboot over SSH
-confirm_reboot: true                   # ask on the terminal before a reboot unless --yes
+reboot: ./reboot.sh                    # command that reboots $KTEST_NODE; default: systemctl reboot over SSH
+confirm_reboot: true                   # ask on the terminal before a reboot, unless --yes
 ansible: { inventory: /homelab/inventory/inventory.yaml, project_dir: /homelab }
 results: { dir: ./runs }
-vars: { flannel: { node: beelink } }   # free-form settings for tests: t.settings("flannel", defaults)
+vars: { flannel: { node: beelink } }   # free-form values for tests: t.settings("flannel", defaults)
 health: [health.py]                    # health recipe files
 ```
 
-Paths are relative to the site file. Unknown keys are an error. `uv run ktest init` writes one (from
-flags, the API, or an Ansible inventory); `uv run ktest doctor` checks SSH, sudo, clocks and tools on
-every node.
+Paths are relative to the site file. An unknown key is an error. `ktest init` writes a site file
+(from flags, the API, or an Ansible inventory). `ktest doctor` checks SSH, sudo, clocks and tools
+on each node.
 
 ## 5. Safety
 
-- **Undo journal**: every change made through ktest (`node.run(undo=...)`, `t.k8s.apply`,
-  `t.k8s.patch(undo=...)`, `t.ansible.play(undo_vars=...)`, agent files, at-boot units) is
-  written to `runs/<id>/undo.jsonl` before it happens and undone newest first on every exit path.
-  An undo that fails stays pending; `uv run ktest recover <run dir>` replays what is left. An undo must
-  succeed when there is nothing to undo. Objects ktest applies carry `ktest.io/run=<id>`.
-- **Guards**: a reboot is refused while another node is still disrupted (until
-  `wait.node_ready` sees it back); `confirm_reboot` asks before a reboot unless `--yes`.
-- **Reboot contract**: a reboot (over SSH or the site's `reboot:` command) returns only when the
-  node answers with a new boot ID, and fails otherwise. The engine never assumes a reboot happened.
-- **Verdicts come from state**: a wait that times out fails with the observed state.
-- **Health recipes** (`ktest.health`): read-only checks with an optional fix, listed in the site
-  file. A fix runs at most once and counts only if the check is clean afterwards. They run before
-  every scenario and after a failed one; `uv run ktest health` runs them alone. Recovery never turns a
-  failed run into a pass.
-- Every SSH command and every wait has a timeout. Run dirs never contain keys or tokens.
+- **Undo journal:** ktest writes each change (`node.run(undo=...)`, `t.k8s.apply`,
+  `t.k8s.patch(undo=...)`, `t.ansible.play(undo_vars=...)`, agent files, boot units) to
+  `runs/<id>/undo.jsonl` before the change runs. At the end, it undoes the entries, newest first.
+  A failed undo stays pending; `ktest recover <run dir>` runs the pending entries. An undo must
+  succeed when there is nothing to undo. Applied objects have the label `ktest.io/run=<id>`.
+- **Guards:** ktest reboots one node at a time. It refuses a reboot while another node is down
+  (until `wait.node_ready` sees that node). With `confirm_reboot`, it asks before a reboot unless
+  `--yes` is set.
+- **Reboots:** a reboot returns only when the node has a new boot ID. Otherwise it fails.
+- **Verdicts come from state:** a wait that times out fails with the observed state.
+- **Health recipes** (`ktest.health`): a check that does not change the system, and an optional
+  fix. A fix runs one time. It counts only if the check is clean after it. Recipes run before each
+  scenario, after a failed scenario, and with `ktest health`. A recovery never changes a failed run
+  into a passed run.
+- Each SSH command and each wait has a timeout. Run directories never contain keys or tokens.
 
-## 6. Observing nodes
+## 6. Node samplers
 
 `with t.observe(node, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:` runs agent
-samplers on the node for the block:
+samplers on the node during the block:
 
-| Sampler | What |
+| Sampler | Records |
 |---|---|
-| `xtables_lock` | holders and waiters of `/run/xtables.lock` from `/proc/locks`, every 100 ms |
-| `cni_exec` | every CNI plugin and iptables/nft process: start, end, argv (proc connector; polls `/proc` where that is refused, e.g. in kind) |
-| `pressure` | PSI cpu/memory/io and load, every second |
-| `kube_proxy` | kube-proxy's own metrics (`:10249`) every 5 s |
+| `xtables_lock` | holders and waiters of `/run/xtables.lock` from `/proc/locks`, each 100 ms |
+| `cni_exec` | each CNI plugin and iptables/nft process: start, end, argv (proc connector; reads `/proc` if the connector is refused, as in kind) |
+| `pressure` | PSI cpu/memory/io and load, each second |
+| `kube_proxy` | kube-proxy metrics (`:10249`), each 5 s |
 
-The engine copies the agent to a private tmpfs at `/run/ktest` and runs samplers as transient
-systemd units capped by `RuntimeMaxSec`. All commands to a node share one OpenSSH master
-connection. Across a reboot by ktest, the observation continues: the running segment is pulled,
-and a one-boot unit (ordered before containerd and kubelet, removed by undo) samples the new boot
-from its start. Each boot is a segment; times are seconds since boot, like the journal's.
+The engine copies the agent to a tmpfs at `/run/ktest`. Samplers run as transient systemd units
+with `RuntimeMaxSec`. All commands to a node share one OpenSSH master connection. During a reboot
+by ktest, the observation continues: the engine gets the data of the current boot, and a one-boot
+unit (before containerd and kubelet, removed by undo) samples the new boot from its start. Each
+boot is a segment. Times are seconds since boot, as in the journal.
 
-Point-in-time state (interfaces, tc, routes, units, journals, files) is read with plain commands
-over SSH from the SDK, not with agent code.
+Other node state (interfaces, tc, routes, units, journals, files) comes from plain commands over
+SSH in the SDK, not from the agent.
 
-## 7. A run directory
+## 7. Run directory
 
 ```
 runs/<UTC time>-<scenario>-<id>/
   run.json  params.json  site.yaml
   verdicts.json      status, checks (verdict, severity, node, evidence), errors, health
-  metrics.json       t.metric numbers
+  metrics.json       t.metric values
   junit.xml
-  timeline.jsonl     every event, UTC, with source and node
-  log.txt            the engine log, including streamed Ansible output
+  timeline.jsonl     each event, UTC, with source and node
+  log.txt            the engine log, with Ansible output
   undo.jsonl         the undo journal
-  collect/<node>/    collector output (journals, cluster pods/nodes/events)
-  series/<node>/     raw sampler records
+  collect/<node>/    collector output (journals, cluster pods, nodes, events)
+  series/<node>/     sampler records
   artifacts/         t.artifact files
 ```
 
-## 8. Adding to ktest
+## 8. Rules for changes
 
-- Add something only when a test needs it now. Anything nothing calls is removed.
-- A capability is a method on the object it concerns (`Node`, `Pod`, `Test`, `t.k8s`, `t.wait`).
-  An action or measurement returns a result; judging it records checks (`expect_*` methods, or
-  `t.check`), so a test can also just record numbers.
-- Code one family of tests needs lives next to them (`scenarios/flannel/lib/flannel`), not in the
-  SDK.
-- Every test is typed and passes `ty` (`make typecheck`). `make test` also runs real `ktest run`s
-  against fake nodes (`sdk/python/tests/test_run.py`); `make kind` gives a throwaway cluster.
+- Add a feature only when a test needs it now. Remove code that nothing calls.
+- Put a method on the object that it concerns (`Node`, `Pod`, `Test`, `t.k8s`, `t.wait`). An action
+  or measurement returns a result. Checks (`t.check`, `expect_*` methods) judge results. Thus a
+  test can also only record numbers.
+- Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
+  not in the SDK.
+- Each test has types and passes `ty` (`make typecheck`). `make test` also runs real `ktest run`
+  commands against fake nodes (`sdk/python/tests/test_run.py`). `make kind` makes a temporary
+  cluster.

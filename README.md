@@ -1,70 +1,66 @@
 # ktest
 
-ktest tests a running Kubernetes platform: networking, node reboots, startup
-races, iptables contention, scale. You tell it three things (the nodes, how to
-SSH to them, and a kubeconfig) and write tests as short Python files. A Go
-engine does the actual work, records an undo for every change a test makes,
-and puts everything back when the test ends, however it ends.
+ktest tests a running Kubernetes cluster: node reboots, pod scheduling,
+networking, node state. A test is a short Python file. ktest records an undo
+for each change that a test makes. When the test ends, ktest undoes the changes.
 
-[DESIGN.md](DESIGN.md) has the design (for changing ktest itself). This README is the practical
-guide: how to run tests and, mostly, how to write them.
+ktest needs three things: a kubeconfig, SSH access to the nodes, and
+[uv](https://docs.astral.sh/uv/).
+
+[DESIGN.md](DESIGN.md) is for changes to ktest itself.
 
 ## Quick start
 
 ```sh
 git clone <this repo> && cd ktest
 uv run ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519
-uv run ktest doctor                     # can ktest reach the API and every node? (SSH, sudo, clock, tools)
-uv run ktest run scenarios/smoke.py     # a first, harmless test
+uv run ktest doctor                     # checks the API and each node (SSH, sudo, clock, tools)
+uv run ktest run scenarios/smoke.py     # a safe first test
 ```
 
-Simple tests to start from are in `scenarios/basics/`: pods schedule, run and
-go away (`pods.py`), a cordoned node takes no pods until uncordoned
-(`cordon.py --set node=<name>`), a DaemonSet runs once per node (`daemonset.py`).
+`ktest init` writes `site.yaml`. This file describes your cluster. To get the
+nodes from an Ansible inventory, add `--from-ansible-inventory <file> --group <group>`.
+The inventory names must be the Kubernetes node names.
 
-`uv run ktest init` writes `site.yaml`, the description of your site. With an
-Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
-fills in the nodes for you (their names must match the Kubernetes node names).
+`uv run` installs Python 3.12+ and PyYAML into `.venv`. The node agent is a Go
+binary. If Go is installed, ktest builds the agent when a node first needs it.
+If Go is not installed, run `make agent` on a different machine and copy
+`.cache/ktest-agent-linux-*` into `.cache/`.
 
-ktest is a Python project run through [uv](https://docs.astral.sh/uv/):
-`uv run ktest` sets up Python 3.12+ and PyYAML in `.venv` and runs the engine
-from this checkout. The node agent is a small Go binary: ktest builds it when a
-node first needs it and Go is installed; on a runner without Go, copy in the
-`.cache/ktest-agent-linux-*` that `make agent` builds elsewhere. Otherwise
-running tests needs only uv and ssh.
-
-### Try it on a throwaway cluster
+### Use a temporary cluster
 
 ```sh
-make kind                        # a local kind cluster with SSH into its nodes
+make kind                               # a local kind cluster with SSH to its nodes
 uv run ktest run scenarios/smoke.py --site .cache/kind/site.yaml
-uv run ktest run scenarios/examples/restart_kubelet.py --site .cache/kind/site.yaml
 make kind-down
 ```
 
-`scenarios/examples/` shows what can be tested, each in a few lines:
+### Example tests
 
-| Example | What it checks |
+| File | What it checks |
 |---|---|
-| `restart_kubelet.py` | a node and its pods recover from a kubelet restart (the tutorial below) |
-| `pod_connectivity.py` | pods on different nodes reach each other both ways: loss, latency, path, path MTU, node to pod |
-| `vlan_connectivity.py` | VLAN subinterfaces: same VLAN connects (path, MTU), different tags stay isolated |
-| `tc_rules.py` | a tc rule is accepted, programmed in software or hardware, and actually matches traffic |
-| `observe_pods.py` | node samplers (xtables lock, CNI execs, pressure, kube-proxy) while pods come and go |
+| `basics/pods.py` | pods start, run, and go away |
+| `basics/cordon.py` | a cordoned node gets no new pods until it is uncordoned |
+| `basics/daemonset.py` | a DaemonSet runs one pod on each node |
+| `examples/restart_kubelet.py` | a node and its pods recover after a kubelet restart |
+| `examples/pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path, MTU) |
+| `examples/vlan_connectivity.py` | the same VLAN connects; different VLANs stay isolated |
+| `examples/tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
+| `examples/observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
 
-## Writing a test
+All files are in `scenarios/`.
+
+## Write a test
 
 ### A test is one Python file
 
-Here is a complete test, `scenarios/examples/restart_kubelet.py`. It restarts
-kubelet on a node and checks that the node recovers:
+This is `scenarios/examples/restart_kubelet.py`:
 
 ```python
 """Does a node recover when kubelet restarts?
 
 Restarts kubelet on the node given with --set node=<name>, then checks that the node turns Ready
-again and that its pods settle, and records how long that took. The README's
-"Writing a test" section walks through this file.
+again and that its pods settle, and records how long that took.
 """
 
 import time
@@ -88,208 +84,177 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
             target.run("systemctl restart kubelet")
-
-            # Raises (ending the test) if the node does not come back in time.
             t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")
-            # Pods that don't settle fail the check below, but the remaining restarts still run.
             settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
             t.check("pods settled after the restart", settled, node=target)
-
             t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=target)
 
-    # Saved into the run directory when the test ends, pass or fail.
     target.collect("kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
 ```
 
-Piece by piece:
+- **Docstring:** the question that the test answers. `ktest describe` shows it.
+- **`@scenario`:** marks the function that ktest runs. `params` are values that
+  you set with `--set name=value`. A param without a default is required.
+- **`t`:** gives access to nodes, the cluster, waits, checks, and results.
+- **`t.step`:** names a phase. The log and the timeline show the phase of a failure.
+- **`t.check(name, ok)`:** an assertion. The test passes if no check fails.
+- **`t.metric`:** a number to compare between runs.
 
-- **The docstring** says what question the test answers. `ktest describe`
-  shows it, so write it for someone who has never seen the test.
-- **`@scenario`** marks the function ktest runs.
-  - `params` are knobs you can set from the command line
-    (`--set restarts=3`), each with a type, a description and, unless the
-    test can't run without it (`node` here), a default.
-- **`t`** is the test's handle on everything: the nodes, the cluster, waiting,
-  checks, and the results.
-- **Steps** (`with t.step(...)`) split the test into named phases. They show
-  up in the log and the timeline, so a failure says which phase it was in.
-- **Checks** (`t.check(name, ok)`) are the assertions. A test passes when no
-  check failed.
-- **Metrics** (`t.metric`) are numbers you want to compare across runs.
+Most tests do these steps: make sure that the system is healthy, make a change,
+wait for the result, check it, and record numbers.
 
-Most tests have this shape: **make sure the system is healthy, do the thing,
-wait for the outcome, check it, record the numbers.** The Flannel trials below
-follow it too.
-
-### Run it
+### Run a test
 
 ```sh
 uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
-uv run ktest describe scenarios/examples/restart_kubelet.py              # its docstring and params
+uv run ktest describe scenarios/examples/restart_kubelet.py     # the docstring and params
 ```
 
-Try a new test on a throwaway cluster first (`make kind`).
+Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
+a temporary cluster first (`make kind`).
 
-### Talking to nodes
+### Nodes
 
 ```python
-node = t.node("beelink")                # `for node in t.nodes:` loops over all; t.nodes[0] is the first
+node = t.node("beelink")                # t.nodes: all nodes; t.nodes[0]: the first node
 load = node.run("cat /proc/loadavg").stdout
-node.run("systemctl restart kubelet")   # raises CommandFailed unless it exits 0
-node.run("test -e /run/x", check=False).ok                 # check=False: look at .ok / .rc yourself
-node.run("touch /run/marker", undo="rm -f /run/marker")    # undone when the test ends
-t.shell("./tools/flip-switch-port.sh 12")                  # runs here, on the machine running ktest
+node.run("systemctl restart kubelet")   # raises CommandFailed if the exit code is not 0
+node.run("test -e /run/x", check=False).ok                # check=False: read .ok or .rc yourself
+node.run("touch /run/marker", undo="rm -f /run/marker")   # the undo runs when the test ends
+t.shell("./tools/flip-switch-port.sh 12")                 # runs on this machine, not on a node
 ```
 
-`node.run` and `t.shell` return a result with `.ok`, `.rc`, `.stdout` and
-`.stderr`, plus `.lines()` and `.json()` / `.json_list()` for tools that print JSON.
-Common questions have their own calls:
+A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
+and `.json_list()`. Node commands use sudo. Use `sudo=False` to run as the SSH user.
 
 ```python
-node.file("/run/flannel/subnet.env")          # the content, or None if missing (sysctls: /proc/sys/...)
+node.file("/run/flannel/subnet.env")        # the content, or None if the file does not exist
 node.has_file("/etc/cni/net.d/10-flannel.conflist")
-node.interfaces()                             # typed: name, kind, vlan_id, mtu, up, addresses
-node.pods()                                   # the pods the API has on this node
-node.k8s_object()                             # the API's Node object
+node.interfaces()                           # name, kind, vlan_id, mtu, up, addresses
+node.pods()                                 # the pods on this node
+node.k8s_object()                           # the Node object from the API
 sandboxes = node.run("crictl pods -o json").json().objs("items")
-sandboxes[0].str("metadata", "name")          # typed reads along a path; JSONError names a bad one
+sandboxes[0].str("metadata", "name")
 ```
 
-Whatever ktest hands back as JSON (Kubernetes objects, `.json()`, `hostvars`, sampler
-summaries) is a `Json`: a dict with `.str/.int/.float/.bool(*path, default=...)`,
-`.obj()`, `.objs()`, `.strs()`, `.list()` and `.has()`. Node commands run with sudo unless you pass `sudo=False`.
+JSON values are `Json` objects. Read them with `.str`, `.int`, `.float`,
+`.bool`, `.obj`, `.objs`, `.strs`, `.list` and `.has`. Each takes a path. A wrong
+path raises `JSONError`, which names the path.
 
-An undo is written to the journal *before* its change runs, so a crash in
-between still gets cleaned up. That means an undo must also succeed when
-there is nothing to undo: `! ip link show eth0.100 > /dev/null 2>&1 || ip link del eth0.100`,
-not just `ip link del eth0.100`.
+ktest writes an undo to the journal before the change runs. Thus an undo must
+also work if the change did not occur:
+`! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
 
-To do the same thing on many nodes, give `run` a function that takes one
-node. It runs on all of them at the same time and returns the results in
-node order:
+To run on all nodes at the same time, give `t.nodes.run` a function:
 
 ```python
-uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)   # every node
-
-workers = [n for n in t.nodes if "k8s_workers" in n.groups]   # Ansible inventory groups
-port = workers[0].hostvars["api_port"]                         # as a play sees hostvars[host]
+uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)
+workers = [n for n in t.nodes if "k8s_workers" in n.groups]
+port = workers[0].hostvars["api_port"]
 ```
 
-`run` waits for every node. If any of them raised, it raises the first
-failure (in node order), and the error's notes list every node that failed.
+`t.nodes.run` returns the results in node order. If a function raises, it
+raises the first error and lists all failed nodes.
 
-Groups and vars come from the Ansible inventory named in the site file
-(`ansible.inventory`), matched by node name, and are read once per run the
-first time a test asks. `hostvars` has everything merged the way Ansible
-merges it.
+`groups` and `hostvars` come from the Ansible inventory in the site file
+(`ansible.inventory`). ktest matches inventory hosts to nodes by name.
 
-### Talking to the cluster
+### The cluster
 
 ```python
 t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "default"}})
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="default")   # None if it does not exist
 pods = t.k8s.pods(node=node)
 t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"demo": "yes"}}},
-            undo={"metadata": {"labels": {"demo": None}}})   # or undo=False: keep it
+            undo={"metadata": {"labels": {"demo": None}}})
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")
+t.k8s.rollout_restart("Deployment", "web", "default")
 ```
 
-Objects you `apply` are deleted again when the test ends. Pass `undo=False` to
-keep them.
+ktest deletes applied objects when the test ends. Use `undo=False` to keep them.
 
-### Waiting
+### Waits
 
-Tests mostly wait for something to happen. Use `t.wait`, not `time.sleep`:
+Use `t.wait`, not `time.sleep`:
 
 ```python
 t.wait.node_ready(node, timeout="3m")
-t.wait.pods_settled(node)                 # every pod on the node Running and ready (or finished), none terminating
-t.wait.until(lambda: node.ok("test -s /run/flannel/subnet.env"), timeout="10m", what="Flannel ready")
+t.wait.pods_settled(node)    # all pods on the node are Running and Ready (or finished)
+t.wait.until(lambda: node.has_file("/run/flannel/subnet.env"), timeout="10m", what="Flannel ready")
 ```
 
-When time runs out, a wait raises (`WaitTimeout`, or `TimeoutError` from
-`until`), which ends the test as an error unless you catch it. `node_ready`
-and `pods_settled` take two options that change that:
+If the time ends, a wait raises `WaitTimeout`. The test then ends with an
+error. Two options change this:
 
-- `on_timeout="return"` hands back a falsy result instead, so the test can
-  decide what a timeout means.
-- `check="name"` records the outcome as a check, pass or fail.
+- `on_timeout="return"`: return a false result. The test decides what to do.
+- `record="name"`: record the result as a check (`node_ready` and `pods_settled`).
 
-Inside background functions, use the waits that stop with the test:
-`t.wait.new_boot(node, old_boot_id, interval, stopping)` and
-`t.wait.file(node, path, interval, stopping)` return False when the test is
-ending before the thing happened.
+`t.wait.until` returns the first true value of the function.
 
-### Checking and measuring
+### Checks and metrics
 
 ```python
-t.check("sudo works", whoami.ok, node=node, evidence=whoami)
-t.check("kube-proxy synced", syncs > 0, severity="warn")   # reported, but never fails the test
+t.check("sudo works", result.ok, node=node, evidence=result)
+t.check("kube-proxy synced", syncs > 0, severity="warn")    # a warning never fails the test
 t.metric("all_pods_running_after_reboot", seconds, unit="s", node=node)
 ```
 
-Give every check a name that reads as the expected behaviour ("node Ready
-after the restart"). When it fails, that name is what you see. `evidence` is
-shown next to a failed check: pass the command result or the object that
-proves it.
+Write each check name as the expected result, for example "node Ready after
+the restart". ktest shows `evidence` next to a failed check.
 
-### Saving evidence
+### Evidence
 
 ```python
-node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager")   # runs when the test ends, pass or fail
-t.artifact("summary.json", {"pods": len(pods)})                      # write a file into the run directory now
+node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager")   # runs when the test ends
+t.artifact("summary.json", {"pods": len(pods)})                      # writes a file now
 ```
 
-Collectors run at the end even when the test failed half-way, which is when
-you need them most.
+Collectors also run when a test fails.
 
-### Rebooting a node
+### Reboots
 
 ```python
-boot = node.reboot()          # returns only once the node is back with a new boot ID
+boot = node.reboot()    # returns when the node has a new boot ID
 t.wait.node_ready(node, boot_id=boot.new_boot_id)
 ```
 
-A reboot counts only if the node's boot ID changed; ktest never assumes it
-happened. ktest asks on the terminal first unless you pass `--yes` (or the site
-file says `confirm_reboot: false`), and refuses to reboot a second node while
-another is still down (until `t.wait.node_ready` sees it back).
+A reboot is complete only when the boot ID changes. Before a reboot, ktest asks
+for confirmation on the terminal. To skip the question, use `--yes` or set
+`confirm_reboot: false` in the site file. ktest reboots only one node at a time:
+it refuses a second reboot until `t.wait.node_ready` sees the first node again.
 
-How the reboot is done is up to the site. The default is `systemctl reboot`
-over SSH; `reboot: ./my-reboot.sh` in `site.yaml` runs your own command on the
-machine running ktest instead (a BMC power cycle, an Ansible play), with
-`KTEST_NODE`, `KTEST_NODE_ADDRESS` and `KTEST_BOOT_ID` set. It only has to
-start the reboot; ktest waits for the new boot ID. Tests don't change either
-way.
+By default, ktest runs `systemctl reboot` over SSH. To use a different method
+(for example a BMC power cycle), set `reboot: ./my-reboot.sh` in the site file.
+ktest runs this command on this machine with `KTEST_NODE`, `KTEST_NODE_ADDRESS`
+and `KTEST_BOOT_ID` set. The command only starts the reboot. ktest waits for
+the new boot ID.
 
-### Running Ansible plays
+### Ansible plays
 
 ```python
-t.ansible.play("plays/thing.yml", limit=node,
-               vars={"mode": "install"}, undo_vars={"mode": "uninstall"})
+t.ansible.play("plays/thing.yml", limit=node, vars={"mode": "install"}, undo_vars={"mode": "uninstall"})
 ```
 
-Plays are resolved against the site's `ansible.project_dir`. With `undo_vars`
-(or `undo_play`), the play runs again with those variables when the test ends.
+The play path is relative to `ansible.project_dir` in the site file. With
+`undo_vars` (or `undo_play`), the play runs again when the test ends.
 
-### Watching a node closely
+### Node samplers
 
-For timing questions (who held the iptables lock, when the CNI plugins ran),
-start the node samplers around what you want to watch:
+Samplers record node events at short intervals, for example the holder of the
+iptables lock or the start of each CNI plugin:
 
 ```python
 with t.observe(node, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
-    node.reboot()             # the samplers keep going in the new boot, from before containerd starts
+    node.reboot()            # the samplers continue in the new boot, before containerd starts
     t.wait.pods_settled(node)
-lock = obs.summary("xtables_lock", node)    # held_seconds, max_waiters, longest_hold, ...
+lock = obs.summary("xtables_lock", node)    # held_seconds, max_waiters, longest_hold
 ```
 
-### Doing two things at once
+### Background tasks
 
-Some tests need something to keep happening while the main action runs: churn
-Deployments, delete pods, hold a label off a node. Hand `t.background` a name
-and a function of one argument, `stopping`, an event set when it should stop
-(pass other arguments with a lambda, so they are type-checked):
+A background task runs during the test, for example a loop that restarts a
+Deployment. The function gets one argument, `stopping`. ktest sets this event
+when the task must stop.
 
 ```python
 def churn(t: Test, every: float, stopping: threading.Event) -> None:
@@ -297,110 +262,101 @@ def churn(t: Test, every: float, stopping: threading.Event) -> None:
         t.k8s.rollout_restart("Deployment", "web", "default")
         stopping.wait(every)
 
-background = t.background("churn", lambda stopping: churn(t, 5, stopping))   # a restart every 5 s
+task = t.background("churn", lambda stopping: churn(t, 5, stopping))
 ...
-background.stop()             # or let the test's end stop it
+task.stop()    # optional: the end of the test also stops it
 ```
 
-Your own functions take `stopping` too:
-`def my_action(t: Test, ..., stopping: threading.Event) -> None`, returning
-soon after `stopping` is set (wait with `stopping.wait(seconds)`, not
-`time.sleep`). If one raises, the error is recorded and the test errors.
+Use `stopping.wait(seconds)`, not `time.sleep`. If the task raises, the test
+ends with an error.
 
-### When things go wrong
+### Network endpoints
 
-Every change made through ktest is journalled before it happens. When the test
-ends (passed, failed, crashed or interrupted with Ctrl-C), the journal is
-undone in reverse order. If ktest itself dies, `uv run ktest recover runs/<id>`
-finishes the job.
+Nodes and pods are network endpoints. `pod.run(cmd)` runs in the network
+namespace of the pod, with the tools of its node.
 
-Undo only knows about what *this test* changed. A failure that leaves the
-system broken in other ways is for the site's health recipes, which run after
-a failed test (see [Health and recovery](#health-and-recovery)).
+```python
+a.probe(b).count(5).run().expect_reachable()
+a.probe(b).run().expect_mtu(1450)
+node.tc("eth0").expect_filter("ingress", "flower", offloaded=True)
+```
 
-### Sharing code between tests
+See `scenarios/examples/` for more.
 
-Put shared code in a `lib/` directory next to (or above) the tests; ktest adds
-the nearest one to the import path (`scenarios/flannel/lib/flannel` is an example).
+### Shared code
 
-Nodes and pods are also network endpoints: `pod.run(cmd)` runs in the pod's
-netns with the node's tools; `interfaces()`, `address_of(ifname)`, `probe(other)`
-(`.via()`, `.size()`, `.count()`, `.run()` returning
-`expect_reachable/unreachable/path/mtu/loss/latency`), `tc(dev)` (`expect_qdisc`,
-`expect_filter(..., offloaded=)`, `packets()`). `t.settings(section, defaults)`
-reads site-specific settings from `site.yaml`'s `vars:`.
+Put shared code in a `lib/` directory next to the test or in a parent
+directory. ktest adds the nearest `lib/` to the import path. Example:
+`scenarios/flannel/lib/flannel`.
 
-### Checklist for a new test
+`t.settings(section, defaults)` reads values from `vars:` in the site file.
 
-1. The docstring states the question in one sentence, then what the test does.
-2. The test makes sure the system is healthy before acting.
-3. Changes use `exec`, `apply` or `play`, with an undo wherever the change should not outlive the test.
-4. Waits have timeouts. Each timeout is either a check or deliberately handled.
-5. Check names say what should be true.
-6. Logs and state you'd want after a failure are `collect`ed.
-7. `make typecheck` passes: tests are typed and checked with `ty`.
+### Checklist
 
-## Using ktest from your own Python
+1. The docstring states the question in one sentence.
+2. The test makes sure that the system is healthy before it makes a change.
+3. Each change that must not stay after the test has an undo.
+4. Each wait has a timeout.
+5. Each check name states the expected result.
+6. The test collects the logs that you need after a failure.
+7. `make typecheck` passes.
 
-Everything `t` can do works outside a scenario too, with the engine in your process:
+## Use ktest from Python
+
+`KtestClient` gives the same API as `t`, without a test file:
 
 ```python
 from ktest import KtestClient
 
 with KtestClient({
-    "inventory": "/homelab/inventory/inventory.yaml",   # the nodes, their groups and vars
-    "ssh_key": "~/.ssh/id_ansible_mgmt",                  # or {"beelink": "...", "zima": "..."}: a key per node
-    # "kubeconfig": "...",                              # default: $KUBECONFIG, then ~/.kube/config
+    "inventory": "/homelab/inventory/inventory.yaml",
+    "ssh_key": "~/.ssh/id_ansible_mgmt",       # or one key per node: {"beelink": "..."}
 }) as api:
     node = api.node("beelink")
     print([i.name for i in node.interfaces()])
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
-# leaving the block undoes the changes (newest first) and writes the verdicts
+# at the end of the block, ktest undoes the changes and writes the results
 ```
 
-The config is typed (`KtestConfig`); its keys are documented in `ktest/session.py`.
-Host keys are checked strictly; `ansible_ssh_common_args` options such as
-`HostKeyAlias` and `ansible_ssh_private_key_file` are taken from the inventory.
-Each session is a run dir like any other (`./ktest-runs`; `ktest recover <dir>` if
-Python dies before closing). `demos/` has short tours of a lab node (interfaces,
-routes, iptables, crictl next to the API) and a few bigger examples.
+`KtestConfig` in `ktest/session.py` lists the keys. The default kubeconfig is
+`$KUBECONFIG`, then `~/.kube/config`. ktest checks host keys strictly. It reads
+`ansible_ssh_private_key_file` and `ansible_ssh_common_args` from the inventory.
+`demos/` has short examples.
 
-## Reading a run
+## Results
 
-Each run gets a directory:
+Each run writes a run directory:
 
 ```
-runs/<UTC time>-<test>-<id>/     (runs/latest points at the newest)
-  log.txt             everything printed, including Ansible output
-  verdicts.json       every check, the overall status, health findings
-  metrics.json        the numbers from t.metric
-  timeline.jsonl      every step, check, change and undo, timestamped
-  collect/            cluster state (nodes, pods, events) and the node collectors
-  artifacts/          files the test wrote (artifact, note)
-  undo.jsonl          the undo journal
-  run.json params.json site.yaml    what ran, with which settings, against which site
+runs/<UTC time>-<test>-<id>/     (runs/latest is the newest run)
+  log.txt            the log, with Ansible output
+  verdicts.json      the status, each check, health results
+  metrics.json       the values from t.metric
+  timeline.jsonl     each step, check, change and undo, with a time
+  collect/           cluster state and collector output
+  series/            sampler records
+  artifacts/         files from t.artifact
+  undo.jsonl         the undo journal
+  run.json  params.json  site.yaml
 ```
 
-Exit codes: **0** passed, **1** a check failed, **2** error (the test raised,
-was interrupted, or got bad input), **3** cleanup incomplete (run
-`uv run ktest recover runs/<id>`).
+Exit codes: **0** passed, **1** a check failed, **2** error, **3** cleanup
+incomplete. For 3, run `uv run ktest recover runs/<id>`. This command also
+completes the undo if ktest stopped before the end of a run.
 
-To run tests many times and compare:
+To run tests many times and compare the metrics:
 
 ```sh
-uv run ktest sweep scenarios/a.py scenarios/b.py --repeat 5      # interleaved: a b a b ...
-uv run ktest sweep ... --resume runs/sweep-<id>                  # continue; errored runs are retried
-uv run ktest compare runs/sweep-<id>                              # median/min/max of every metric per test
+uv run ktest sweep scenarios/a.py scenarios/b.py --repeat 5   # order: a b a b ...
+uv run ktest sweep ... --resume runs/sweep-<id>               # continue; retries runs with errors
+uv run ktest compare runs/sweep-<id>                          # median, min and max of each metric
 ```
 
-## Health and recovery
+## Health recipes
 
-Undo reverts what a test changed. Health recipes deal with the system being
-unusable for some other reason: a node that didn't come back, a stuck platform
-claim, a label something else removed.
-
-A recipe is a check that only looks, plus an optional fix. List recipe files in
-`site.yaml` under `health:`:
+Undo reverts the changes of a test. Health recipes repair other problems, for
+example a cordoned node or a missing label. A recipe has a check and an
+optional fix. List recipe files under `health:` in the site file.
 
 ```python
 from ktest import Test
@@ -412,48 +368,39 @@ def uncordon(t: Test, problem: str) -> None:
         t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": False}}, undo=False)
 
 
-@recipe("no node left cordoned", fix=uncordon)
+@recipe("no node is cordoned", fix=uncordon)
 def nothing_cordoned(t: Test) -> str | None:
-    cordoned = []
-    for node in t.nodes:
-        spec = (t.k8s.get("v1", "Node", node.name) or {}).get("spec", {})
-        if spec.get("unschedulable"):
-            cordoned.append(node.name)
-    if cordoned:
-        return "cordoned: " + ", ".join(cordoned)
-    return None
+    cordoned = [n.name for n in t.nodes if (obj := n.k8s_object()) and obj.bool("spec", "unschedulable", default=False)]
+    return "cordoned: " + ", ".join(cordoned) if cordoned else None
 ```
 
-The check returns a description of the problem, or `None` when all is well.
+The check returns a description of the problem, or `None`. The check must not
+change the system.
 
-- **When they run:**
-  - before every test; a test doesn't run on a system with an unfixed problem.
-  - after a failed test.
-  - on demand with `uv run ktest health`.
-- **One try per fix:** a fix runs once, then the check runs again. It counts
-  as fixed only if the check is now clean.
-- **Where findings go:** into `verdicts.json`. A sweep stops while a problem
-  is unfixed.
+- Recipes run before each test, after a failed test, and with `uv run ktest health`.
+- If a problem stays before a test, the test does not run.
+- A fix runs one time. Then the check runs again. The problem is fixed only if
+  the check returns `None`.
+- `verdicts.json` contains the results. A sweep stops while a problem stays.
 
-## The Flannel boot trials
+## Flannel boot trials
 
-`scenarios/flannel/trial.py` reboots the lab node under one case's conditions
-and checks that it recovers: every pod on the node Running again within the
-watch window, Flannel not stalled, and the startup script left nothing behind.
+`scenarios/flannel/trial.py` reboots the lab node under the conditions of one
+case. It checks that all pods on the node run again, that Flannel does not
+stall, and that the startup script leaves nothing behind.
 
 ```sh
 uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
-uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 ...
+uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 --site <lab site>
 ```
 
-The cases are one table, `lib/flannel/cases.py`: a name, the question, and the
-conditions (`lib/flannel/conditions.py`, which also sets them with the lab's
-experiment plays). What the startup script does is described at the top of
-`lib/flannel/__init__.py`; lab paths come from the site file's `vars.flannel`.
+`lib/flannel/cases.py` lists the cases. `lib/flannel/conditions.py` sets the
+conditions with the lab's experiment plays. `lib/flannel/__init__.py` describes
+the startup script. The lab paths come from `vars.flannel` in the site file.
 
 ## Development
 
 ```sh
-make test     # ty type checks, the agent's Go tests, the Python tests (incl. runs against fake nodes)
-make agent    # the node agent for amd64 and arm64 into .cache/ (for a runner without Go)
+make test     # type checks, Go agent tests, Python tests (with runs against fake nodes)
+make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
