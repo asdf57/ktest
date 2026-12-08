@@ -21,6 +21,7 @@ REBOOT = "cd $KTEST_FAKE_NODES/$KTEST_NODE; touch down; (sleep 1; echo boot-cold
 
 
 class RunTest(unittest.TestCase):
+
     @override
     def setUp(self) -> None:
         self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))
@@ -28,7 +29,9 @@ class RunTest(unittest.TestCase):
         self.marker = self.cluster.node_file("a", "marker")
 
     def test_a_change_is_undone_when_the_run_passes(self) -> None:
-        run = self.cluster.run(body(TOUCH_MARKER, 't.check("marker made", t.node("a").run("test -e $KTEST_FAKE_NODE/marker", check=False).ok)'))
+        run = self.cluster.run(
+            body(TOUCH_MARKER,
+                 't.check("marker made", t.node("a").run("test -e $KTEST_FAKE_NODE/marker", check=False).ok)'))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(run.checks(), {"marker made": "pass"})
         self.assertFalse(self.marker.exists())
@@ -60,17 +63,18 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.cluster.run(source, "--set", "loops=40").checks(), {"loops is 40": "pass"})
 
     def test_reboot(self) -> None:
-        run = self.cluster.run(body(
-            'a, b = t.node("a"), t.node("b")',
-            'boot = a.reboot(timeout="60s")',
-            't.check("new boot ID", boot.old_boot_id == "boot-1" and boot.new_boot_id not in ("", "boot-1"))',
-            't.check("answers after the reboot", a.boot_id() == boot.new_boot_id)',
-            "try:",
-            '    b.reboot(timeout="60s")',
-            '    t.check("a second node is refused", False)',
-            "except GuardRefused as e:",
-            '    t.check("a second node is refused", "still disrupted" in str(e))',
-        ))
+        run = self.cluster.run(
+            body(
+                'a, b = t.node("a"), t.node("b")',
+                'boot = a.reboot(timeout="60s")',
+                't.check("new boot ID", boot.old_boot_id == "boot-1" and boot.new_boot_id not in ("", "boot-1"))',
+                't.check("answers after the reboot", a.boot_id() == boot.new_boot_id)',
+                "try:",
+                '    b.reboot(timeout="60s")',
+                '    t.check("a second node is refused", False)',
+                "except GuardRefused as e:",
+                '    t.check("a second node is refused", "still disrupted" in str(e))',
+            ))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
         for event in ("reboot.issued", "node.unreachable", "node.booted"):
@@ -78,7 +82,8 @@ class RunTest(unittest.TestCase):
 
     def test_the_site_reboot_command(self) -> None:
         self.cluster.reboot_command(REBOOT)
-        run = self.cluster.run(body('boot = t.node("a").reboot()', 't.check("waits for the new boot", boot.new_boot_id == "boot-cold")'))
+        run = self.cluster.run(
+            body('boot = t.node("a").reboot()', 't.check("waits for the new boot", boot.new_boot_id == "boot-cold")'))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
 

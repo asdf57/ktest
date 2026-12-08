@@ -7,7 +7,7 @@ import os
 import threading
 import xml.sax.saxutils
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeAlias
 
 PASSED = "passed"
 FAILED = "failed"
@@ -15,7 +15,7 @@ ERROR = "error"
 INCOMPLETE = "cleanup-incomplete"
 EXIT_CODES = {PASSED: 0, FAILED: 1, ERROR: 2, INCOMPLETE: 3}
 
-type Record = dict[str, Any]
+Record: TypeAlias = dict[str, Any]
 
 
 def timestamp(fraction: bool = True) -> str:
@@ -46,8 +46,12 @@ def compute_status(checks: list[Record], errors: list[str], undo_left: int) -> s
 
 def health_finding(raw: dict[str, Any], phase: str) -> Record:
     """A health finding from the SDK (its ts is set when recorded)."""
-    f: Record = {"phase": phase, "recipe": str(raw.get("recipe") or ""), "problem": str(raw.get("problem") or ""),
-                 "fixed": bool(raw.get("fixed"))}
+    f: Record = {
+        "phase": phase,
+        "recipe": str(raw.get("recipe") or ""),
+        "problem": str(raw.get("problem") or ""),
+        "fixed": bool(raw.get("fixed"))
+    }
     if raw.get("after"):
         f["after"] = str(raw["after"])
     if raw.get("error"):
@@ -56,6 +60,7 @@ def health_finding(raw: dict[str, Any], phase: str) -> Record:
 
 
 class Results:
+
     def __init__(self, directory: str) -> None:
         self.dir = directory
         self._lock = threading.Lock()
@@ -63,7 +68,8 @@ class Results:
         self.metrics: list[Record] = []
         self.errors: list[str] = []
         self.health_findings: list[Record] = []
-        self._timeline = open(os.path.join(directory, "timeline.jsonl"), "a", encoding="utf-8")  # noqa: SIM115 - closed in finish
+        self._timeline = open(os.path.join(directory, "timeline.jsonl"), "a",
+                              encoding="utf-8")  # noqa: SIM115 - closed in finish
 
     def event(self, source: str, name: str, node: str = "", attrs: dict[str, Any] | None = None) -> None:
         """Append to the timeline."""
@@ -88,7 +94,11 @@ class Results:
                 f["ts"] = timestamp()
                 self.health_findings.append(f)
         for f in findings:
-            self.event("health", str(f["recipe"]), "", {"phase": f["phase"], "problem": f["problem"], "fixed": f["fixed"]})
+            self.event("health", str(f["recipe"]), "", {
+                "phase": f["phase"],
+                "problem": f["problem"],
+                "fixed": f["fixed"]
+            })
 
     def counts(self) -> tuple[int, int]:
         """Failed checks and errors so far."""
@@ -158,7 +168,8 @@ def print_verdicts(v: Record, out: Callable[[str], None], run_dir: str) -> None:
     if v.get("undo_left", 0) > 0:
         lines.append(f"  CLEANUP INCOMPLETE: {v['undo_left']} undo entries left; run: ktest recover {run_dir}")
     if v.get("health_broken"):
-        lines.append("  SYSTEM UNHEALTHY: a health problem was not fixed; check before running more tests (ktest health)")
+        lines.append(
+            "  SYSTEM UNHEALTHY: a health problem was not fixed; check before running more tests (ktest health)")
     lines.append("")
     lines.append(f"{v['status']}  ({run_dir})")
     out("\n".join(lines) + "\n")
@@ -175,15 +186,18 @@ def write_junit(path: str, scenario: str, v: Record) -> None:
     for c in v.get("checks") or []:
         if c["verdict"] == "fail":
             evidence = json.dumps(c.get("evidence"))
-            cases.append(f'  <testcase name="{_xml(c["name"])}">\n    <failure message="check failed">{_xml(evidence)}</failure>\n  </testcase>')
+            cases.append(f'  <testcase name="{_xml(c["name"])}">\n'
+                         f'    <failure message="check failed">{_xml(evidence)}</failure>\n  </testcase>')
             failures += 1
         else:
             cases.append(f'  <testcase name="{_xml(c["name"])}"></testcase>')
     for e in v.get("errors") or []:
-        cases.append(f'  <testcase name="scenario error">\n    <error message="{_xml(first_line(e))}">{_xml(e)}</error>\n  </testcase>')
+        cases.append(f'  <testcase name="scenario error">\n'
+                     f'    <error message="{_xml(first_line(e))}">{_xml(e)}</error>\n  </testcase>')
         errors += 1
     if v.get("undo_left", 0) > 0:
-        cases.append(f'  <testcase name="cleanup">\n    <error message="{v["undo_left"]} undo entries left"></error>\n  </testcase>')
+        cases.append(f'  <testcase name="cleanup">\n'
+                     f'    <error message="{v["undo_left"]} undo entries left"></error>\n  </testcase>')
         errors += 1
     head = f'<testsuite name="{_xml(scenario)}" tests="{len(cases)}" failures="{failures}" errors="{errors}">'
     body = head + ("\n" + "\n".join(cases) + "\n" if cases else "") + "</testsuite>"

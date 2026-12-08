@@ -1,8 +1,11 @@
-# Python tools through uv: ty for types, and the tests on the oldest Python ktest supports.
+# Python tools through uv: ty (types), pylint (lint), yapf (format), and the tests on the oldest
+# Python that ktest supports.
 TY := uv run --python 3.12 ty
 PYTHON := uv run --python 3.12 python
+PY_SRC := sdk/python scenarios demos hack
+PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:demos
 
-.PHONY: agent test typecheck clean kind kind-down
+.PHONY: agent test typecheck lint fmt clean kind kind-down
 
 # The node agent for both architectures (the engine also builds one on demand when Go is around).
 agent:
@@ -10,13 +13,21 @@ agent:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o .cache/ktest-agent-linux-$$arch ./cmd/ktest-agent; \
 	done
 
-test: typecheck
+test: typecheck lint
 	go vet ./...
 	go test ./...
 	$(PYTHON) -m unittest discover -s sdk/python/tests
 
 typecheck:
 	$(TY) check
+
+# pylint, and yapf in check mode: `make fmt` formats.
+lint:
+	PYTHONPATH=$(PY_PATH) $(PYTHON) -m pylint $(PY_SRC)
+	$(PYTHON) -m yapf --diff --recursive $(PY_SRC)
+
+fmt:
+	$(PYTHON) -m yapf --in-place --recursive $(PY_SRC)
 
 clean:
 	rm -rf .cache

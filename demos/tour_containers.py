@@ -38,4 +38,7 @@ with KtestClient(config()) as api:
     orphans = ready - {p.uid for p in pods}
     print(f"running in the API without a ready sandbox: {[p.label for p in no_sandbox] or 'none'}")
     print(f"ready sandboxes the API does not know: {len(orphans)}")
-    api.check("every running pod has a ready sandbox", not no_sandbox, node=node, evidence=[p.label for p in no_sandbox])
+    api.check("every running pod has a ready sandbox",
+              not no_sandbox,
+              node=node,
+              evidence=[p.label for p in no_sandbox])

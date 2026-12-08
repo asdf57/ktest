@@ -10,27 +10,29 @@ import dataclasses
 import json
 import re
 import shlex
-import string
 import threading
 import time
 import traceback
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, overload, override
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
 
-from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_bool, get_dict, get_float, get_int, get_list, get_str, loads, plain
+from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_int, get_list, loads, plain
 from ._rpc import Cancelled, KtestError, call, call_obj
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
-type Duration = str | int | float
+T = TypeVar("T")
+
+Duration: TypeAlias = str | int | float
 # What check(evidence=) and artifact() take: JSON-shaped data, with dataclasses (a Pod, an Interface,
 # a BootTimeline...) anywhere in it.
-type Evidence = None | bool | int | float | str | Sequence[Evidence] | Mapping[str, Evidence] | DataclassInstance
-type Severity = Literal["fail", "warn"]
-type OnTimeout = Literal["raise", "return"]
+Evidence: TypeAlias = Union[None, bool, int, float, str, Sequence["Evidence"], Mapping[str, "Evidence"],
+                            "DataclassInstance"]
+Severity: TypeAlias = Literal["fail", "warn"]
+OnTimeout: TypeAlias = Literal["raise", "return"]
 
 _DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
 _UNIT_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
@@ -75,7 +77,8 @@ class WaitTimeout(TimeoutError):
     """A wait ran out of time; .result.state holds what was last observed."""
 
     def __init__(self, what: str, result: "WaitResult") -> None:
-        super().__init__(f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}")
+        super().__init__(
+            f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}")
         self.result = result
 
 
@@ -138,7 +141,8 @@ class Boot:
 
     @classmethod
     def from_raw(cls, raw: Json) -> "Boot":
-        return cls(raw, raw.str("node", default=None), raw.str("old_boot_id", default=None), raw.str("new_boot_id", default=None))
+        return cls(raw, raw.str("node", default=None), raw.str("old_boot_id", default=None),
+                   raw.str("new_boot_id", default=None))
 
 
 @dataclass
@@ -165,13 +169,21 @@ class JournalEntry:
 CLOCK_MARGIN = 120.0
 
 
-def journalctl_args(boot: int = 0, units: list[str] | None = None, kernel: bool = False, grep: str | None = None,
-                    since: float | str | None = None, until: float | str | None = None, priority: str | None = None,
-                    identifiers: list[str] | None = None, fields: dict[str, str] | None = None,
+def journalctl_args(boot: int = 0,
+                    units: list[str] | None = None,
+                    kernel: bool = False,
+                    grep: str | None = None,
+                    since: float | str | None = None,
+                    until: float | str | None = None,
+                    priority: str | None = None,
+                    identifiers: list[str] | None = None,
+                    fields: dict[str, str] | None = None,
                     boot_wall: float | None = None) -> list[str]:
     """The journalctl command for node.journal(). Seconds since boot need boot_wall."""
-    cmd: list[str] = ["journalctl", "-b", str(boot), "-o", "json", "--no-pager",
-           "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"]
+    cmd: list[str] = [
+        "journalctl", "-b",
+        str(boot), "-o", "json", "--no-pager", "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"
+    ]
     if kernel:
         cmd.append("-k")
     for u in units or []:
@@ -297,13 +309,23 @@ class Pod(Endpoint):
         return f"{self.namespace}/{self.name}"
 
     @override
-    def run(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True,
+    def run(self,
+            cmd: str,
+            sudo: bool = True,
+            timeout: Duration = 60,
+            stdin: str | None = None,
+            check: bool = True,
             undo: str | None = None) -> "Result":
         """Run a command in the pod's network namespace, on its node. check=True raises CommandFailed unless
         it exits 0; undo=<cmd> runs in the namespace at cleanup."""
         undo_cmd = pod_netns_command(self.uid, undo) if undo is not None else None
-        raw = call_obj("node.exec", node=self.host, cmd=pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout,
-                       stdin=stdin, undo=undo_cmd)
+        raw = call_obj("node.exec",
+                       node=self.host,
+                       cmd=pod_netns_command(self.uid, cmd),
+                       sudo=sudo,
+                       timeout=timeout,
+                       stdin=stdin,
+                       undo=undo_cmd)
         res = Result.from_raw(raw)
         if check and not res.ok:
             raise CommandFailed(self.label, cmd, res)
@@ -363,11 +385,17 @@ class Node(Endpoint):
         return self.name
 
     @override
-    def run(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True,
+    def run(self,
+            cmd: str,
+            sudo: bool = True,
+            timeout: Duration = 60,
+            stdin: str | None = None,
+            check: bool = True,
             undo: str | None = None) -> Result:
         """Run a command on the node over SSH. check=True raises CommandFailed unless it exits 0 (check=False
         to look at .rc yourself). undo=<cmd> is journalled before the command runs and runs at cleanup."""
-        res = Result.from_raw(call_obj("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo=undo))
+        res = Result.from_raw(
+            call_obj("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo=undo))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
@@ -391,7 +419,9 @@ class Node(Endpoint):
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
         node.file("/proc/sys/net/ipv4/ip_forward"))."""
-        res = self.run(f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}", check=False)
+        res = self.run(
+            f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}",
+            check=False)
         if res.rc == 3:
             return None
         if not res.ok:
@@ -444,11 +474,21 @@ class Node(Endpoint):
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
             base = self._boot_wall(boot)
-        cmd = journalctl_args(boot=boot, units=units, kernel=kernel, grep=grep, since=since, until=until, priority=priority,
-                              identifiers=identifiers, fields=fields, boot_wall=base)
+        cmd = journalctl_args(boot=boot,
+                              units=units,
+                              kernel=kernel,
+                              grep=grep,
+                              since=since,
+                              until=until,
+                              priority=priority,
+                              identifiers=identifiers,
+                              fields=fields,
+                              boot_wall=base)
         res = self.run(shlex.join(cmd), timeout=300, check=False)
         if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # journalctl built without PCRE2
-            res = self.run(shlex.join([a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")]), timeout=300, check=False)
+            res = self.run(shlex.join([a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")]),
+                           timeout=300,
+                           check=False)
         pattern = re.compile(grep) if grep else None
         grouping = re.compile(group) if group else None
         lo = since if isinstance(since, (int, float)) else None
@@ -476,18 +516,26 @@ class Node(Endpoint):
                         key = m.group(1)
                     out.groups[key] = out.groups.get(key, 0) + 1
             if len(out.entries) < max_entries:
-                out.entries.append(JournalEntry(t=round(t, 3), unit=e.get("_SYSTEMD_UNIT", ""), message=msg,
-                                                wall=int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6,
-                                                identifier=e.get("SYSLOG_IDENTIFIER", "")))
+                out.entries.append(
+                    JournalEntry(t=round(t, 3),
+                                 unit=e.get("_SYSTEMD_UNIT", ""),
+                                 message=msg,
+                                 wall=int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6,
+                                 identifier=e.get("SYSLOG_IDENTIFIER", "")))
         return out
 
     def _boot_wall(self, boot: int) -> float:
         """Wall time (unix seconds) at the start of a boot, from one of its journal entries."""
-        res = self.run(shlex.join(["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"]), timeout=60)
+        res = self.run(shlex.join(["journalctl", "-b",
+                                   str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"]),
+                       timeout=60)
         e = json.loads(res.stdout.splitlines()[-1])
         return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
 
-    def boot_timeline(self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None) -> BootTimeline:
+    def boot_timeline(self,
+                      units: list[str] | None = None,
+                      files: list[str] | None = None,
+                      processes: list[str] | None = None) -> BootTimeline:
         """Boot milestones from systemd (units started/active, failed units),
         file appearance (mtime) and the start of the oldest process per name."""
         head = self.run(
@@ -508,7 +556,8 @@ class Node(Endpoint):
             processes={},
         )
         if units:
-            props = "Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic"
+            props = ("Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,"
+                     "ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic")
             out = self.run(f"systemctl show -p {props} -- {shlex.join(units)}", check=True).stdout
             for block in out.split("\n\n"):
                 p = _props(block)
@@ -573,7 +622,7 @@ def _usec(value: str | None) -> float | None:
 class NodeGroup(builtins.list[Node]):
     """A list of nodes (t.nodes.filter_by_group) that can run a function on all of them at once."""
 
-    def run[T](self, fn: Callable[[Node], T]) -> builtins.list[T]:
+    def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
         """Call fn(node) on every node at the same time, one thread each, and return
         the results in node order. Waits for all of them; if any raised, raises the
         first failure in node order, with the other failed nodes noted on it."""
@@ -594,6 +643,7 @@ class NodeGroup(builtins.list[Node]):
 
 
 class Nodes:
+
     def __init__(self, test: "Test | None" = None) -> None:
         self._test = test
         self._nodes: list[Node] | None = None
@@ -602,7 +652,9 @@ class Nodes:
 
     def _load(self) -> list[Node]:
         if self._nodes is None:
-            self._nodes = [Node(Json(get_dict(raw)), self._inventory, self._test) for raw in get_list(call("nodes.list"))]
+            self._nodes = [
+                Node(Json(get_dict(raw)), self._inventory, self._test) for raw in get_list(call("nodes.list"))
+            ]
         return self._nodes
 
     def _inventory(self) -> Json:
@@ -620,7 +672,7 @@ class Nodes:
     def __getitem__(self, index: int) -> Node:
         return self._load()[index]
 
-    def run[T](self, fn: Callable[[Node], T]) -> builtins.list[T]:
+    def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
         """Call fn(node) on every node at the same time (see NodeGroup.run)."""
         return NodeGroup(self._load()).run(fn)
 
@@ -643,7 +695,10 @@ def _ref(api_version: str, kind: str, name: str, namespace: str | None) -> JSON:
 
 
 class K8s:
-    def apply(self, manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]], undo: bool = True) -> Handle:
+
+    def apply(self,
+              manifest: str | Mapping[str, JSONInput] | Sequence[Mapping[str, JSONInput]],
+              undo: bool = True) -> Handle:
         """Server-side apply YAML/JSON text, a dict, or a list of dicts. Objects
         are labelled ktest.io/run=<run id> and deleted at cleanup unless undo=False
         (which is required to change objects this run did not create)."""
@@ -680,24 +735,44 @@ class K8s:
         )
         return raw.objs("items")
 
-    def pods(self, namespace: str | None = None, selector: str | None = None, node: "Node | str | None" = None, name: str | None = None) -> builtins.list[Pod]:
+    def pods(self,
+             namespace: str | None = None,
+             selector: str | None = None,
+             node: "Node | str | None" = None,
+             name: str | None = None) -> builtins.list[Pod]:
         """Pods by namespace (None = all), label selector, node and/or name regexp."""
         fields = None
         if node:
             fields = f"spec.nodeName={_name(node)}"
-        items = self.list("v1", "Pod", namespace=namespace, all_namespaces=namespace is None, label_selector=selector, field_selector=fields)
+        items = self.list("v1",
+                          "Pod",
+                          namespace=namespace,
+                          all_namespaces=namespace is None,
+                          label_selector=selector,
+                          field_selector=fields)
         pods = [Pod.from_raw(i) for i in items]
         if name:
             pattern = re.compile(name)
             pods = [p for p in pods if pattern.search(p.name)]
         return pods
 
-    def patch(self, api_version: str, kind: str, name: str, patch: JSONInput, *, undo: JSONInput | Literal[False],
-              namespace: str | None = None, type: str = "merge") -> Handle:
+    def patch(self,
+              api_version: str,
+              kind: str,
+              name: str,
+              patch: JSONInput,
+              *,
+              undo: JSONInput | Literal[False],
+              namespace: str | None = None,
+              type: str = "merge") -> Handle:
         """Patch an object. `undo` is the patch (same type) that reverts it, applied at cleanup; undo=False
         keeps the change on purpose (there is no automatic undo for a patch)."""
         undo_patch = None if undo is False else undo
-        raw = call_obj("k8s.patch", ref=_ref(api_version, kind, name, namespace), type=type, patch=patch, undo_patch=undo_patch)
+        raw = call_obj("k8s.patch",
+                       ref=_ref(api_version, kind, name, namespace),
+                       type=type,
+                       patch=patch,
+                       undo_patch=undo_patch)
         return Handle([raw.int("undo_id", default=0)])
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
@@ -716,6 +791,7 @@ class K8s:
 
 
 class Ansible:
+
     def play(
         self,
         play: str,
@@ -779,10 +855,11 @@ class Observation:
                     started=s.float("started", default=0.0),
                     stopped=s.float("stopped", default=0.0),
                     path=s.str("path", default=""),
-                    summaries={k: s.obj("summaries", k) for k in s.obj("summaries")},
-                    errors={k: s.str("errors", k) for k in s.obj("errors")},
-                )
-                for s in nodes.objs(node)
+                    summaries={k: s.obj("summaries", k)
+                               for k in s.obj("summaries")},
+                    errors={k: s.str("errors", k)
+                            for k in s.obj("errors")},
+                ) for s in nodes.objs(node)
             ]
 
     def summary(self, sampler: str, node: "Node | str") -> Json:
@@ -794,10 +871,12 @@ class Observation:
 
 
 class Wait:
+
     def __init__(self, test: "Test") -> None:
         self._t = test
 
-    def _finish(self, what: str, raw: Json, on_timeout: OnTimeout, record: str | None, node: "Node | str | None") -> WaitResult:
+    def _finish(self, what: str, raw: Json, on_timeout: OnTimeout, record: str | None,
+                node: "Node | str | None") -> WaitResult:
         result = WaitResult(ok=raw.bool("ok"), elapsed=raw.float("elapsed"), state=raw.get("state"))
         if record:
             self._t.check(record, result.ok, node=node, evidence={"elapsed": result.elapsed, "state": result.state})
@@ -805,7 +884,12 @@ class Wait:
             raise WaitTimeout(what, result)
         return result
 
-    def node_ready(self, node: "Node | str", boot_id: str | None = None, timeout: Duration = "10m", on_timeout: OnTimeout = "raise", record: str | None = None) -> WaitResult:
+    def node_ready(self,
+                   node: "Node | str",
+                   boot_id: str | None = None,
+                   timeout: Duration = "10m",
+                   on_timeout: OnTimeout = "raise",
+                   record: str | None = None) -> WaitResult:
         """Node Ready in the API (and reporting boot_id, if given). on_timeout="return" gives a falsy
         WaitResult instead of raising; record=<name> records the outcome as a check."""
         raw = call_obj("wait.node_ready", node=_name(node), boot_id=boot_id, timeout=timeout)
@@ -826,7 +910,11 @@ class Wait:
         raw = call_obj("wait.pods_settled", node=_name(node), namespace=namespace, timeout=timeout, interval=interval)
         return self._finish(f"pods settled on {_name(node)}", raw, on_timeout, record, node)
 
-    def new_boot(self, node: "Node | str", old_boot_id: str, timeout: Duration = "30m", interval: Duration = 1,
+    def new_boot(self,
+                 node: "Node | str",
+                 old_boot_id: str,
+                 timeout: Duration = "30m",
+                 interval: Duration = 1,
                  stopping: threading.Event | None = None) -> bool:
         """Wait until the API reports a boot ID other than old_boot_id for the node. False if `stopping`
         was set first; WaitTimeout after `timeout`."""
@@ -838,20 +926,40 @@ class Wait:
                 return False  # the API may be unreachable while the node reboots
             return bool(current) and current != old_boot_id
 
-        return self.until(changed, timeout=timeout, interval=interval, what=f"{_name(node)} new boot in the API",
-                          stopping=stopping, on_timeout="raise") is not None
+        return self.until(changed,
+                          timeout=timeout,
+                          interval=interval,
+                          what=f"{_name(node)} new boot in the API",
+                          stopping=stopping,
+                          on_timeout="raise") is not None
 
     @overload
-    def until[T](self, fn: Callable[[], T | None | Literal[False]], timeout: Duration = 600, interval: Duration = 5,
-                 what: str = "condition", on_timeout: Literal["raise"] = "raise",
-                 stopping: None = None) -> T: ...
+    def until(self,
+              fn: Callable[[], T | None | Literal[False]],
+              timeout: Duration = 600,
+              interval: Duration = 5,
+              what: str = "condition",
+              on_timeout: Literal["raise"] = "raise",
+              stopping: None = None) -> T:
+        ...
+
     @overload
-    def until[T](self, fn: Callable[[], T | None | Literal[False]], timeout: Duration = 600, interval: Duration = 5,
-                 what: str = "condition", on_timeout: OnTimeout = "raise",
-                 stopping: threading.Event | None = None) -> T | None: ...
-    def until[T](self, fn: Callable[[], T | None | Literal[False]], timeout: Duration = 600, interval: Duration = 5,
-                 what: str = "condition", on_timeout: OnTimeout = "raise",
-                 stopping: threading.Event | None = None) -> T | None:
+    def until(self,
+              fn: Callable[[], T | None | Literal[False]],
+              timeout: Duration = 600,
+              interval: Duration = 5,
+              what: str = "condition",
+              on_timeout: OnTimeout = "raise",
+              stopping: threading.Event | None = None) -> T | None:
+        ...
+
+    def until(self,
+              fn: Callable[[], T | None | Literal[False]],
+              timeout: Duration = 600,
+              interval: Duration = 5,
+              what: str = "condition",
+              on_timeout: OnTimeout = "raise",
+              stopping: threading.Event | None = None) -> T | None:
         """Poll fn() every `interval` until it returns a truthy value, and return that value. After
         `timeout`: raise WaitTimeout, or with on_timeout="return" return None. If `stopping` is set
         first, return None."""
@@ -878,7 +986,7 @@ class Background:
     def __init__(self, name: str, fn: Callable[[threading.Event], object]) -> None:
         self.name = name
         self.stopping = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(fn,), name=name, daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(fn, ), name=name, daemon=True)
         self._thread.start()
 
     def _run(self, fn: Callable[[threading.Event], object]) -> None:
@@ -923,7 +1031,11 @@ class Test:
     def _event(self, name: str, node: "Node | str | None" = None, **attrs: JSONInput) -> None:
         call("event", name=name, node=_optional_name(node), attrs=attrs or None)
 
-    def check(self, name: str, ok: "bool | WaitResult", severity: Severity = "fail", node: "Node | str | None" = None,
+    def check(self,
+              name: str,
+              ok: "bool | WaitResult",
+              severity: Severity = "fail",
+              node: "Node | str | None" = None,
               evidence: "Evidence | Result" = None) -> bool:
         """Record a named assertion. severity="warn" never fails the run. `evidence` is anything JSON-like
         that shows why; a command Result is recorded as its rc, stdout and stderr.
@@ -938,7 +1050,8 @@ class Test:
     def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
         """Run sh -c cmd here, on the machine running ktest (in the site file's directory), output
         streamed to the run log. check=True raises CommandFailed unless it exits 0."""
-        res = Result.from_raw(call_obj("local.exec", cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True))
+        res = Result.from_raw(
+            call_obj("local.exec", cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True))
         if check and not res.ok:
             raise CommandFailed("local", cmd, res)
         return res
@@ -995,5 +1108,3 @@ class Test:
             yield
         finally:
             self._event("step.end", node=node, step=name, seconds=round(time.monotonic() - start, 3))
-
-

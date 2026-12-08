@@ -31,7 +31,7 @@ from typing import TextIO, TypedDict, Unpack
 
 from . import _rpc
 from ._api import Test
-from ._json import JSON, Json, JSONInput, JSONValue, get_list, get_str, plain
+from ._json import Json, JSONInput, JSONValue, plain
 
 
 class KtestConfig(TypedDict, total=False):
@@ -72,7 +72,6 @@ class KtestConfig(TypedDict, total=False):
     out: TextIO
 
 
-_open: "KtestClient | None" = None
 _lock = threading.Lock()
 
 
@@ -80,14 +79,16 @@ class KtestClient(Test):
     """A connection to a cluster and its nodes, with the engine in this process. Takes a config dict
     (see KtestConfig) and/or keyword arguments. close() undoes the changes and writes the verdicts."""
 
+    _open: "KtestClient | None" = None  # the open session of this process
+
     def __init__(self, config: KtestConfig | None = None, /, **options: Unpack[KtestConfig]) -> None:
-        global _open
         cfg: KtestConfig = {**(config or {}), **options}
         unknown = sorted(set(cfg) - set(KtestConfig.__annotations__))
         if unknown:
-            raise TypeError(f"KtestClient: unknown config keys {unknown} (known: {sorted(KtestConfig.__annotations__)})")
+            raise TypeError(
+                f"KtestClient: unknown config keys {unknown} (known: {sorted(KtestConfig.__annotations__)})")
         with _lock:
-            if _open is not None and not _open.status:
+            if KtestClient._open is not None and not KtestClient._open.status:
                 raise RuntimeError("a KtestClient is already open in this process: close() it first")
             self.status = ""  # passed, failed, error or cleanup-incomplete, once closed
             info, self._close = _start(cfg)
@@ -96,16 +97,16 @@ class KtestClient(Test):
             except BaseException:
                 self.status = self._close()
                 raise
-            _open = self
+            KtestClient._open = self
         atexit.register(self.close)
 
     def close(self) -> str:
-        """Stop background work and undo the changes (newest first); returns the status. Closing twice does nothing."""
-        global _open
+        """Stop background work and undo the changes (newest first). Returns the status.
+        A second close does nothing."""
         if not self.status:
             self.stop_background()
             self.status = self._close()
-            _open = None
+            KtestClient._open = None
         return self.status
 
     def __enter__(self) -> "KtestClient":
@@ -117,6 +118,8 @@ class KtestClient(Test):
 
 def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     """Load the site, open the state dir and route SDK calls to its handlers: run.info and the closer."""
+    # The engine loads only here: `import ktest` in a scenario process needs the standard library only.
+    # pylint: disable=import-outside-toplevel
     from .engine import core
     from .engine.ansible import Runner
     from .engine.journal import Journal
@@ -135,7 +138,8 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
         site = cfg.get("site") or _write_site(cfg, state)
         ctx = background()
         env = core.load_env(ctx, site, log_file)
-        r = core.Run(env, "", core.Meta("session"), {}, core.Options(site_path=site, yes=cfg.get("yes", False), out=log_file))
+        r = core.Run(env, "", core.Meta("session"), {},
+                     core.Options(site_path=site, yes=cfg.get("yes", False), out=log_file))
         if not cfg.get("site"):
             r.cwd = os.getcwd()  # api.shell runs where Python runs
         r.create_dir(state)
@@ -193,6 +197,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
 
 def _write_site(cfg: KtestConfig, state: str) -> str:
     """The site file a session runs with, from the config: <state dir>/session.yaml."""
+    # pylint: disable=import-outside-toplevel  # see _start
     import yaml
 
     from .engine.site import SiteError, inventory_nodes

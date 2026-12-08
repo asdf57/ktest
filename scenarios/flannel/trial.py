@@ -11,9 +11,10 @@ from flannel import CASES, Trial
 from ktest import Test, param, scenario
 
 
-@scenario(params={
-    "case": param(str, choices=list(CASES), doc="which trial (lib/flannel/cases.py)"),
-    "script": param(str, "v14", doc="startup script version: none or vN"),
-})
+@scenario(
+    params={
+        "case": param(str, choices=list(CASES), doc="which trial (lib/flannel/cases.py)"),
+        "script": param(str, "v14", doc="startup script version: none or vN"),
+    })
 def flannel_trial(t: Test, case: str, script: str) -> None:
     Trial(t, CASES[case], script).run()

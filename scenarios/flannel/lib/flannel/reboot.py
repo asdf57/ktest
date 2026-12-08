@@ -13,11 +13,13 @@ from .load import NS
 SAMPLERS = ("xtables_lock", "cni_exec", "pressure", "kube_proxy")
 STALL_AFTER = 20 * 60  # Flannel still not ready this long into the boot: the trial ends early
 
-KUBE_PROXY_FROZEN = ("cat /sys/fs/cgroup/freezer$(grep freezer /proc/$(pgrep -xo kube-proxy)/cgroup | cut -d: -f3)/freezer.state"
-                     " 2>/dev/null")
+KUBE_PROXY_FROZEN = (
+    "cat /sys/fs/cgroup/freezer$(grep freezer /proc/$(pgrep -xo kube-proxy)/cgroup | cut -d: -f3)/freezer.state"
+    " 2>/dev/null")
 
 
 class Trial:
+
     def __init__(self, t: Test, case: Case, script: str) -> None:
         self.t, self.case, self.script = t, case, script
         self.lab = Lab.from_site(t)
@@ -32,17 +34,23 @@ class Trial:
         for unit in ("kubelet", "containerd", "flannel-first"):
             node.collect(f"journal-{unit}.log", f"journalctl -b -u {unit} -o short-monotonic --no-pager")
         node.collect("journal-kernel.log", "journalctl -b -k -o short-monotonic --no-pager")
-        node.collect("boot-chaos.log", "journalctl -b -t homelab-boot-chaos --no-pager; cat /var/log/homelab-boot-chaos.log 2>/dev/null")
+        node.collect("boot-chaos.log",
+                     "journalctl -b -t homelab-boot-chaos --no-pager; cat /var/log/homelab-boot-chaos.log 2>/dev/null")
 
         with t.step("settle", node=node):
             # Not required: the reboot goes ahead anyway.
-            t.wait.until(lambda: self.settled() and self.programmed(), timeout=SETTLE_MAX, interval=30,
-                         what="settled and programmed", on_timeout="return")
+            t.wait.until(lambda: self.settled() and self.programmed(),
+                         timeout=SETTLE_MAX,
+                         interval=30,
+                         what="settled and programmed",
+                         on_timeout="return")
         with t.observe(node, *SAMPLERS) as obs:
             with t.step("reboot", node=node):
                 boot = node.reboot(timeout="20m")
                 returned = time.monotonic()
-                t.wait.until(lambda: t.k8s.boot_id(node) == boot.new_boot_id, timeout="30m", interval=2,
+                t.wait.until(lambda: t.k8s.boot_id(node) == boot.new_boot_id,
+                             timeout="30m",
+                             interval=2,
                              what="API reports the new boot")
             with t.step("recovery", node=node):
                 recovered, stalled = self._watch(returned)
@@ -96,20 +104,28 @@ class Trial:
             # Ends the node's "disrupted" state, so the run may reboot a node again.
             t.wait.node_ready(node, timeout="2m", on_timeout="return")
         not_running = {p.name: p.state for p in t.k8s.pods(node=node) if not p.running}
-        t.check(f"all pods running within {TRIAL_MAX}s of the reboot", recovered is not None, node=node,
-                evidence={"after": recovered, "not running": not_running})
+        t.check(f"all pods running within {TRIAL_MAX}s of the reboot",
+                recovered is not None,
+                node=node,
+                evidence={
+                    "after": recovered,
+                    "not running": not_running
+                })
         t.check(f"no STALL (Flannel ready within {STALL_AFTER // 60} min of boot)", not stalled, node=node)
         frozen = node.run(KUBE_PROXY_FROZEN, check=False).stdout.strip()
         mounts = node.run("grep -c flannel-startup-hold /proc/self/mountinfo", check=False).stdout.strip()
         t.check("end state: kube-proxy not frozen", frozen in ("THAWED", ""), node=node, evidence=frozen)
         t.check("end state: no hold mounts", mounts == "0", node=node, evidence=mounts)
-        t.check("end state: portmap is the real plugin", not node.run("mountpoint -q /opt/cni/bin/portmap", check=False).ok, node=node)
+        t.check("end state: portmap is the real plugin",
+                not node.run("mountpoint -q /opt/cni/bin/portmap", check=False).ok,
+                node=node)
 
     def _metrics(self, recovered: float | None, obs: Observation) -> None:
         t, node = self.t, self.node
         if recovered is not None:
             t.metric("all_pods_running_after_reboot", recovered, unit="s", node=node)
-        ready = node.run(f"echo $(( $(stat -c %Y {SUBNET_ENV}) - $(awk '/^btime/{{print $2}}' /proc/stat) ))", check=False)
+        ready = node.run(f"echo $(( $(stat -c %Y {SUBNET_ENV}) - $(awk '/^btime/{{print $2}}' /proc/stat) ))",
+                         check=False)
         if ready.ok and ready.stdout.strip().isdigit():
             t.metric("flannel_ready_after_boot", float(ready.stdout), unit="s", node=node)
         lock = obs.summary("xtables_lock", node)
@@ -122,20 +138,35 @@ class Trial:
         t, node, c = self.t, self.node, self.case.conditions
         old_boot = t.k8s.boot_id(node)
         if delay := c.flannel_delay:
-            # Flannel's DaemonSet only runs on nodes labelled lab/flannel=yes. The undo puts the label back if the run dies.
-            t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"lab/flannel": None}}},
-                        undo={"metadata": {"labels": {"lab/flannel": "yes"}}})
-            t.background("keep-flannel-off", lambda stop: self._after_new_boot(old_boot, delay, stop, self._allow_flannel))
+            # Flannel's DaemonSet runs only on nodes with the label lab/flannel=yes.
+            # The undo puts the label back if the run stops.
+            t.k8s.patch("v1",
+                        "Node",
+                        node.name, {"metadata": {
+                            "labels": {
+                                "lab/flannel": None
+                            }
+                        }},
+                        undo={"metadata": {
+                            "labels": {
+                                "lab/flannel": "yes"
+                            }
+                        }})
+            t.background("keep-flannel-off",
+                         lambda stop: self._after_new_boot(old_boot, delay, stop, self._allow_flannel))
         else:
             t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"lab/flannel": "yes"}}}, undo=False)
         if c.delete_kube_proxy_while_held:
-            t.background("delete-kube-proxy", lambda stop: self._after_new_boot(old_boot, 0, stop, self._delete_kube_proxy))
+            t.background("delete-kube-proxy",
+                         lambda stop: self._after_new_boot(old_boot, 0, stop, self._delete_kube_proxy))
         if c.delete_pods_before_flannel:
-            t.background("delete-pods-before-flannel", lambda stop: self._after_new_boot(old_boot, 45, stop, self._delete_work_pods))
+            t.background("delete-pods-before-flannel",
+                         lambda stop: self._after_new_boot(old_boot, 45, stop, self._delete_work_pods))
         if every := c.endpoint_churn_every:
             t.background("churn", lambda stop: churn(t, every, stop))
 
-    def _after_new_boot(self, old_boot: str, delay: float, stopping: threading.Event, action: Callable[[], None]) -> None:
+    def _after_new_boot(self, old_boot: str, delay: float, stopping: threading.Event, action: Callable[[],
+                                                                                                       None]) -> None:
         if self.t.wait.new_boot(self.node, old_boot, interval=1, stopping=stopping) and not stopping.wait(delay):
             action()
 
@@ -145,7 +176,9 @@ class Trial:
 
     def _delete_kube_proxy(self) -> None:
         """3 s after kube-proxy starts in the new boot (while the startup script holds it frozen)."""
-        self.t.wait.until(lambda: self.node.run("pgrep -x kube-proxy", check=False).ok, timeout="10m", interval=1,
+        self.t.wait.until(lambda: self.node.run("pgrep -x kube-proxy", check=False).ok,
+                          timeout="10m",
+                          interval=1,
                           what="kube-proxy started")
         time.sleep(3)
         for p in self.t.k8s.pods("kube-system", selector="k8s-app=kube-proxy", node=self.node):
@@ -158,8 +191,12 @@ class Trial:
 
 
 def churn(t: Test, every: float, stopping: threading.Event) -> None:
-    """Rolling-restart the next backend Deployment every `every` s, so the node keeps reprogramming Service endpoints."""
-    names = [d.str("metadata", "name") for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")]
+    """Restart the next backend Deployment (rolling) every `every` s. Thus the node must program
+    Service endpoints again and again."""
+    names = [
+        d.str("metadata", "name")
+        for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")
+    ]
     i = 0
     while names and not stopping.is_set():
         try:

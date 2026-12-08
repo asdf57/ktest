@@ -8,6 +8,7 @@ from ktest.engine.results import compute_status
 
 
 class JournalTest(unittest.TestCase):
+
     @override
     def setUp(self) -> None:
         self.path = self.enterContext(tempfile.TemporaryDirectory()) + "/undo.jsonl"
@@ -55,6 +56,7 @@ class JournalTest(unittest.TestCase):
 
 
 class StatusTest(unittest.TestCase):
+
     def test_worst_outcome_wins(self) -> None:
         passed, failed = {"verdict": "pass"}, {"verdict": "fail"}
         self.assertEqual(compute_status([passed], [], 0), "passed")

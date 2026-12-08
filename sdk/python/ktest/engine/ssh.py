@@ -67,7 +67,8 @@ class Client:
         args = ["ssh", *self._args(n), "--", remote]
         data = stdin.encode() if isinstance(stdin, str) else stdin
         done = run_command(ctx, args, stdin=data if data else None)
-        res = Result(done.rc, done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace"), done.duration, done.stdout)
+        res = Result(done.rc, done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace"), done.duration,
+                     done.stdout)
         e = ctx.err()
         if e is not None:
             raise SSHError(f"ssh {n.name}: {e}")
@@ -88,7 +89,8 @@ class Client:
 
     def issue_reboot(self, ctx: Context, n: Node) -> None:
         """systemd reboots two seconds from now, so the SSH session returns cleanly first."""
-        res = self.run(ctx, n, "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot", True)
+        res = self.run(ctx, n, "systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot",
+                       True)
         if res.rc != 0:
             raise SSHError(f"issuing reboot on {n.name}: rc={res.rc} {res.stderr.strip()}")
 
@@ -96,8 +98,10 @@ class Client:
         strict = "yes"
         if self.cfg.strict_host_keys is not None and not self.cfg.strict_host_keys:
             strict = "accept-new"
-        args = ["-o", "BatchMode=yes", "-o", f"ConnectTimeout={self.cfg.connect_timeout}", "-o", "ServerAliveInterval=5",
-                "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=" + strict]
+        args = [
+            "-o", "BatchMode=yes", "-o", f"ConnectTimeout={self.cfg.connect_timeout}", "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=" + strict
+        ]
         if self.cfg.identity:
             args += ["-i", self.cfg.identity, "-o", "IdentitiesOnly=yes"]
         if self.cfg.certificate:
@@ -145,8 +149,12 @@ class Client:
             if rem is not None:
                 timeout = min(timeout, rem)
             try:
-                subprocess.run(["ssh", *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+                subprocess.run(["ssh", *args],
+                               stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL,
+                               timeout=timeout,
+                               check=False)
             except subprocess.TimeoutExpired:
                 pass
 

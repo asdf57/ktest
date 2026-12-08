@@ -10,12 +10,10 @@ import time
 from ktest import Test, param, scenario
 
 
-@scenario(
-    params={
-        "node": param(str, doc="the node to restart kubelet on"),
-        "restarts": param(int, 1, doc="how many times to restart kubelet"),
-    },
-)
+@scenario(params={
+    "node": param(str, doc="the node to restart kubelet on"),
+    "restarts": param(int, 1, doc="how many times to restart kubelet"),
+}, )
 def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     target = t.node(node)
 

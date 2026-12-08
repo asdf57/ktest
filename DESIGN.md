@@ -137,6 +137,7 @@ runs/<UTC time>-<scenario>-<id>/
   test can also only record numbers.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
-- Each test has types and passes `ty` (`make typecheck`). `make test` also runs real `ktest run`
+- All Python code passes ty (types), pylint (lint) and yapf (format); `make test` runs all three, and
+  `make fmt` formats. Each test has types. `make test` also runs real `ktest run`
   commands against fake nodes (`sdk/python/tests/test_run.py`). `make kind` makes a temporary
   cluster.

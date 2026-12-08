@@ -2,12 +2,12 @@
 
 import unittest
 from collections.abc import Callable
-from typing import Any, override
+from typing import Any, TypeAlias, override
 from unittest import mock
 
 from ktest import Json, Test
 
-type Handler = Callable[..., Any]
+Handler: TypeAlias = Callable[..., Any]
 
 
 class SDKTestCase(unittest.TestCase):

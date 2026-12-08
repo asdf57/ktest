@@ -14,7 +14,8 @@ with KtestClient(config()) as api:
 
     # Files (sysctls are files under /proc/sys).
     print("ip_forward:", (node.file("/proc/sys/net/ipv4/ip_forward") or "?").strip())
-    print("bridge-nf-call-iptables:", (node.file("/proc/sys/net/bridge/bridge-nf-call-iptables") or "module not loaded").strip())
+    print("bridge-nf-call-iptables:", (node.file("/proc/sys/net/bridge/bridge-nf-call-iptables")
+                                       or "module not loaded").strip())
     print("CNI configs:", node.run("ls /etc/cni/net.d", check=False).lines())
     print("has /etc/containerd/config.toml:", node.has_file("/etc/containerd/config.toml"))
 
@@ -24,9 +25,9 @@ with KtestClient(config()) as api:
 
     # The node as the API has it, and as the inventory has it.
     obj = node.k8s_object() or Json()
-    print("kubelet", obj.str("status", "nodeInfo", "kubeletVersion", default="?"),
-          "| taints", [t.str("key") for t in obj.objs("spec", "taints")],
-          "| groups", node.groups, "| ansible_host", node.hostvars.get("ansible_host"))
+    print("kubelet", obj.str("status", "nodeInfo", "kubeletVersion", default="?"), "| taints",
+          [t.str("key") for t in obj.objs("spec", "taints")], "| groups", node.groups, "| ansible_host",
+          node.hostvars.get("ansible_host"))
 
     # Every node at once, one thread each, results in node order.
     kernels = api.nodes.run(lambda n: n.run("uname -r", check=False).stdout.strip())

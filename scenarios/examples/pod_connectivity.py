@@ -19,10 +19,20 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": name, "namespace": namespace, "labels": {"app": "ktest-connectivity"}},
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "app": "ktest-connectivity"
+            }
+        },
         "spec": {
             "nodeName": node,  # one pod per node, placed directly
-            "containers": [{"name": "pause", "image": PAUSE, "imagePullPolicy": "IfNotPresent"}],
+            "containers": [{
+                "name": "pause",
+                "image": PAUSE,
+                "imagePullPolicy": "IfNotPresent"
+            }],
             "terminationGracePeriodSeconds": 0,
         },
     }
@@ -37,15 +47,18 @@ def pod_connectivity(t: Test, mtu: int) -> None:
         t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
         for node in nodes:
             t.k8s.apply(pause_pod(namespace, f"pod-{node.name}", node.name))
-        t.wait.until(lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes), timeout="3m",
+        t.wait.until(lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes),
+                     timeout="3m",
                      what="the pods are ready")
         pods = t.k8s.pods(namespace)
 
     with t.step("each pod has a working eth0"):
         for pod in pods:
             eth0 = [i for i in pod.interfaces() if i.name == "eth0"]
-            t.check(f"{pod.label}: eth0 up with an address", bool(eth0 and eth0[0].up and eth0[0].addresses),
-                    node=pod.node, evidence=eth0)
+            t.check(f"{pod.label}: eth0 up with an address",
+                    bool(eth0 and eth0[0].up and eth0[0].addresses),
+                    node=pod.node,
+                    evidence=eth0)
 
     with t.step("pod to pod, both ways"):
         for source in pods:

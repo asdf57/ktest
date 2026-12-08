@@ -8,9 +8,11 @@ import subprocess
 import types
 import typing
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
+
+T = TypeVar("T")
 
 
 class SiteError(Exception):
@@ -35,8 +37,8 @@ def _mapping(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dic
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
 _Loader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
 
-
 # --- the site file ------------------------------------------------------------------------
+
 
 @dataclass
 class SSH:
@@ -119,7 +121,7 @@ def _value(value: Any, hint: Any, where: str) -> Any:
     raise SiteError(f"{where}: want {_SCALARS[hint]}, got {value!r}")
 
 
-def _fill[T](cls: type[T], data: Any, where: str) -> T:
+def _fill(cls: type[T], data: Any, where: str) -> T:
     """A dataclass from a mapping: unknown keys and values of the wrong type are errors."""
     if not isinstance(data, dict):
         raise SiteError(f"{where or 'the top level'}: want a mapping, got {data!r}")
@@ -147,6 +149,7 @@ def load(path: str) -> Site:
     except (OSError, yaml.YAMLError, SiteError) as e:
         raise SiteError(f"{path}: {e}") from None
     return s
+
 
 def _normalize(s: Site, base: str) -> None:
     if s.kubeconfig == "":
@@ -194,6 +197,7 @@ def resolve_path(base: str, p: str) -> str:
 
 
 # --- resolved nodes ---------------------------------------------------------------------------
+
 
 @dataclass
 class Node:
@@ -258,6 +262,7 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
 
 
 # --- Ansible inventory groups ------------------------------------------------------------------
+
 
 def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
     """The hosts of a group and its children, from `ansible-inventory --list` output."""
@@ -347,13 +352,18 @@ def render(opts: InitOptions) -> str:
     become = opts.become or "sudo"
     if become == "none":
         become = '""'
-    out = ["# ktest site file: how to reach this cluster's nodes. See DESIGN.md section 4.",
-           f"kubeconfig: {opts.kubeconfig}", "", "ssh:"]
-    for key, value in (("user", opts.user), ("identity", opts.identity), ("certificate", opts.certificate), ("proxy_jump", opts.proxy_jump)):
+    out = [
+        "# ktest site file: how to reach this cluster's nodes. See DESIGN.md section 4.",
+        f"kubeconfig: {opts.kubeconfig}", "", "ssh:"
+    ]
+    for key, value in (("user", opts.user), ("identity", opts.identity), ("certificate", opts.certificate),
+                       ("proxy_jump", opts.proxy_jump)):
         if value:
             out.append(f"  {key}: {value}")
-    out += [f"  become: {become}", "  # known_hosts: ~/.ssh/known_hosts   # host keys are checked strictly", "",
-            "# Nodes come from the kube API (name + InternalIP). Entries below override by name.", "discover: true"]
+    out += [
+        f"  become: {become}", "  # known_hosts: ~/.ssh/known_hosts   # host keys are checked strictly", "",
+        "# Nodes come from the kube API (name + InternalIP). Entries below override by name.", "discover: true"
+    ]
     if nodes:
         out.append("nodes:")
         for n in nodes:
@@ -368,8 +378,10 @@ def render(opts: InitOptions) -> str:
                 out.append("    options: " + json.dumps(n.options))
     else:
         out.append("nodes: []")
-    out += ["", "# reboot: ./reboot.sh       # how node.reboot() reboots $KTEST_NODE (default: systemctl reboot over SSH)",
-            "confirm_reboot: true        # ask on the terminal before a reboot unless --yes"]
+    out += [
+        "", "# reboot: ./reboot.sh       # how node.reboot() reboots $KTEST_NODE (default: systemctl reboot over SSH)",
+        "confirm_reboot: true        # ask on the terminal before a reboot unless --yes"
+    ]
     if opts.project_dir or opts.inventory:
         out += ["", "ansible:"]
         if opts.project_dir:

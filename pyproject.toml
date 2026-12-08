@@ -4,6 +4,8 @@
 name = "ktest"
 version = "0.1.0"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 # The scenario SDK is standard library only; the engine (ktest.engine) also needs PyYAML.
 dependencies = ["pyyaml>=6"]
 
@@ -21,7 +23,51 @@ module-name = "ktest"
 module-root = "sdk/python"
 
 [dependency-groups]
-dev = ["ty==0.0.104", "types-pyyaml"]
+dev = [
+    "pylint>=4.1.5",
+    "ty==0.0.104",
+    "types-pyyaml",
+    "yapf>=0.43.0",
+]
+
+[tool.yapf]
+based_on_style = "pep8"
+column_limit = 120
+
+[tool.pylint.main]
+py-version = "3.12"
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint.basic]
+# Module-level state (a registry, the open session) is not a constant.
+const-naming-style = "any"
+good-names = ["JSON", "do_GET"]
+
+[tool.pylint.variables]
+# RPC handlers and signal handlers have a fixed signature.
+ignored-argument-names = "_.*|ctx|raw|signum|frame"
+
+[tool.pylint.design]
+# Json.str() and similar read like the type they return; type= and vars= are the API's words.
+allowed-redefined-builtins = ["type", "vars", "str", "int", "float", "bool", "list"]
+
+[tool.pylint."messages control"]
+disable = [
+    # A docstring only where it says more than the name.
+    "missing-module-docstring", "missing-class-docstring", "missing-function-docstring",
+    # Size limits: the API takes keyword arguments by design.
+    "too-many-arguments", "too-many-positional-arguments", "too-many-locals", "too-many-instance-attributes",
+    "too-few-public-methods", "too-many-branches", "too-many-statements", "too-many-public-methods",
+    "too-many-ancestors", "too-many-lines", "too-many-return-statements",
+    # The engine catches every error at its edges, so that undo always runs.
+    "broad-exception-caught",
+    # Long-lived files and processes (logs, the scenario process) are closed explicitly.
+    "consider-using-with",
+    # Demos and scenarios repeat a few setup lines on purpose: each one reads alone.
+    "duplicate-code",
+]
 
 [tool.ty.environment]
 python-version = "3.12"

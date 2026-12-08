@@ -9,11 +9,10 @@ import socket
 import threading
 from collections.abc import Callable, Mapping
 
-from ._json import JSON, Json, JSONInput, JSONValue, get_dict, get_int, get_str, plain
+from ._json import Json, JSONInput, JSONValue, get_dict, get_int, get_str, plain
 
 CODE_GUARD = 2
 CODE_CANCELLED = 3
-
 
 
 class KtestError(Exception):
@@ -35,6 +34,7 @@ class Cancelled(BaseException):
 
 
 class _Connection:
+
     def __init__(self, path: str) -> None:
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.connect(path)

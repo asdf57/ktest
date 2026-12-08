@@ -9,11 +9,13 @@ from typing import Any
 
 
 class Canceled(Exception):
+
     def __init__(self, message: str = "cancelled") -> None:
         super().__init__(message)
 
 
 class DeadlineExceeded(Exception):
+
     def __init__(self, message: str = "timed out") -> None:
         super().__init__(message)
 
@@ -50,6 +52,7 @@ class Context:
         self._cancel(Canceled())
 
     def _cancel(self, reason: Exception) -> None:
+        # pylint: disable=protected-access  # the parent and children are Contexts too
         with self._lock:
             if self._reason is not None:
                 return
@@ -95,6 +98,7 @@ def background() -> Context:
 
 
 class Completed:
+
     def __init__(self, rc: int, stdout: bytes, stderr: bytes, duration: float, killed: bool) -> None:
         self.rc = rc
         self.stdout = stdout
@@ -103,14 +107,23 @@ class Completed:
         self.killed = killed
 
 
-def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cwd: str | None = None,
-                env: dict[str, str] | None = None, on_line: Callable[[str], None] | None = None,
+def run_command(ctx: Context,
+                args: list[str],
+                *,
+                stdin: bytes | None = None,
+                cwd: str | None = None,
+                env: dict[str, str] | None = None,
+                on_line: Callable[[str], None] | None = None,
                 merge_stderr: bool = False) -> Completed:
     """Run a command to completion; it is killed when ctx ends. With on_line, every stdout/stderr
     line is passed on as it arrives (and still collected)."""
     start = time.monotonic()
-    proc = subprocess.Popen(args, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE, cwd=cwd, env=env)
+    proc = subprocess.Popen(args,
+                            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+                            cwd=cwd,
+                            env=env)
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
 
@@ -137,6 +150,7 @@ def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cw
     for th in threads:
         th.start()
     if stdin is not None:
+
         def feed() -> None:
             try:
                 assert proc.stdin is not None
@@ -144,6 +158,7 @@ def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cw
                 proc.stdin.close()
             except (BrokenPipeError, OSError):
                 pass
+
         threading.Thread(target=feed, daemon=True).start()
     killed = False
     poll = 0.001  # short commands return in milliseconds: poll fast first, then every 50 ms

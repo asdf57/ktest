@@ -18,15 +18,34 @@ def cordon(t: Test, node: str) -> None:
     t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
 
     t.k8s.patch("v1", "Node", target.name, {"spec": {"unschedulable": True}}, undo={"spec": {"unschedulable": False}})
-    t.k8s.apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "pinned", "namespace": namespace},
-                 "spec": {"nodeSelector": {"kubernetes.io/hostname": target.name},
-                          "containers": [{"name": "pause", "image": PAUSE}], "terminationGracePeriodSeconds": 0}})
+    t.k8s.apply({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "pinned",
+            "namespace": namespace
+        },
+        "spec": {
+            "nodeSelector": {
+                "kubernetes.io/hostname": target.name
+            },
+            "containers": [{
+                "name": "pause",
+                "image": PAUSE
+            }],
+            "terminationGracePeriodSeconds": 0
+        }
+    })
     time.sleep(10)  # time for the scheduler to try
     pod = t.k8s.pods(namespace)[0]
-    t.check("pod stays Pending on a cordoned node", pod.phase == "Pending" and not pod.node, evidence=pod.raw.obj("status"))
+    t.check("pod stays Pending on a cordoned node",
+            pod.phase == "Pending" and not pod.node,
+            evidence=pod.raw.obj("status"))
 
     t.k8s.patch("v1", "Node", target.name, {"spec": {"unschedulable": False}}, undo=False)
-    running = t.wait.until(lambda: all(p.running for p in t.k8s.pods(namespace)), timeout="2m",
-                           what="pod running after uncordon", on_timeout="return")
+    running = t.wait.until(lambda: all(p.running for p in t.k8s.pods(namespace)),
+                           timeout="2m",
+                           what="pod running after uncordon",
+                           on_timeout="return")
     t.check("pod runs once the node is uncordoned", running is not None, node=target)
     t.check("on that node", t.k8s.pods(namespace)[0].node == target.name, node=target)

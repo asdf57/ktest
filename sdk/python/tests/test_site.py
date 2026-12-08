@@ -10,6 +10,7 @@ from ktest.engine.site import Discovered, InitOptions, Site, SiteError, load, re
 
 
 class SiteFileTest(unittest.TestCase):
+
     @override
     def setUp(self) -> None:
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
@@ -17,7 +18,7 @@ class SiteFileTest(unittest.TestCase):
 
     def site(self, text: str) -> str:
         path = pathlib.Path(self.dir, "site.yaml")
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         return str(path)
 
     def test_defaults_and_paths_relative_to_the_site_file(self) -> None:
@@ -29,13 +30,12 @@ class SiteFileTest(unittest.TestCase):
         self.assertEqual(s.results.dir, os.path.join(self.dir, "runs"))
 
     def test_mistakes_are_rejected(self) -> None:
-        for text, message in (("ssh: {user: x}\n", "kubeconfig is required"),
-                              ("kubeconfig: k\nbogus: 1\n", "bogus"),
-                              ("kubeconfig: k\nconfirm_reboot: maybe\n", "true or false"),
-                              ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n", "listed twice"),
-                              ("kubeconfig: k\nssh: {become: doas}\n", "become"),
-                              ("kubeconfig: k\nguards: {max_disrupted: 2}\n", "guards"),
-                              ("kubeconfig: k\nkubeconfig: j\n", "kubeconfig")):
+        for text, message in (("ssh: {user: x}\n", "kubeconfig is required"), ("kubeconfig: k\nbogus: 1\n", "bogus"),
+                              ("kubeconfig: k\nconfirm_reboot: maybe\n",
+                               "true or false"), ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n",
+                                                  "listed twice"), ("kubeconfig: k\nssh: {become: doas}\n", "become"),
+                              ("kubeconfig: k\nguards: {max_disrupted: 2}\n",
+                               "guards"), ("kubeconfig: k\nkubeconfig: j\n", "kubeconfig")):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
                 load(self.site(text))
 
@@ -47,10 +47,11 @@ class SiteFileTest(unittest.TestCase):
 
 
 class ResolveTest(unittest.TestCase):
+
     def load(self, text: str) -> Site:
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d, "site.yaml")
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
             return load(str(path))
 
     def test_discovered_nodes_with_site_overrides(self) -> None:
@@ -75,16 +76,33 @@ class ResolveTest(unittest.TestCase):
 
 
 class AnsibleTest(unittest.TestCase):
+
     def test_ssh_options_from_ansible_args(self) -> None:
         self.assertEqual(ssh_options('-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"'),
                          ["HostKeyAlias=server-1", "User=x", "ProxyCommand=none"])
 
     def test_inventory_groups_merged_hostvars_and_own_group_vars(self) -> None:
         listing = {"_meta": {"hostvars": {"cp1": {"api_port": 6443, "site_name": "lab"}, "w1": {"site_name": "lab"}}}}
-        export = {"all": {"children": ["k8s"], "vars": {"site_name": "lab"}},
-                  "k8s": {"children": ["cp", "workers"]},
-                  "cp": {"hosts": ["cp1"], "vars": {"api_port": 6443}},
-                  "workers": {"hosts": ["w1"]}}
+        export = {
+            "all": {
+                "children": ["k8s"],
+                "vars": {
+                    "site_name": "lab"
+                }
+            },
+            "k8s": {
+                "children": ["cp", "workers"]
+            },
+            "cp": {
+                "hosts": ["cp1"],
+                "vars": {
+                    "api_port": 6443
+                }
+            },
+            "workers": {
+                "hosts": ["w1"]
+            }
+        }
         inv = parse_inventory(json.dumps(listing).encode(), json.dumps(export).encode())
         self.assertEqual(inv["hosts"]["cp1"]["groups"], ["cp", "k8s"])
         self.assertEqual(inv["hosts"]["w1"]["groups"], ["k8s", "workers"])

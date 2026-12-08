@@ -6,9 +6,16 @@ from ktest._api import CLOCK_MARGIN, journalctl_args
 
 
 class JournalctlTest(unittest.TestCase):
+
     def test_filters_become_journalctl_args(self) -> None:
-        cmd = journalctl_args(boot=-1, units=["kubelet.service"], identifiers=["kernel"], priority="0..3",
-                              grep="E\\d{4}", fields={"_PID": "42"}, since="-5m", until="2026-12-08 10:00:00")
+        cmd = journalctl_args(boot=-1,
+                              units=["kubelet.service"],
+                              identifiers=["kernel"],
+                              priority="0..3",
+                              grep="E\\d{4}",
+                              fields={"_PID": "42"},
+                              since="-5m",
+                              until="2026-12-08 10:00:00")
         for arg in ("-b", "-1", "-u", "kubelet.service", "-t", "kernel", "-p", "0..3", "-g", "E\\d{4}",
                     "--case-sensitive=true", "_PID=42", "--since=-5m", "--until=2026-12-08 10:00:00"):
             self.assertIn(arg, cmd)

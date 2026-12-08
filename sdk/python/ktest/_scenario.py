@@ -3,9 +3,11 @@
 import builtins
 import inspect
 from collections.abc import Callable, Mapping
-from typing import Final, overload
+from typing import Final, TypeAlias, TypeVar, overload
 
 from ._json import JSON
+
+F = TypeVar("F", bound=Callable[..., object])
 
 
 class _Missing:
@@ -17,15 +19,18 @@ MISSING: Final = _Missing()
 _TYPES: Final[dict[type, str]] = {int: "int", float: "float", bool: "bool", str: "str"}
 _TYPE_NAMES: Final = {"int", "float", "bool", "str", "duration"}
 
-type ParamType = type[int] | type[float] | type[bool] | type[str] | str
-type Value = bool | int | float | str
+ParamType: TypeAlias = type[int] | type[float] | type[bool] | type[str] | str
+Value: TypeAlias = bool | int | float | str
 
 
 class Param:
     """A typed scenario parameter. `type` is int, float, bool, str or "duration"
     (like "10m", "1h30m" or a number of seconds)."""
 
-    def __init__(self, type: ParamType = "str", default: Value | None | _Missing = MISSING, choices: list[Value] | None = None,
+    def __init__(self,
+                 type: ParamType = "str",
+                 default: Value | None | _Missing = MISSING,
+                 choices: list[Value] | None = None,
                  doc: str = "") -> None:
         name = type
         if isinstance(type, builtins.type):
@@ -48,7 +53,10 @@ class Param:
         return out
 
 
-def param(type: ParamType = "str", default: Value | None | _Missing = MISSING, choices: list[Value] | None = None, doc: str = "") -> Param:
+def param(type: ParamType = "str",
+          default: Value | None | _Missing = MISSING,
+          choices: list[Value] | None = None,
+          doc: str = "") -> Param:
     return Param(type, default, choices, doc)
 
 
@@ -68,6 +76,7 @@ def _as_param(value: "Param | Value") -> Param:
 
 
 class Scenario:
+
     def __init__(self, fn: Callable[..., object], name: str, params: Mapping[str, Param | Value] | None) -> None:
         self.fn = fn
         self.name = name
@@ -82,26 +91,41 @@ class Scenario:
         return {
             "name": self.name,
             "doc": self.doc,
-            "params": {key: p.describe() for key, p in self.params.items()},
+            "params": {
+                key: p.describe()
+                for key, p in self.params.items()
+            },
         }
 
 
-_registry: list[Scenario] = []
+registry: list[Scenario] = []
 
 
 @overload
-def scenario[F: Callable[..., object]](fn: F, /) -> F: ...
+def scenario(fn: F, /) -> F:
+    ...
+
+
 @overload
-def scenario[F: Callable[..., object]](
-    *, name: str | None = None, params: Mapping[str, Param | Value] | None = None,
-) -> Callable[[F], F]: ...
-def scenario[F: Callable[..., object]](
-    fn: F | None = None, /, *, name: str | None = None, params: Mapping[str, Param | Value] | None = None,
+def scenario(
+    *,
+    name: str | None = None,
+    params: Mapping[str, Param | Value] | None = None,
+) -> Callable[[F], F]:
+    ...
+
+
+def scenario(
+    fn: F | None = None,
+    /,
+    *,
+    name: str | None = None,
+    params: Mapping[str, Param | Value] | None = None,
 ) -> F | Callable[[F], F]:
     """Mark the function that runs the test. It is called as fn(t, **params)."""
 
     def wrap(f: F) -> F:
-        _registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params))
+        registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params))
         return f
 
     if fn is not None:

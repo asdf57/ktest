@@ -418,6 +418,11 @@ the startup script. The lab paths come from `vars.flannel` in the site file.
 ## Development
 
 ```sh
-make test     # type checks, Go agent tests, Python tests (with runs against fake nodes)
+make test     # ty, pylint, yapf --diff, Go agent tests, Python tests (with runs against fake nodes)
+make fmt      # formats the Python code with yapf
 make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
+
+## License
+
+MIT. See `LICENSE`.

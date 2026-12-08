@@ -9,17 +9,19 @@ import time
 from typing import Any, TextIO
 
 from .ansible import AnsibleError, Runner
-from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted, load_env,
-                   resolve_params, run, run_scenario, sdk_path, stamp)
+from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted,
+                   load_env, resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
-from .site import InitOptions, SiteError, render
+from .site import InitOptions, render
 
 
 def parser() -> argparse.ArgumentParser:
     site = argparse.ArgumentParser(add_help=False)
-    site.add_argument("--site", default=os.environ.get("KTEST_SITE") or "site.yaml", help="site file (default $KTEST_SITE or ./site.yaml)")
+    site.add_argument("--site",
+                      default=os.environ.get("KTEST_SITE") or "site.yaml",
+                      help="site file (default $KTEST_SITE or ./site.yaml)")
     yes = argparse.ArgumentParser(add_help=False)
     yes.add_argument("--yes", action="store_true", help="do not ask before reboots")
     p = argparse.ArgumentParser(prog="ktest")
@@ -31,7 +33,11 @@ def parser() -> argparse.ArgumentParser:
 
     c = sub.add_parser("sweep", parents=[site, yes], help="run scenarios --repeat N times, interleaved")
     c.add_argument("scenarios", nargs="+")
-    c.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="param for every scenario that declares it (repeatable)")
+    c.add_argument("--set",
+                   action="append",
+                   default=[],
+                   metavar="KEY=VALUE",
+                   help="param for every scenario that declares it (repeatable)")
     c.add_argument("--repeat", type=int, default=1, help="runs per scenario")
     c.add_argument("--resume", default="", metavar="DIR", help="continue this sweep dir")
 
@@ -55,7 +61,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--certificate", default="", help="SSH certificate")
     c.add_argument("--proxy-jump", default="", help="SSH jump host")
     c.add_argument("--become", default="sudo", choices=["sudo", "none"])
-    c.add_argument("--from-ansible-inventory", default="", metavar="INVENTORY", help="take node addresses/users from this Ansible inventory")
+    c.add_argument("--from-ansible-inventory",
+                   default="",
+                   metavar="INVENTORY",
+                   help="take node addresses/users from this Ansible inventory")
     c.add_argument("--group", default="", help="inventory group to import (default all)")
     c.add_argument("--ansible-project-dir", default="", help="base dir for ansible.play paths")
     c.add_argument("--force", action="store_true", help="overwrite an existing site file")
@@ -63,6 +72,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 # --- commands ----------------------------------------------------------------------------------
+
 
 def command() -> None:
     """The `ktest` command (pyproject.toml [project.scripts]; `uv run ktest ...`)."""
@@ -101,8 +111,8 @@ def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) ->
 
 
 def init_site(a: argparse.Namespace, out: TextIO) -> int:
-    opts = InitOptions(a.kubeconfig, a.ssh_user, a.identity, a.certificate, a.proxy_jump, a.become, a.from_ansible_inventory, a.group,
-                       a.ansible_project_dir)
+    opts = InitOptions(a.kubeconfig, a.ssh_user, a.identity, a.certificate, a.proxy_jump, a.become,
+                       a.from_ansible_inventory, a.group, a.ansible_project_dir)
     if not opts.kubeconfig:
         raise ParamError("init: --kubeconfig is required (or set KUBECONFIG)")
     if opts.inventory and not opts.project_dir:
@@ -118,7 +128,9 @@ def init_site(a: argparse.Namespace, out: TextIO) -> int:
 
 # --- sweep and compare ---------------------------------------------------------------------------
 
-def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], repeat: int, resume: str, yes: bool, out: TextIO) -> int:
+
+def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], repeat: int, resume: str, yes: bool,
+          out: TextIO) -> int:
     """Every scenario `repeat` times, interleaved (all once, then all again) so drift over hours
     does not favour one. Finished entries of a resumed sweep are skipped; errored ones run again.
     It stops when a run leaves cleanup incomplete."""
@@ -152,11 +164,21 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
             out.flush()
             code, run_dir = run_scenario(ctx, env, path, meta, params, Options(site_path, path, [], yes, out))
             status = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, "")
-            append_ledger(ledger, {"index": index, "scenario": path, "repeat": r, "run_dir": run_dir, "status": status, "exit": code,
-                                   "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            append_ledger(
+                ledger, {
+                    "index": index,
+                    "scenario": path,
+                    "repeat": r,
+                    "run_dir": run_dir,
+                    "status": status,
+                    "exit": code,
+                    "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                })
             worst = max(worst, code)
             if health_broken(run_dir):
-                out.write(f"sweep stopped: the system is unhealthy after {meta.name} (a health recipe could not fix it); fix it, check with `ktest health`, then resume with --resume {directory}\n")
+                out.write(
+                    f"sweep stopped: the system is unhealthy after {meta.name} (a health recipe could not fix it); "
+                    f"fix it, check with `ktest health`, then resume with --resume {directory}\n")
                 return 2
             if interrupted.is_set():
                 out.write(f"sweep interrupted after {meta.name}; continue with: ktest sweep ... --resume {directory}\n")
@@ -256,11 +278,13 @@ def compare(paths: list[str], out: TextIO) -> None:
         rows.append([name, f"{len(runs[name])} runs", " ".join(st)])
         for k in sorted(values):
             v = sorted(values[k])
-            rows.append([f"  {k}", f"median {v[len(v) // 2]:.1f}", f"min {v[0]:.1f}", f"max {v[-1]:.1f}", f"n={len(v)}"])
+            rows.append(
+                [f"  {k}", f"median {v[len(v) // 2]:.1f}", f"min {v[0]:.1f}", f"max {v[-1]:.1f}", f"n={len(v)}"])
     out.write(table(rows))
 
 
 # --- recover --------------------------------------------------------------------------------------
+
 
 def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
     """Replay the pending undo entries of a run whose runner died or whose cleanup failed."""
@@ -295,8 +319,15 @@ def update_verdicts(path: str, left: int) -> None:
             v = json.load(f)
     except FileNotFoundError:
         errs = ["the runner died before the run finished; cleanup was done by ktest recover"]
-        write_json(path, {"status": compute_status([], errs, left), "checks": [], "errors": errs, "undo_left": left,
-                          "started_at": "", "finished_at": ""})
+        write_json(
+            path, {
+                "status": compute_status([], errs, left),
+                "checks": [],
+                "errors": errs,
+                "undo_left": left,
+                "started_at": "",
+                "finished_at": ""
+            })
         return
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
@@ -307,7 +338,10 @@ def update_verdicts(path: str, left: int) -> None:
 
 # --- doctor ---------------------------------------------------------------------------------------
 
-NODE_TOOLS = ["iptables", "iptables-save", "nft", "tc", "ip", "bridge", "conntrack", "journalctl", "systemctl", "systemd-run", "crictl"]
+NODE_TOOLS = [
+    "iptables", "iptables-save", "nft", "tc", "ip", "bridge", "conntrack", "journalctl", "systemctl", "systemd-run",
+    "crictl"
+]
 
 
 def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
@@ -322,7 +356,8 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     out.write(f"cluster:  {env.kube.host} (kubernetes {server}), {len(env.nodes)} nodes\n")
     try:
         Runner(env.site.ansible, lambda _: None).available()
-        out.write(f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", inventory "{env.site.ansible.inventory}"\n')
+        out.write(f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", '
+                  f'inventory "{env.site.ansible.inventory}"\n')
     except AnsibleError as e:
         out.write(f"ansible:  not available ({e}); ansible.play scenarios will refuse to start\n")
     sdk = sdk_path()
@@ -333,7 +368,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     def check(i: int) -> None:
         reports[i] = check_node(ctx, env, i)
 
-    threads = [threading.Thread(target=check, args=(i,)) for i in range(len(env.nodes))]
+    threads = [threading.Thread(target=check, args=(i, )) for i in range(len(env.nodes))]
     for th in threads:
         th.start()
     for th in threads:
@@ -357,8 +392,9 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
 def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
     n = env.nodes[i]
     cctx = ctx.with_timeout(30)
-    script = ("cat /proc/sys/kernel/random/boot_id\nuname -r\ndate +%s.%N\nPATH=$PATH:/usr/sbin:/sbin\nfor t in "
-              + " ".join(NODE_TOOLS) + '; do\n  if ! command -v "$t" >/dev/null 2>&1; then\n    echo "missing:$t"\n  fi\ndone')
+    script = ("cat /proc/sys/kernel/random/boot_id\nuname -r\ndate +%s.%N\nPATH=$PATH:/usr/sbin:/sbin\nfor t in " +
+              " ".join(NODE_TOOLS) +
+              '; do\n  if ! command -v "$t" >/dev/null 2>&1; then\n    echo "missing:$t"\n  fi\ndone')
     before = time.time_ns()
     try:
         res = env.ssh.run(cctx, n, script, False)
@@ -375,8 +411,13 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
         skew = round(remote - mid, 1)
     except ValueError:
         pass
-    rep: dict[str, Any] = {"boot_id": lines[0], "kernel": lines[1], "skew": skew,
-                           "missing": [line.removeprefix("missing:") for line in lines[3:] if line.startswith("missing:")], "sudo": "not used"}
+    rep: dict[str, Any] = {
+        "boot_id": lines[0],
+        "kernel": lines[1],
+        "skew": skew,
+        "missing": [line.removeprefix("missing:") for line in lines[3:] if line.startswith("missing:")],
+        "sudo": "not used"
+    }
     if env.site.ssh.become == "sudo":
         try:
             sres = env.ssh.run(cctx, n, "true", True)
@@ -387,7 +428,6 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
 
 
 __all__ = ["EXIT_CODES", "main"]
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

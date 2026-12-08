@@ -21,7 +21,8 @@ with KtestClient(config()) as api:
         if i.kind == "veth":
             continue
         vlan = f" vlan {i.vlan_id}" if i.vlan_id is not None else ""
-        print(f"  {i.name:<16} {i.kind or '-':<8}{vlan} mtu {i.mtu:<5} {'UP' if i.up else 'down':<4} {' '.join(i.addresses)}")
+        print(f"  {i.name:<16} {i.kind or '-':<8}{vlan} mtu {i.mtu:<5}"
+              f" {'UP' if i.up else 'down':<4} {' '.join(i.addresses)}")
 
     # Anything a tool prints as JSON: .json(), then the typed accessors.
     print("routes:")
@@ -33,7 +34,8 @@ with KtestClient(config()) as api:
     nat = node.run("iptables-save -t nat", check=False).lines()
     # ":KUBE-SVC-ABC123 - [0:0]" declares a chain; count them by kind (KUBE-SVC, KUBE-SEP, ...).
     chains = Counter("-".join(line[1:].split()[0].split("-")[:2]) for line in nat if line.startswith(":KUBE-"))
-    print(f"iptables nat: {len(nat)} lines; kube-proxy chains: " + ", ".join(f"{k} {n}" for k, n in chains.most_common()))
+    print(f"iptables nat: {len(nat)} lines; kube-proxy chains: " + ", ".join(f"{k} {n}"
+                                                                             for k, n in chains.most_common()))
     masquerade = [line for line in nat if "MASQUERADE" in line and "flannel" in line.lower()]
     print(f"  flannel masquerade rules: {len(masquerade)}")
 

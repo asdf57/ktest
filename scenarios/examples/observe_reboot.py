@@ -20,4 +20,5 @@ def observe_reboot(t: Test, node: str) -> None:
     t.check("boot IDs", [s.boot_id for s in segments] == [boot.old_boot_id, boot.new_boot_id])
     for s in segments:
         t.log(f"segment {s.seq}: from_boot={s.from_boot} samplers={sorted(s.summaries)} errors={sorted(s.errors)}")
-        t.check(f"segment {s.seq} pressure records", (s.summaries.get("pressure") or Json()).int("records", default=0) > 0)
+        t.check(f"segment {s.seq} pressure records", (s.summaries.get("pressure") or Json()).int("records", default=0)
+                > 0)

@@ -9,7 +9,6 @@ import traceback
 
 from . import _scenario, health
 from ._api import Test
-from ._json import get_dict, get_int, get_list, get_str
 from ._rpc import Cancelled, call, call_obj
 
 # Exit code telling the engine the runner already reported the failure itself.
@@ -33,10 +32,10 @@ def load(path: str) -> _scenario.Scenario:
         raise SystemExit(f"{path}: cannot be imported")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if len(_scenario._registry) != 1:
-        names = [s.name for s in _scenario._registry]
+    if len(_scenario.registry) != 1:
+        names = [s.name for s in _scenario.registry]
         raise SystemExit(f"{path}: expected exactly one @scenario, found {len(names)}: {names}")
-    found = _scenario._registry[0]
+    found = _scenario.registry[0]
     if not found.doc:
         found.doc = inspect.cleandoc(module.__doc__ or "")
     return found
@@ -68,8 +67,9 @@ def main(argv: list[str]) -> int:
         before = health.ensure_healthy(t, "before")
         broken = [f for f in before if not f.fixed]
         if broken:
-            call("run.error", message="the system is unhealthy before the test; not running it: "
-                 + "; ".join(f"{f.recipe}: {f.after or f.problem}" for f in broken))
+            call("run.error",
+                 message="the system is unhealthy before the test; not running it: " +
+                 "; ".join(f"{f.recipe}: {f.after or f.problem}" for f in broken))
             return EXIT_REPORTED
         scenario.fn(t, **info.obj("params"))
     except Cancelled:

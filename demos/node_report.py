@@ -49,9 +49,10 @@ with KtestClient(config()) as api:
     print(f"  kubelet {kubelet}, containerd {containerd}")
     print("  conditions: " + ", ".join(f"{k}={v}" for k, v in sorted(conditions.items())))
     for name, unit in timeline.units.items():
-        print(f"  {name}: {unit.active_state}/{unit.sub_state}, {unit.restarts} restarts, active at {unit.active}s since boot")
+        print(f"  {name}: {unit.active_state}/{unit.sub_state}, {unit.restarts} restarts,"
+              f" active at {unit.active}s since boot")
     print(f"  failed units: {', '.join(timeline.failed) or 'none'}")
-    print(f"  pressure (avg10 %): " + ", ".join(f"{k} {v}" for k, v in pressure.items()))
+    print("  pressure (avg10 %): " + ", ".join(f"{k} {v}" for k, v in pressure.items()))
     print(f"  {len(pods)} pods: " + ", ".join(f"{n} {s}" for s, n in states.most_common()))
     for p in restarting:
         print(f"    {p.restarts:>4} restarts  {p.namespace}/{p.name}")

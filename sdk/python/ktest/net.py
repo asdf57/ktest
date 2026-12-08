@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ._json import JSON, Json, JSONInput, JSONValue, get_dict, get_int, get_list, get_str, has, loads, plain
+from ._json import JSON, Json, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._rpc import call
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 def _loads(text: str) -> list[Json]:
     """A JSON list of objects printed by ip/tc (empty output: none)."""
     return [Json(get_dict(item)) for item in get_list(loads(text or "[]"))]
+
 
 # Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
 REPLY_WAIT = 2
@@ -55,7 +56,12 @@ class Endpoint:
     """What Node and Pod share: a network namespace you can run commands in. Subclasses provide
     run(cmd) (runs in the namespace) and the two names below."""
 
-    def run(self, cmd: str, sudo: bool = True, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True,
+    def run(self,
+            cmd: str,
+            sudo: bool = True,
+            timeout: "Duration" = 60,
+            stdin: str | None = None,
+            check: bool = True,
             undo: str | None = None) -> "Result":
         raise NotImplementedError
 
@@ -75,15 +81,15 @@ class Endpoint:
         for link in _loads(self.run("ip -j -d addr show", timeout=30, check=False).stdout):
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
-            found.append(Interface(
-                name=link.str("ifname"),
-                kind=kind,
-                vlan_id=vlan_id,
-                mtu=link.int("mtu", default=0),
-                up="UP" in link.strs("flags"),
-                addresses=[a.str("local") for a in link.objs("addr_info")
-                           if a.str("scope", default="") != "host"],
-            ))
+            found.append(
+                Interface(
+                    name=link.str("ifname"),
+                    kind=kind,
+                    vlan_id=vlan_id,
+                    mtu=link.int("mtu", default=0),
+                    up="UP" in link.strs("flags"),
+                    addresses=[a.str("local") for a in link.objs("addr_info") if a.str("scope", default="") != "host"],
+                ))
         return found
 
     def address_of(self, ifname: str | None = None) -> str:
@@ -110,7 +116,8 @@ class Endpoint:
         qdiscs = _loads(self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False).stdout)
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
-            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30, check=False).stdout
+            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30,
+                           check=False).stdout
             filters[direction] = [e for e in _loads(out) if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
@@ -176,7 +183,7 @@ class Probe:
             result.source_address = routes[0].str("prefsrc", default="")
         watcher = None
         if self.target.endpoint is not None:
-            watcher = threading.Thread(target=result._watch_arrivals, daemon=True)
+            watcher = threading.Thread(target=result._watch_arrivals, daemon=True)  # pylint: disable=protected-access
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
         result.output = self.source.run(self._ping(None), timeout=self._count + REPLY_WAIT + 30, check=False).stdout
@@ -206,7 +213,7 @@ class Arrival:
 
 
 @dataclass
-class ProbeResult:
+class ProbeResult:  # pylint: disable=protected-access  # one unit with Probe
     """What a probe saw: replies and round trips at the source, the route it took out, and (when the target
     is an endpoint) the interfaces the echo requests arrived on at the far end."""
 
@@ -243,13 +250,14 @@ class ProbeResult:
             "out_interface": self.out_interface,
             "source_address": self.source_address,
             "arrived_on": [a.interface for a in self.arrivals],
-            "ping": [line for line in self.output.strip().splitlines()[-3:]],
+            "ping": [*self.output.strip().splitlines()[-3:]],
         }
         return evidence
 
     def expect_reachable(self) -> bool:
         """At least one echo came back."""
-        return _record(f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.host, self._evidence())
+        return _record(f"reachable: {self.probe.describe()}", self.received > 0, self.probe.source.host,
+                       self._evidence())
 
     def expect_unreachable(self) -> bool:
         """Nothing came back (for paths that must stay isolated, e.g. across VLANs)."""
@@ -261,13 +269,15 @@ class ProbeResult:
         loss = 100.0
         if self.sent:
             loss = 100.0 * (self.sent - self.received) / self.sent
-        return _record(f"loss under {below:g}%: {self.probe.describe()}", loss < below, self.probe.source.host,
-                       {**self._evidence(), "loss_percent": loss})
+        return _record(f"loss under {below:g}%: {self.probe.describe()}", loss < below, self.probe.source.host, {
+            **self._evidence(), "loss_percent": loss
+        })
 
     def expect_latency(self, max_below_ms: float) -> bool:
         """Every echo came back within `max_below_ms` milliseconds."""
         ok = self.rtt_max is not None and self.rtt_max < max_below_ms
-        return _record(f"latency under {max_below_ms:g} ms: {self.probe.describe()}", ok, self.probe.source.host, self._evidence())
+        return _record(f"latency under {max_below_ms:g} ms: {self.probe.describe()}", ok, self.probe.source.host,
+                       self._evidence())
 
     def expect_path(self, out: str | None = None, source: str | None = None, arrives_on: str | None = None) -> bool:
         """The probe left through interface `out` with source address `source` (the source's route), and its
@@ -289,13 +299,18 @@ class ProbeResult:
         fits = self._resend(mtu)
         too_big = self._resend(mtu + 1)
         ok = fits.received > 0 and too_big.received == 0
-        evidence = {"probe": self.probe.describe(), f"{mtu} bytes received": fits.received,
-                    f"{mtu + 1} bytes received": too_big.received}
+        evidence = {
+            "probe": self.probe.describe(),
+            f"{mtu} bytes received": fits.received,
+            f"{mtu + 1} bytes received": too_big.received
+        }
         return _record(f"path MTU {mtu}: {self.probe.describe()}", ok, self.probe.source.host, evidence)
 
     def _resend(self, size: int) -> "ProbeResult":
         again = ProbeResult(self.probe)
-        again.output = self.probe.source.run(self.probe._ping(size), timeout=self.probe._count + REPLY_WAIT + 30, check=False).stdout
+        again.output = self.probe.source.run(self.probe._ping(size),
+                                             timeout=self.probe._count + REPLY_WAIT + 30,
+                                             check=False).stdout
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
         return again
 
@@ -327,7 +342,8 @@ class TcState:
     filters: dict[str, list[Json]]  # "ingress" / "egress" -> filter entries with options
 
     def find(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> list[Json]:
-        """The filters in `direction` of this kind whose options contain `match` (e.g. {"keys": {"ip_proto": "icmp"}})."""
+        """The filters in `direction` of this kind whose options contain `match`
+        (e.g. {"keys": {"ip_proto": "icmp"}})."""
         found: list[Json] = []
         for entry in self.filters.get(direction, []):
             if kind is not None and entry.get("kind") != kind:
@@ -342,7 +358,11 @@ class TcState:
         return _record(f"tc qdisc {kind} on {self.endpoint.label} {self.dev}", kind in kinds, self.endpoint.host,
                        {"qdiscs": kinds})
 
-    def expect_filter(self, direction: str, kind: str, match: Mapping[str, JSONInput] | None = None, offloaded: bool | None = None) -> bool:
+    def expect_filter(self,
+                      direction: str,
+                      kind: str,
+                      match: Mapping[str, JSONInput] | None = None,
+                      offloaded: bool | None = None) -> bool:
         """A filter of this kind in `direction` whose options contain `match`. With offloaded=True it must be in
         hardware (in_hw); with offloaded=False it must not be."""
         found = self.find(direction, kind, match)
@@ -371,4 +391,3 @@ def pod_netns_command(pod_uid: str, cmd: str) -> str:
     sandbox = f"$(crictl pods -q --label io.kubernetes.pod.uid={shlex.quote(pod_uid)} --state ready | head -1)"
     pid = f"$(crictl inspectp -o go-template --template '{{{{.info.pid}}}}' {sandbox})"
     return f"nsenter -t {pid} -n -- sh -c {shlex.quote(cmd)}"
-

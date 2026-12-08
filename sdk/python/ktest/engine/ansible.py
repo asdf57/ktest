@@ -16,6 +16,7 @@ class AnsibleError(Exception):
 
 
 class Runner:
+
     def __init__(self, cfg: AnsibleCfg, out: Callable[[str], None]) -> None:
         self.cfg = cfg
         self.out = out
@@ -31,7 +32,8 @@ class Runner:
             return play
         return os.path.join(self.cfg.project_dir, play)
 
-    def play(self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None, env: dict[str, str] | None) -> None:
+    def play(self, ctx: Context, play: str, limit: str, vars_: dict[str, Any] | None,
+             env: dict[str, str] | None) -> None:
         """One play limited to limit, extra vars as JSON; every output line goes to the run log."""
         args = [self.resolve(play)]
         if self.cfg.inventory:
@@ -54,7 +56,11 @@ class Runner:
             del tail[:-20]
 
         try:
-            done = run_command(ctx, [self.cfg.playbook, *args], cwd=self.cfg.project_dir or None, env=environ, on_line=line, merge_stderr=True)
+            done = run_command(ctx, [self.cfg.playbook, *args],
+                               cwd=self.cfg.project_dir or None,
+                               env=environ,
+                               on_line=line,
+                               merge_stderr=True)
         except FileNotFoundError as e:
             raise AnsibleError(f"running {self.cfg.playbook}: {e}") from None
         if done.rc != 0:
@@ -75,7 +81,8 @@ class Runner:
         if "/" in self.cfg.playbook:  # it sits next to ansible-playbook
             binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)
         try:
-            done = run_command(ctx, [binary, "-i", self.cfg.inventory, "--list", *extra], cwd=self.cfg.project_dir or None)
+            done = run_command(ctx, [binary, "-i", self.cfg.inventory, "--list", *extra],
+                               cwd=self.cfg.project_dir or None)
         except FileNotFoundError:
             raise AnsibleError(f"{binary} not found") from None
         if done.rc != 0:

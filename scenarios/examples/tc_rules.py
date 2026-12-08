@@ -16,27 +16,25 @@ from ktest import Test, param, scenario
 
 ICMP = {"keys": {"ip_proto": "icmp"}}
 PINGS = 5
-    
 
-@scenario(
-    params={
-        "node": param(str, doc="the node to put the rule on"),
-        "dev": param(str, "eth0", doc="the interface to put the rule on"),
-        "offloaded": param(bool, False, doc="expect the filter in hardware (in_hw), not software"),
-    },
-)
+
+@scenario(params={
+    "node": param(str, doc="the node to put the rule on"),
+    "dev": param(str, "eth0", doc="the interface to put the rule on"),
+    "offloaded": param(bool, False, doc="expect the filter in hardware (in_hw), not software"),
+}, )
 def tc_rules(t: Test, node: str, dev: str, offloaded: bool) -> None:
     target = t.node(node)
     sender = t.nodes.others(target)[0]
 
     with t.step("install the rule", node=target):
         target.run(f"tc qdisc add dev {dev} clsact",
-                  undo=f"! tc qdisc show dev {dev} | grep -q clsact || tc qdisc del dev {dev} clsact")
+                   undo=f"! tc qdisc show dev {dev} | grep -q clsact || tc qdisc del dev {dev} clsact")
         skip = "skip_sw"
         if not offloaded:
             skip = "skip_hw"
-        added = target.run(f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass",
-                          check=False)
+        added = target.run(
+            f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass", check=False)
         # A kernel or NIC that cannot do the requested mode rejects the rule here (e.g. skip_sw without offload).
         if not t.check("the kernel accepted the filter", added.ok, node=target, evidence=added):
             return
@@ -50,5 +48,10 @@ def tc_rules(t: Test, node: str, dev: str, offloaded: bool) -> None:
         before = target.tc(dev).packets("ingress", kind="flower", match=ICMP)
         sender.probe(target).count(PINGS).run().expect_reachable()
         after = target.tc(dev).packets("ingress", kind="flower", match=ICMP)
-        t.check(f"the filter counted the {PINGS} pings", after - before >= PINGS, node=target,
-                evidence={"packets_before": before, "packets_after": after})
+        t.check(f"the filter counted the {PINGS} pings",
+                after - before >= PINGS,
+                node=target,
+                evidence={
+                    "packets_before": before,
+                    "packets_after": after
+                })

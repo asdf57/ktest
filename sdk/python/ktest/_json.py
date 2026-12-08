@@ -11,14 +11,16 @@ a default, a missing key gives the default instead (a value of the wrong type st
 import builtins
 import json
 from collections.abc import Mapping, Sequence
-from typing import overload
+from typing import TypeAlias, TypeVar, overload
+
+D = TypeVar("D")
 
 # What ktest gives back: plain JSON. What it takes: anything JSON-shaped (Mapping/Sequence are
 # covariant, so a dict[str, dict[str, str]] is accepted where JSON is expected).
-type JSONValue = None | bool | int | float | str | list[JSONValue] | dict[str, JSONValue]
-type JSON = dict[str, JSONValue]
-type JSONInput = None | bool | int | float | str | Sequence[JSONInput] | Mapping[str, JSONInput]
-type Key = str | int
+JSONValue: TypeAlias = None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
+JSON: TypeAlias = dict[str, JSONValue]
+JSONInput: TypeAlias = None | bool | int | float | str | Sequence["JSONInput"] | Mapping[str, "JSONInput"]
+Key: TypeAlias = str | int
 
 
 class JSONError(LookupError):
@@ -51,7 +53,7 @@ def plain(value: JSONInput) -> JSONValue:
     """JSON-shaped input as plain JSON: mappings as dicts, sequences (not strings) as lists."""
     if isinstance(value, Mapping):
         return {str(k): plain(v) for k, v in value.items()}
-    if isinstance(value, (str, bytes)) or value is None or isinstance(value, (bool, int, float)):
+    if value is None or isinstance(value, (str, bytes, bool, int, float)):
         return value if not isinstance(value, bytes) else value.decode()
     return [plain(v) for v in value]
 
@@ -116,9 +118,15 @@ def _wrong(path: tuple[Key, ...], want: str, found: JSONValue) -> JSONError:
 
 
 @overload
-def get_str(value: JSONValue, *path: Key) -> str: ...
+def get_str(value: JSONValue, *path: Key) -> str:
+    ...
+
+
 @overload
-def get_str[D](value: JSONValue, *path: Key, default: D) -> str | D: ...
+def get_str(value: JSONValue, *path: Key, default: D) -> str | D:
+    ...
+
+
 def get_str(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
     found = _found(value, path, default)
     if isinstance(found, _Missing):
@@ -129,9 +137,15 @@ def get_str(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
 
 
 @overload
-def get_int(value: JSONValue, *path: Key) -> int: ...
+def get_int(value: JSONValue, *path: Key) -> int:
+    ...
+
+
 @overload
-def get_int[D](value: JSONValue, *path: Key, default: D) -> int | D: ...
+def get_int(value: JSONValue, *path: Key, default: D) -> int | D:
+    ...
+
+
 def get_int(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
     """An integer (a float with an integral value counts, as JSON does not tell them apart)."""
     found = _found(value, path, default)
@@ -145,9 +159,15 @@ def get_int(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
 
 
 @overload
-def get_float(value: JSONValue, *path: Key) -> float: ...
+def get_float(value: JSONValue, *path: Key) -> float:
+    ...
+
+
 @overload
-def get_float[D](value: JSONValue, *path: Key, default: D) -> float | D: ...
+def get_float(value: JSONValue, *path: Key, default: D) -> float | D:
+    ...
+
+
 def get_float(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
     found = _found(value, path, default)
     if isinstance(found, _Missing):
@@ -158,9 +178,15 @@ def get_float(value: JSONValue, *path: Key, default: object = _MISSING) -> objec
 
 
 @overload
-def get_bool(value: JSONValue, *path: Key) -> bool: ...
+def get_bool(value: JSONValue, *path: Key) -> bool:
+    ...
+
+
 @overload
-def get_bool[D](value: JSONValue, *path: Key, default: D) -> bool | D: ...
+def get_bool(value: JSONValue, *path: Key, default: D) -> bool | D:
+    ...
+
+
 def get_bool(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
     found = _found(value, path, default)
     if isinstance(found, _Missing):
@@ -171,9 +197,15 @@ def get_bool(value: JSONValue, *path: Key, default: object = _MISSING) -> object
 
 
 @overload
-def get_list(value: JSONValue, *path: Key) -> list[JSONValue]: ...
+def get_list(value: JSONValue, *path: Key) -> list[JSONValue]:
+    ...
+
+
 @overload
-def get_list[D](value: JSONValue, *path: Key, default: D) -> list[JSONValue] | D: ...
+def get_list(value: JSONValue, *path: Key, default: D) -> list[JSONValue] | D:
+    ...
+
+
 def get_list(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
     """A list; null counts as missing (Kubernetes omits empty lists either way)."""
     found = _found(value, path, default)
@@ -185,9 +217,15 @@ def get_list(value: JSONValue, *path: Key, default: object = _MISSING) -> object
 
 
 @overload
-def get_dict(value: JSONValue, *path: Key) -> JSON: ...
+def get_dict(value: JSONValue, *path: Key) -> JSON:
+    ...
+
+
 @overload
-def get_dict[D](value: JSONValue, *path: Key, default: D) -> JSON | D: ...
+def get_dict(value: JSONValue, *path: Key, default: D) -> JSON | D:
+    ...
+
+
 def get_dict(value: JSONValue, *path: Key, default: object = _MISSING) -> object:
     """An object; null counts as missing."""
     found = _found(value, path, default)
@@ -209,37 +247,57 @@ class Json(dict[str, JSONValue]):
     naming it unless a default is given; a value of another type always raises."""
 
     @overload
-    def str(self, *path: Key) -> builtins.str: ...
+    def str(self, *path: Key) -> builtins.str:
+        ...
+
     @overload
-    def str[D](self, *path: Key, default: D) -> builtins.str | D: ...
+    def str(self, *path: Key, default: D) -> builtins.str | D:
+        ...
+
     def str(self, *path: Key, default: object = _MISSING) -> object:
         return get_str(self, *path, default=default)
 
     @overload
-    def int(self, *path: Key) -> builtins.int: ...
+    def int(self, *path: Key) -> builtins.int:
+        ...
+
     @overload
-    def int[D](self, *path: Key, default: D) -> builtins.int | D: ...
+    def int(self, *path: Key, default: D) -> builtins.int | D:
+        ...
+
     def int(self, *path: Key, default: object = _MISSING) -> object:
         return get_int(self, *path, default=default)
 
     @overload
-    def float(self, *path: Key) -> builtins.float: ...
+    def float(self, *path: Key) -> builtins.float:
+        ...
+
     @overload
-    def float[D](self, *path: Key, default: D) -> builtins.float | D: ...
+    def float(self, *path: Key, default: D) -> builtins.float | D:
+        ...
+
     def float(self, *path: Key, default: object = _MISSING) -> object:
         return get_float(self, *path, default=default)
 
     @overload
-    def bool(self, *path: Key) -> builtins.bool: ...
+    def bool(self, *path: Key) -> builtins.bool:
+        ...
+
     @overload
-    def bool[D](self, *path: Key, default: D) -> builtins.bool | D: ...
+    def bool(self, *path: Key, default: D) -> builtins.bool | D:
+        ...
+
     def bool(self, *path: Key, default: object = _MISSING) -> object:
         return get_bool(self, *path, default=default)
 
     @overload
-    def list(self, *path: Key) -> builtins.list[JSONValue]: ...
+    def list(self, *path: Key) -> builtins.list[JSONValue]:
+        ...
+
     @overload
-    def list[D](self, *path: Key, default: D) -> builtins.list[JSONValue] | D: ...
+    def list(self, *path: Key, default: D) -> builtins.list[JSONValue] | D:
+        ...
+
     def list(self, *path: Key, default: object = _MISSING) -> object:
         """A list of any JSON values (for a list of objects, objs())."""
         return get_list(self, *path, default=default)

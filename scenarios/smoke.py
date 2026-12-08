@@ -30,10 +30,17 @@ def smoke(t: Test) -> None:
         t.k8s.apply({
             "apiVersion": "v1",
             "kind": "ConfigMap",
-            "metadata": {"name": "ktest-smoke", "namespace": namespace},
-            "data": {"hello": "world"},
+            "metadata": {
+                "name": "ktest-smoke",
+                "namespace": namespace
+            },
+            "data": {
+                "hello": "world"
+            },
         })
         configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=namespace) or Json()
-        t.check("ConfigMap readable after apply", configmap.str("data", "hello", default="") == "world", evidence=configmap)
+        t.check("ConfigMap readable after apply",
+                configmap.str("data", "hello", default="") == "world",
+                evidence=configmap)
         labels = configmap.obj("metadata", "labels")
         t.check("object labelled with the run", labels.get("ktest.io/run") == t.run_label, evidence=labels)

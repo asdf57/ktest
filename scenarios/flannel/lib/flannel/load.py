@@ -11,7 +11,9 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
     if not host_network:
         container["ports"] = ports
     spec: JSON = {
-        "nodeSelector": {"kubernetes.io/hostname": node},
+        "nodeSelector": {
+            "kubernetes.io/hostname": node
+        },
         "terminationGracePeriodSeconds": 1,
         # Thousands of Services in this namespace would otherwise inject env vars (E2BIG).
         "enableServiceLinks": False,
@@ -25,12 +27,31 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
 def _deployment(name: str, spec: JSON, replicas: int = 1, recreate: bool = True) -> JSON:
     dep_spec: JSON = {
         "replicas": replicas,
-        "selector": {"matchLabels": {"app": name}},
-        "template": {"metadata": {"labels": {"app": name}}, "spec": spec},
+        "selector": {
+            "matchLabels": {
+                "app": name
+            }
+        },
+        "template": {
+            "metadata": {
+                "labels": {
+                    "app": name
+                }
+            },
+            "spec": spec
+        },
     }
     if recreate:
         dep_spec["strategy"] = {"type": "Recreate"}
-    return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": name, "namespace": NS}, "spec": dep_spec}
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+            "name": name,
+            "namespace": NS
+        },
+        "spec": dep_spec
+    }
 
 
 def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) -> list[JSON]:
@@ -38,7 +59,13 @@ def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) 
     `hostport_deployments` get 4 unique hostPorts (portmap work on every CNI
     ADD/DEL), plus a hostNetwork control Deployment that bypasses CNI."""
     objs: list[JSON] = [
-        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NS}},
+        {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": NS
+            }
+        },
         # gen-load.sh gives only the work Deployments strategy Recreate.
         _deployment("hostnet-control", _pod_spec(node, [], host_network=True), replicas=3, recreate=False),
     ]
@@ -47,10 +74,22 @@ def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) 
         ports: list[JSONValue]
         if i <= hostport_deployments:
             ports = [
-                {"containerPort": 8080, "hostPort": base},
-                {"containerPort": 8443, "hostPort": base + 1},
-                {"containerPort": 9080, "hostPort": base + 2},
-                {"containerPort": 9090, "hostPort": base + 3},
+                {
+                    "containerPort": 8080,
+                    "hostPort": base
+                },
+                {
+                    "containerPort": 8443,
+                    "hostPort": base + 1
+                },
+                {
+                    "containerPort": 9080,
+                    "hostPort": base + 2
+                },
+                {
+                    "containerPort": 9090,
+                    "hostPort": base + 3
+                },
             ]
         else:
             ports = [{"containerPort": 8080}]
@@ -63,16 +102,40 @@ def hostport_daemonset(node: str) -> JSON:
     return {
         "apiVersion": "apps/v1",
         "kind": "DaemonSet",
-        "metadata": {"name": "hostport-ds", "namespace": NS},
+        "metadata": {
+            "name": "hostport-ds",
+            "namespace": NS
+        },
         "spec": {
-            "selector": {"matchLabels": {"app": "hostport-ds"}},
+            "selector": {
+                "matchLabels": {
+                    "app": "hostport-ds"
+                }
+            },
             "template": {
-                "metadata": {"labels": {"app": "hostport-ds"}},
-                "spec": _pod_spec(node, [
-                    {"containerPort": 8080, "hostPort": 21000},
-                    {"containerPort": 8443, "hostPort": 21001},
-                    {"containerPort": 9080, "hostPort": 21002},
-                    {"containerPort": 9090, "hostPort": 21003},
+                "metadata": {
+                    "labels": {
+                        "app": "hostport-ds"
+                    }
+                },
+                "spec":
+                _pod_spec(node, [
+                    {
+                        "containerPort": 8080,
+                        "hostPort": 21000
+                    },
+                    {
+                        "containerPort": 8443,
+                        "hostPort": 21001
+                    },
+                    {
+                        "containerPort": 9080,
+                        "hostPort": 21002
+                    },
+                    {
+                        "containerPort": 9090,
+                        "hostPort": 21003
+                    },
                 ]),
             },
         },

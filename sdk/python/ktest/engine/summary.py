@@ -3,9 +3,9 @@ stay in the run dir; summaries go to the scenario."""
 
 import json
 import math
-from typing import Any, TypeGuard
+from typing import Any, TypeAlias, TypeGuard
 
-type Record = dict[str, Any]
+Record: TypeAlias = dict[str, Any]
 
 
 def summarize(sampler: str, data: bytes) -> dict[str, Any]:
@@ -48,7 +48,6 @@ def _parse(data: bytes) -> list[Record]:
     return out
 
 
-
 def _window(records: list[Record]) -> dict[str, Any] | None:
     if not records:
         return None
@@ -71,15 +70,19 @@ def _lock(records: list[Record]) -> dict[str, Any]:
         d = at - current["start"]
         if d > longest_seconds:
             longest_seconds = d
-            longest = {"comm": current["comm"], "cmd": current["cmd"], "seconds": round(d, 3), "at": round(current["start"], 3)}
+            longest = {
+                "comm": current["comm"],
+                "cmd": current["cmd"],
+                "seconds": round(d, 3),
+                "at": round(current["start"], 3)
+            }
         current = None
 
     for i, r in enumerate(records):
         nxt = _num(records[i + 1], "t") if i + 1 < len(records) else _num(r, "t")
         span = nxt - _num(r, "t")
         waiters = _num(r, "waiters")
-        if waiters > max_waiters:
-            max_waiters = waiters
+        max_waiters = max(max_waiters, waiters)
         if waiters > 0:
             waiting += span
         counts = r.get("waiting")
@@ -104,7 +107,10 @@ def _lock(records: list[Record]) -> dict[str, Any]:
         "records": len(records),
         "window": _window(records),
         "held_seconds": round(held, 3),
-        "held_by_comm": {k: round(v, 3) for k, v in by_comm.items()},
+        "held_by_comm": {
+            k: round(v, 3)
+            for k, v in by_comm.items()
+        },
         "waiting_seconds": round(waiting, 3),
         "max_waiters": max_waiters,
         "max_waiters_by_comm": waiters_by_comm,
@@ -120,7 +126,13 @@ def _stats(values: list[float]) -> dict[str, Any]:
     def pct(p: float) -> float:
         return round(values[math.ceil(p * len(values)) - 1], 3)
 
-    return {"count": len(values), "total": round(sum(values), 3), "p50": pct(0.5), "p90": pct(0.9), "max": round(values[-1], 3)}
+    return {
+        "count": len(values),
+        "total": round(sum(values), 3),
+        "p50": pct(0.5),
+        "p90": pct(0.9),
+        "max": round(values[-1], 3)
+    }
 
 
 def _exec(records: list[Record]) -> dict[str, Any]:
@@ -158,8 +170,14 @@ def _exec(records: list[Record]) -> dict[str, Any]:
         "method": method,
         "lost_events": lost,
         "processes": len(traced),
-        "by_program": {k: _stats(v) for k, v in by_program.items()},
-        "by_cni_command": {k: _stats(v) for k, v in by_cni.items()},
+        "by_program": {
+            k: _stats(v)
+            for k, v in by_program.items()
+        },
+        "by_cni_command": {
+            k: _stats(v)
+            for k, v in by_cni.items()
+        },
         "max_concurrent": max_concurrent,
         "longest": longest,
     }

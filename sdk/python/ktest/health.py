@@ -27,12 +27,13 @@ Findings land in verdicts.json; a sweep stops while one is not fixed.
 import traceback
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from typing import TypeAlias
 
 from ._api import Test
 from ._rpc import call
 
-type Check = Callable[[Test], str | None]
-type Fix = Callable[[Test, str], None]
+Check: TypeAlias = Callable[[Test], str | None]
+Fix: TypeAlias = Callable[[Test, str], None]
 
 
 @dataclass(frozen=True)
@@ -110,4 +111,3 @@ def ensure_healthy(t: Test, phase: str) -> list[Finding]:
     if findings:
         call("health.report", phase=phase, findings=[asdict(f) for f in findings])
     return findings
-

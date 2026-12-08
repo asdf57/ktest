@@ -1,3 +1,4 @@
+# pylint: disable=protected-access  # the tests reset the recipe registry
 import unittest
 from typing import override
 
@@ -7,6 +8,7 @@ from ktest import Test, health
 
 
 class EnsureHealthyTest(SDKTestCase):
+
     @override
     def setUp(self) -> None:
         super().setUp()
@@ -20,7 +22,7 @@ class EnsureHealthyTest(SDKTestCase):
     def test_fixed_only_when_the_check_is_clean_again(self) -> None:
         state = {"broken": True}
 
-        def fix(t: Test, problem: str) -> None:
+        def fix(_t: Test, _problem: str) -> None:
             state["broken"] = False
 
         health.register(health.Recipe("fixable", lambda t: "broken" if state["broken"] else None, fix))
@@ -32,6 +34,7 @@ class EnsureHealthyTest(SDKTestCase):
         self.assertEqual(self.reports(), ["before"])
 
     def test_fix_error_and_check_exception(self) -> None:
+
         def boom(t: Test, problem: str) -> None:
             raise RuntimeError("cannot")
 

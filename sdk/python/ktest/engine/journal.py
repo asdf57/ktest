@@ -5,7 +5,7 @@ import json
 import os
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeAlias
 
 from .proc import Context
 from .results import timestamp
@@ -16,7 +16,7 @@ FAILED = "failed"
 RELEASED = "released"
 
 # One undo action: exactly one of k8s_delete, k8s_patch, ansible, exec (as in undo.jsonl).
-type UndoAction = dict[str, Any]
+UndoAction: TypeAlias = dict[str, Any]
 
 
 class JournalError(Exception):
@@ -24,6 +24,7 @@ class JournalError(Exception):
 
 
 class Entry:
+
     def __init__(self, id_: int, desc: str, action: UndoAction | None, state: str, error: str = "") -> None:
         self.id = id_
         self.desc = desc
@@ -56,6 +57,7 @@ def exec_(node: str, cmd: str, sudo: bool) -> UndoAction:
 
 
 class Journal:
+
     def __init__(self, path: str) -> None:
         self.path = path
         self._lock = threading.Lock()
@@ -76,7 +78,8 @@ class Journal:
             id_ = int(raw.get("id") or 0)
             cur = self._entries.get(id_)
             if cur is None:
-                self._entries[id_] = Entry(id_, str(raw.get("desc") or ""), raw.get("action"), str(raw.get("state") or ""), str(raw.get("error") or ""))
+                self._entries[id_] = Entry(id_, str(raw.get("desc") or ""), raw.get("action"),
+                                           str(raw.get("state") or ""), str(raw.get("error") or ""))
             else:
                 cur.state = str(raw.get("state") or "")
                 cur.error = str(raw.get("error") or "")

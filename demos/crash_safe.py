@@ -17,9 +17,9 @@ SYSCTL_FILE = "/proc/sys/" + SYSCTL.replace(".", "/")
 FILE = "/etc/ktest-demo-marker"
 
 
-def state(api: KtestClient) -> tuple[str, bool]:
-    node = api.node(NODE)
-    return (node.file(SYSCTL_FILE) or "").strip(), node.has_file(FILE)
+def state(session: KtestClient) -> tuple[str, bool]:
+    target = session.node(NODE)
+    return (target.file(SYSCTL_FILE) or "").strip(), target.has_file(FILE)
 
 
 class SimulatedCrash(Exception):
@@ -43,5 +43,10 @@ except SimulatedCrash as e:
 with KtestClient(config()) as api:
     after = state(api)
     print(f"{NODE} after: {SYSCTL}={after[0]}, {FILE} exists={after[1]}")
-    api.check("the crash left nothing behind", after == original, node=NODE,
-              evidence={"before": list(original), "after": list(after)})
+    api.check("the crash left nothing behind",
+              after == original,
+              node=NODE,
+              evidence={
+                  "before": list(original),
+                  "after": list(after)
+              })

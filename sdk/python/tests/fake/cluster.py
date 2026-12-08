@@ -19,12 +19,32 @@ from ktest._json import get_dict, get_str, loads
 
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
-
-RESOURCES = {"kind": "APIResourceList", "groupVersion": "v1", "resources": [
-    {"name": "nodes", "kind": "Node", "namespaced": False, "verbs": ["list"]},
-    {"name": "pods", "kind": "Pod", "namespaced": True, "verbs": ["list"]},
-    {"name": "events", "kind": "Event", "namespaced": True, "verbs": ["list"]},
-]}
+RESOURCES = {
+    "kind":
+    "APIResourceList",
+    "groupVersion":
+    "v1",
+    "resources": [
+        {
+            "name": "nodes",
+            "kind": "Node",
+            "namespaced": False,
+            "verbs": ["list"]
+        },
+        {
+            "name": "pods",
+            "kind": "Pod",
+            "namespaced": True,
+            "verbs": ["list"]
+        },
+        {
+            "name": "events",
+            "kind": "Event",
+            "namespaced": True,
+            "verbs": ["list"]
+        },
+    ]
+}
 
 
 class _API(http.server.BaseHTTPRequestHandler):
@@ -73,12 +93,31 @@ class Cluster:
             (self.root / "nodes" / node).mkdir(parents=True)
             (self.root / "nodes" / node / "boot_id").write_text("boot-1\n")
         port = self.api.server_address[1]
-        (self.root / "kubeconfig").write_text(json.dumps({
-            "apiVersion": "v1", "kind": "Config", "current-context": "fake",
-            "clusters": [{"name": "fake", "cluster": {"server": f"http://127.0.0.1:{port}"}}],
-            "users": [{"name": "fake", "user": {"token": "x"}}],
-            "contexts": [{"name": "fake", "context": {"cluster": "fake", "user": "fake"}}],
-        }))
+        (self.root / "kubeconfig").write_text(
+            json.dumps({
+                "apiVersion": "v1",
+                "kind": "Config",
+                "current-context": "fake",
+                "clusters": [{
+                    "name": "fake",
+                    "cluster": {
+                        "server": f"http://127.0.0.1:{port}"
+                    }
+                }],
+                "users": [{
+                    "name": "fake",
+                    "user": {
+                        "token": "x"
+                    }
+                }],
+                "contexts": [{
+                    "name": "fake",
+                    "context": {
+                        "cluster": "fake",
+                        "user": "fake"
+                    }
+                }],
+            }))
         site = "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
         (self.root / "site.yaml").write_text(site)
 
@@ -102,6 +141,15 @@ class Cluster:
         path = self.root / "scenario.py"
         path.write_text(scenario)
         env = dict(os.environ, **self.env())
-        done = subprocess.run([sys.executable, "-m", "ktest.engine", "run", str(path), "--site", str(self.root / "site.yaml"), "--yes", *flags],
-                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=120, check=False)
+        done = subprocess.run([
+            sys.executable, "-m", "ktest.engine", "run",
+            str(path), "--site",
+            str(self.root / "site.yaml"), "--yes", *flags
+        ],
+                              capture_output=True,
+                              text=True,
+                              env=env,
+                              stdin=subprocess.DEVNULL,
+                              timeout=120,
+                              check=False)
         return Run(done.returncode, done.stdout + done.stderr, (self.root / "runs" / "latest").resolve())

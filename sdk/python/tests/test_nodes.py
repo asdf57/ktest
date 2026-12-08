@@ -10,22 +10,64 @@ from _fake import SDKTestCase
 from ktest import CommandFailed, KtestError, Node
 
 NODES = [
-    {"name": "cp1", "address": "10.0.0.1", "in_cluster": True},
-    {"name": "w1", "address": "10.0.0.3", "in_cluster": True},
-    {"name": "cp2", "address": "10.0.0.2", "in_cluster": True},
-    {"name": "extra", "address": "10.0.0.9", "in_cluster": False},  # not in the inventory
+    {
+        "name": "cp1",
+        "address": "10.0.0.1",
+        "in_cluster": True
+    },
+    {
+        "name": "w1",
+        "address": "10.0.0.3",
+        "in_cluster": True
+    },
+    {
+        "name": "cp2",
+        "address": "10.0.0.2",
+        "in_cluster": True
+    },
+    {
+        "name": "extra",
+        "address": "10.0.0.9",
+        "in_cluster": False
+    },  # not in the inventory
 ]
 INVENTORY = {
     "hosts": {
-        "cp1": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443}},
-        "cp2": {"groups": ["k8s", "k8s_coordinators"], "hostvars": {"api_port": 6443, "etcd_member": True}},
-        "w1": {"groups": ["k8s", "k8s_workers"], "hostvars": {}},
+        "cp1": {
+            "groups": ["k8s", "k8s_coordinators"],
+            "hostvars": {
+                "api_port": 6443
+            }
+        },
+        "cp2": {
+            "groups": ["k8s", "k8s_coordinators"],
+            "hostvars": {
+                "api_port": 6443,
+                "etcd_member": True
+            }
+        },
+        "w1": {
+            "groups": ["k8s", "k8s_workers"],
+            "hostvars": {}
+        },
     },
-    "groups": {"all": {"site_name": "lab"}, "k8s": {"k8s_version": "1.31"}, "k8s_coordinators": {"api_port": 6443}, "k8s_workers": {}},
+    "groups": {
+        "all": {
+            "site_name": "lab"
+        },
+        "k8s": {
+            "k8s_version": "1.31"
+        },
+        "k8s_coordinators": {
+            "api_port": 6443
+        },
+        "k8s_workers": {}
+    },
 }
 
 
 class NodesTest(SDKTestCase):
+
     @override
     def setUp(self) -> None:
         super().setUp()
@@ -56,7 +98,7 @@ class NodesTest(SDKTestCase):
         extra = self.t.node("extra")
         self.assertEqual(extra.groups, [])
         with self.assertRaises(KeyError):
-            extra.hostvars
+            _ = extra.hostvars
 
     def test_run_is_concurrent_and_keeps_node_order(self) -> None:
         all_started = threading.Barrier(len(NODES), timeout=5)  # only passes if every node runs at once
@@ -90,13 +132,13 @@ class NodeCommandTest(SDKTestCase):
         super().setUp()
         self.answer("nodes.list", NODES)
 
-        def run(node: str, cmd: str, **_: object) -> dict[str, object]:
+        def run(cmd: str, **_: object) -> dict[str, object]:
             done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, check=False)
             return {"rc": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
 
         self.answer("node.exec", run)
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
-        pathlib.Path(self.dir, "hostname").write_text("w1\n")
+        pathlib.Path(self.dir, "hostname").write_text("w1\n", encoding="utf-8")
         pathlib.Path(self.dir, "empty").touch()
         self.node = self.t.node("w1")
 
