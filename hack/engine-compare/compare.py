@@ -61,9 +61,31 @@ CASES: dict[str, list[str] | list[list[str]]] = {
     "sweep": ["sweep", "../../scenarios/smoke.py", "cases/exit.py", "--repeat", "2"],
 }
 
+# The lab (hack/engine-compare/compare.py --lab, run inside the lab's runner container): the site's
+# copy with its own results dir; only beelink is rebooted. Numbers there differ from run to run, so
+# they are compared as N: the steps, checks, verdicts, events and files must match.
+LAB_SITE = "/work/ktest-site/site-compare.yaml"
+FLANNEL = sorted({line for line in open(os.path.join(ROOT, "scenarios/flannel/final_v14_sequence.txt")).read().split("\n")
+                  if line and not line.startswith("#") and "lab_steps" not in line})
+LAB_CASES: dict[str, list[str] | list[list[str]]] = {
+    "lab-smoke": ["run", "../../scenarios/smoke.py"],
+    "lab-doctor": ["doctor"],
+    "lab-health-dry": ["health", "--dry-run"],
+    "lab-flannel-dry": [["run", "../../" + f, "--dry-run"] for f in FLANNEL],
+    "lab-pod-connectivity": ["run", "../../scenarios/examples/pod_connectivity.py"],
+    "lab-observe-pods": ["run", "../../scenarios/examples/observe_pods.py", "--set", "node=zima", "--set", "pods=5"],
+    "lab-restart-kubelet": ["run", "../../scenarios/examples/restart_kubelet.py", "--set", "node=beelink"],
+    "lab-observe-reboot": ["run", "lab/observe_reboot.py", "--set", "node=beelink", "--yes"],
+}
+LOOSE = [
+    (re.compile(r"\b[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}\b"), "IPV6"),  # pods' link-local addresses (random MACs)
+    (re.compile(r"\b[0-9a-f]{8,}\b"), "H"),
+    (re.compile(r"\d+(\.\d+)?"), "N"),
+]
+
 SUBST = [
     (re.compile(r'"resourceVersion": "\d+"'), '"resourceVersion": "N"'),
-    (re.compile(r"\b\d{8}T\d{6}Z(-[a-z_]+)?-[0-9a-f]{4}\b"), lambda m: "RUN" + (m.group(1) or "")),
+    (re.compile(r"\b\d{8}T\d{6}Z(-[a-z0-9_]+)?-[0-9a-f]{4}\b"), lambda m: "RUN" + (m.group(1) or "")),
     (re.compile(r"sweep-\d{8}T\d{6}Z"), "sweep-STAMP"),
     (re.compile(r"\b(ktest-[a-z]+)-[0-9a-f]{4}\b"), r"\1-SUF"),
     (re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)"), "TS"),
@@ -77,9 +99,12 @@ SUBST = [
 
 
 def normalize(text: str) -> str:
-    for pattern, repl in SUBST:
+    for pattern, repl in SUBST + (LOOSE if LAB else []):
         text = pattern.sub(repl, text)  # type: ignore[arg-type]
     return text
+
+
+LAB = False
 
 
 def reset() -> None:
@@ -94,11 +119,15 @@ def reset() -> None:
 
 def run_case(engine: str, name: str, case: list[str] | list[list[str]]) -> str:
     """Run one case; its outputs go to out/<name>/<engine>/."""
-    reset()
+    if not LAB:
+        reset()
     dest = os.path.join(OUT, name, engine)
     shutil.rmtree(dest, ignore_errors=True)
     os.makedirs(dest)
-    env = dict(os.environ, KTEST_ENGINE=engine.rstrip("0123456789"), KTEST_SITE="site.yaml")  # go2: Go again
+    env = dict(os.environ, KTEST_ENGINE=engine.rstrip("0123456789"), KTEST_SITE=LAB_SITE if LAB else "site.yaml")  # go2: Go again
+    env.pop("KTEST_BIN", None)
+    if env["KTEST_ENGINE"] == "go" and shutil.which("go") is None:
+        env["KTEST_BIN"] = os.path.join(ROOT, ".cache", "ktest-dev")  # no toolchain: the binary deployed with the checkout
     state = os.path.join(dest, "node")
     os.makedirs(state)
     for f, v in (("boot_id", "boot-1"), ("count", "1")):
@@ -155,7 +184,8 @@ def snapshot(dest: str) -> dict[str, str]:
         for f in sorted(files):
             path = os.path.join(base, f)
             rel = normalize(os.path.relpath(path, dest))
-            if f in SKIP_CONTENT or "/series/" in path or "/node/" in path:
+            live = LAB and "/collect/" in path  # node state collected at the end: changes by itself
+            if f in SKIP_CONTENT or "/series/" in path or "/node/" in path or live:
                 out[rel] = "(present)"
                 continue
             try:
@@ -196,15 +226,21 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--a", default="go")
     ap.add_argument("--b", default="python")
+    ap.add_argument("--lab", action="store_true", help="the lab cases (inside the lab's runner container)")
     ap.add_argument("--diff-only", action="store_true", help="diff the last outputs again")
     ap.add_argument("cases", nargs="*")
     opts = ap.parse_args()
-    names = opts.cases or list(CASES)
+    global LAB, RUNS
+    LAB = opts.lab
+    cases = LAB_CASES if LAB else CASES
+    if LAB:
+        RUNS = os.path.join(os.path.dirname(LAB_SITE), "runs-compare")
+    names = opts.cases or list(cases)
     total = 0
     for name in names:
         if not opts.diff_only:
-            run_case(opts.a, name, CASES[name])
-            run_case(opts.b, name, CASES[name])
+            run_case(opts.a, name, cases[name])
+            run_case(opts.b, name, cases[name])
         n = diff(name, opts.a, opts.b)
         print(f"== {name}: {'same' if n == 0 else f'{n} files differ'}", flush=True)
         total += n
