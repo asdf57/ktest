@@ -11,7 +11,7 @@ import (
 func TestSDKMethodsRegistered(t *testing.T) {
 	methods := (&run{}).methods()
 	files, _ := filepath.Glob("../../sdk/python/ktest/*.py")
-	call := regexp.MustCompile(`call\(\s*"([a-z_.]+)"`)
+	call := regexp.MustCompile(`call(?:_obj)?\(\s*"([a-z_.]+)"`)
 	seen := 0
 	for _, f := range files {
 		data, err := os.ReadFile(f)

@@ -1,23 +1,24 @@
-"""Load objects of the Flannel lab (ports of gen-load.sh, gen-backend.sh,
-gen-svc.sh and hostport-ds.yaml). Everything lives in namespace reboot-load."""
+"""The lab's load objects on the node (ports of gen-load.sh and hostport-ds.yaml), in namespace reboot-load."""
 
-from ktest import JSON
+from ktest import JSON, JSONValue
 
 NS = "reboot-load"
 PAUSE = "registry.k8s.io/pause:3.10"
 
 
-def _pod_spec(node: str, ports: list[JSON], host_network: bool = False) -> JSON:
+def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> JSON:
+    container: JSON = {"name": "pause", "image": PAUSE, "resources": {"requests": {"cpu": "1m", "memory": "4Mi"}}}
+    if not host_network:
+        container["ports"] = ports
     spec: JSON = {
         "nodeSelector": {"kubernetes.io/hostname": node},
         "terminationGracePeriodSeconds": 1,
         # Thousands of Services in this namespace would otherwise inject env vars (E2BIG).
         "enableServiceLinks": False,
-        "containers": [{"name": "pause", "image": PAUSE, "resources": {"requests": {"cpu": "1m", "memory": "4Mi"}}, "ports": ports}],
+        "containers": [container],
     }
     if host_network:
         spec["hostNetwork"] = True
-        spec["containers"][0].pop("ports")
     return spec
 
 
@@ -43,6 +44,7 @@ def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80, 
     ]
     for i in range(1, deployments + 1):
         base = 20000 + i * 4
+        ports: list[JSONValue]
         if i <= hostport_deployments:
             ports = [
                 {"containerPort": 8080, "hostPort": base},
@@ -75,48 +77,3 @@ def hostport_daemonset(node: str) -> JSON:
             },
         },
     }
-
-
-def backends(node: str, count: int = 80, prefix: str = "backend") -> list[JSON]:
-    """gen-backend.sh: one pause pod per load-NN on another node, so every
-    Service keeps a ready endpoint while the rebooted node is down."""
-    objs: list[JSON] = []
-    for i in range(1, count + 1):
-        name = f"{prefix}-{i:02d}"
-        spec = _pod_spec(node, [{"containerPort": 8080}])
-        spec["tolerations"] = [
-            {"key": "node-role.kubernetes.io/master", "operator": "Exists", "effect": "NoSchedule"},
-            {"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"},
-        ]
-        objs.append({
-            "apiVersion": "apps/v1",
-            "kind": "Deployment",
-            "metadata": {"name": name, "namespace": NS, "labels": {"role": "backend"}},
-            "spec": {
-                "replicas": 1,
-                "selector": {"matchLabels": {"role": "backend", "backend": name}},
-                "template": {"metadata": {"labels": {"role": "backend", "backend": name, "app": f"load-{i:02d}"}}, "spec": spec},
-            },
-        })
-    return objs
-
-
-def services(first: int, last: int, apps: int = 80, prefix: str = "flood") -> list[JSON]:
-    """gen-svc.sh: Services with 4 ports each, selecting the load-NN pods round robin."""
-    return [
-        {
-            "apiVersion": "v1",
-            "kind": "Service",
-            "metadata": {"name": f"{prefix}-{i}", "namespace": NS},
-            "spec": {
-                "selector": {"app": f"load-{(i % apps) + 1:02d}"},
-                "ports": [
-                    {"name": "a", "port": 80, "targetPort": 8080},
-                    {"name": "b", "port": 443, "targetPort": 8443},
-                    {"name": "c", "port": 8080, "targetPort": 9080},
-                    {"name": "d", "port": 9090, "targetPort": 9090},
-                ],
-            },
-        }
-        for i in range(first, last + 1)
-    ]

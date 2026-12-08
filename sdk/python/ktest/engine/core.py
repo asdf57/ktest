@@ -64,8 +64,17 @@ def params_error(message: str) -> RPCError:
 interrupted = threading.Event()
 
 
-def version() -> str:
+def ktest_home() -> str:
+    """The ktest checkout: $KTEST_HOME (set by the ./ktest wrapper), else the one this engine is in."""
     home = os.environ.get("KTEST_HOME", "")
+    if home:
+        return home
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+    return here if os.path.exists(os.path.join(here, "VERSION")) else ""
+
+
+def version() -> str:
+    home = ktest_home()
     try:
         with open(os.path.join(home, "VERSION"), encoding="utf-8") as f:
             return f.read().strip() + "-dev"
@@ -471,6 +480,7 @@ class Run:
         self.observations: list[Observation] = []
         self.agent_undo: dict[str, bool] = {}
         self.collected = False
+        self.cwd = os.path.dirname(self.site.path)  # where local commands (t.shell) run
         self._inventory_once = threading.Lock()
         self._inventory: tuple[Struct | None, Exception | None] | None = None
 
@@ -1102,7 +1112,7 @@ class Run:
         environ = dict(os.environ)
         environ.update(env or {})
         on_line = self.log.prefixed("local| ") if stream else None
-        done = run_command(ctx, ["sh", "-c", cmd], cwd=os.path.dirname(self.site.path), env=environ, on_line=on_line)
+        done = run_command(ctx, ["sh", "-c", cmd], cwd=self.cwd, env=environ, on_line=on_line)
         rc = done.rc if done.rc >= 0 else -1
         return Struct(rc=rc, stdout=done.stdout.decode(errors="replace"), stderr=done.stderr.decode(errors="replace"), duration=done.duration)
 
@@ -1421,7 +1431,7 @@ def quote_all(args: list[str]) -> str:
 def agent_binary(arch: str) -> bytes:
     """ktest-agent for a node architecture: in $KTEST_HOME/.cache, or built there with Go."""
     name = "ktest-agent-linux-" + arch
-    home = os.environ.get("KTEST_HOME", "")
+    home = ktest_home()
     if home:
         for candidate in (name, f"ktest-agent-{version().removesuffix('-dev')}-linux-{arch}"):
             try:
@@ -1537,23 +1547,27 @@ class RPCServer:
                     return
 
     def _call(self, req: dict[str, Any]) -> tuple[Any, RPCError | None]:
-        method = str(req.get("method") or "")
-        h = self.methods.get(method)
-        if h is None:
-            return None, RPCError(CODE_METHOD, "unknown method " + method)
-        if self.ctx.err() is not None:
-            return None, RPCError(CODE_CANCELLED, "the run is being stopped")
-        try:
-            result = h(self.ctx, req.get("params") or {})
-        except RPCError as e:
-            return None, e
-        except Exception as e:
-            if self.ctx.err() is not None:
-                return None, RPCError(CODE_CANCELLED, f"the run is being stopped: {e}")
-            return None, RPCError(CODE_FAILED, str(e))
-        if result is None:
-            result = {}
-        return result, None
+        return dispatch(self.ctx, self.methods, str(req.get("method") or ""), req.get("params"))
+
+
+def dispatch(ctx: Context, methods: dict[str, Handler], method: str, params: Any) -> tuple[Any, RPCError | None]:
+    """One engine call: its result, or the error to answer with."""
+    h = methods.get(method)
+    if h is None:
+        return None, RPCError(CODE_METHOD, "unknown method " + method)
+    if ctx.err() is not None:
+        return None, RPCError(CODE_CANCELLED, "the run is being stopped")
+    try:
+        result = h(ctx, params or {})
+    except RPCError as e:
+        return None, e
+    except Exception as e:
+        if ctx.err() is not None:
+            return None, RPCError(CODE_CANCELLED, f"the run is being stopped: {e}")
+        return None, RPCError(CODE_FAILED, str(e))
+    if result is None:
+        result = {}
+    return result, None
 
 
 # --- entry points -----------------------------------------------------------------------------

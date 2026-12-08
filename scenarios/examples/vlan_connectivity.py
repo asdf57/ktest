@@ -14,6 +14,8 @@ then checks:
   both addresses are in the same subnet: the tag alone keeps them apart.
 """
 
+import dataclasses
+
 from ktest import Node, Test, param, scenario
 
 SAME_VLAN = 100
@@ -49,7 +51,7 @@ def vlan_connectivity(t: Test, parent: str) -> None:
             for name, vlan_id in wanted.items():
                 interface = found.get(name)
                 ok = interface is not None and interface.vlan_id == vlan_id and interface.up
-                t.check(f"{node.name}: {name} is VLAN {vlan_id} and up", ok, node=node, evidence=interface and interface.__dict__)
+                t.check(f"{node.name}: {name} is VLAN {vlan_id} and up", ok, node=node, evidence=dataclasses.asdict(interface) if interface else None)
 
     with t.step(f"same VLAN ({SAME_VLAN}) connects, both ways"):
         for source, destination, source_if, destination_if in ((a, b, same_a, same_b), (b, a, same_b, same_a)):

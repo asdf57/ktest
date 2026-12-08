@@ -18,18 +18,26 @@ import re
 import shlex
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING
 
+from ._json import JSON, Json, JSONInput, JSONValue, get_dict, get_int, get_list, get_str, has, loads, plain
 from ._rpc import call
 
-type JSON = dict[str, Any]
+if TYPE_CHECKING:
+    from ._api import Duration, Result
+
+
+def _loads(text: str) -> list[Json]:
+    """A JSON list of objects printed by ip/tc (empty output: none)."""
+    return [Json(get_dict(item)) for item in get_list(loads(text or "[]"))]
 
 # Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
 REPLY_WAIT = 2
 
 
-def _record(name: str, ok: object, node: str | None, evidence: Any) -> bool:
+def _record(name: str, ok: object, node: str | None, evidence: JSONInput) -> bool:
     call("check", name=name, ok=bool(ok), severity="fail", node=node, evidence=evidence)
     return bool(ok)
 
@@ -48,7 +56,7 @@ class Endpoint:
     """What Node and Pod share: a network namespace you can run commands in. Subclasses provide
     read(cmd) (runs in the namespace) and the two names below."""
 
-    def read(self, cmd: str, sudo: bool = True, timeout: float = 60) -> Any:
+    def read(self, cmd: str, sudo: bool = True, timeout: "Duration" = 60) -> "Result":
         raise NotImplementedError
 
     @property
@@ -63,21 +71,18 @@ class Endpoint:
 
     def interfaces(self) -> list[Interface]:
         """The namespace's interfaces (ip -j -d addr)."""
-        raw = json.loads(self.read("ip -j -d addr show", timeout=30).stdout or "[]")
-        found = []
-        for link in raw:
-            info = link.get("linkinfo") or {}
-            data = info.get("info_data") or {}
-            vlan_id = None
-            if info.get("info_kind") == "vlan":
-                vlan_id = data.get("id")
+        found: list[Interface] = []
+        for link in _loads(self.read("ip -j -d addr show", timeout=30).stdout):
+            kind = link.str("linkinfo", "info_kind", default="")
+            vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(Interface(
-                name=link["ifname"],
-                kind=info.get("info_kind", ""),
+                name=link.str("ifname"),
+                kind=kind,
                 vlan_id=vlan_id,
-                mtu=link.get("mtu", 0),
-                up="UP" in link.get("flags", []),
-                addresses=[a["local"] for a in link.get("addr_info", []) if a.get("scope") != "host"],
+                mtu=link.int("mtu", default=0),
+                up="UP" in link.strs("flags"),
+                addresses=[a.str("local") for a in link.objs("addr_info")
+                           if a.str("scope", default="") != "host"],
             ))
         return found
 
@@ -102,12 +107,11 @@ class Endpoint:
 
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
-        qdiscs = json.loads(self.read(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30).stdout or "[]")
-        filters: dict[str, list[JSON]] = {}
+        qdiscs = _loads(self.read(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30).stdout)
+        filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
             out = self.read(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30).stdout
-            entries = json.loads(out or "[]")
-            filters[direction] = [entry for entry in entries if "options" in entry]
+            filters[direction] = [e for e in _loads(out) if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
 
@@ -174,10 +178,10 @@ class Probe:
         route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
         if self._via:
             route_cmd += f" oif {shlex.quote(self._via)}"
-        routes = json.loads(self.source.read(route_cmd + " 2>/dev/null || echo []", timeout=30).stdout or "[]")
+        routes = _loads(self.source.read(route_cmd + " 2>/dev/null || echo []", timeout=30).stdout)
         if routes:
-            result.out_interface = routes[0].get("dev", "")
-            result.source_address = routes[0].get("prefsrc", "")
+            result.out_interface = routes[0].str("dev", default="")
+            result.source_address = routes[0].str("prefsrc", default="")
         watcher = None
         if self.target.endpoint is not None:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)
@@ -239,7 +243,7 @@ class ProbeResult:
                 self.arrivals.append(Arrival(found.group(1), found.group(2)))
 
     def _evidence(self) -> JSON:
-        return {
+        evidence: JSON = {
             "probe": self.probe.describe(),
             "sent": self.sent,
             "received": self.received,
@@ -247,8 +251,9 @@ class ProbeResult:
             "out_interface": self.out_interface,
             "source_address": self.source_address,
             "arrived_on": [a.interface for a in self.arrivals],
-            "ping": self.output.strip().splitlines()[-3:],
+            "ping": [line for line in self.output.strip().splitlines()[-3:]],
         }
+        return evidence
 
     def expect_reachable(self) -> bool:
         """At least one echo came back."""
@@ -303,23 +308,21 @@ class ProbeResult:
         return again
 
 
-def _matches(actual: Any, wanted: Any) -> bool:
+def _matches(actual: JSONValue, wanted: JSONInput) -> bool:
     """Every key of `wanted` is in `actual` with a matching value (recursively); other keys are ignored."""
-    if isinstance(wanted, dict):
+    if isinstance(wanted, Mapping):
         if not isinstance(actual, dict):
             return False
         return all(key in actual and _matches(actual[key], value) for key, value in wanted.items())
-    return bool(actual == wanted)
+    return actual == plain(wanted)
 
 
-def _offloaded(entry: JSON) -> bool:
+def _offloaded(entry: Json) -> bool:
     """The filter is in hardware: in_hw set (and in_hw_count above 0 where the kernel reports it)."""
-    options = entry.get("options", {})
-    if options.get("not_in_hw"):
+    options = entry.obj("options")
+    if options.get("not_in_hw") or not options.get("in_hw"):
         return False
-    if not options.get("in_hw"):
-        return False
-    return bool(options.get("in_hw_count", 1) > 0)
+    return options.int("in_hw_count", default=1) > 0
 
 
 @dataclass
@@ -328,26 +331,26 @@ class TcState:
 
     endpoint: Endpoint
     dev: str
-    qdiscs: list[JSON]
-    filters: dict[str, list[JSON]]  # "ingress" / "egress" -> filter entries with options
+    qdiscs: list[Json]
+    filters: dict[str, list[Json]]  # "ingress" / "egress" -> filter entries with options
 
-    def find(self, direction: str, kind: str | None = None, match: JSON | None = None) -> list[JSON]:
+    def find(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> list[Json]:
         """The filters in `direction` of this kind whose options contain `match` (e.g. {"keys": {"ip_proto": "icmp"}})."""
-        found = []
+        found: list[Json] = []
         for entry in self.filters.get(direction, []):
             if kind is not None and entry.get("kind") != kind:
                 continue
-            if match is not None and not _matches(entry.get("options", {}), match):
+            if match is not None and not _matches(entry.obj("options"), match):
                 continue
             found.append(entry)
         return found
 
     def expect_qdisc(self, kind: str) -> bool:
-        kinds = [q.get("kind") for q in self.qdiscs]
+        kinds = [q.str("kind", default="") for q in self.qdiscs]
         return _record(f"tc qdisc {kind} on {self.endpoint.label} {self.dev}", kind in kinds, self.endpoint.host,
                        {"qdiscs": kinds})
 
-    def expect_filter(self, direction: str, kind: str, match: JSON | None = None, offloaded: bool | None = None) -> bool:
+    def expect_filter(self, direction: str, kind: str, match: Mapping[str, JSONInput] | None = None, offloaded: bool | None = None) -> bool:
         """A filter of this kind in `direction` whose options contain `match`. With offloaded=True it must be in
         hardware (in_hw); with offloaded=False it must not be."""
         found = self.find(direction, kind, match)
@@ -355,19 +358,19 @@ class TcState:
             found = [entry for entry in found if _offloaded(entry) == offloaded]
         name = f"tc {direction} {kind} filter on {self.endpoint.label} {self.dev}"
         if match is not None:
-            name += f" matching {json.dumps(match, separators=(',', ':'))}"
+            name += f" matching {json.dumps(plain(match), separators=(',', ':'))}"
         if offloaded is True:
             name += ", in hardware"
         if offloaded is False:
             name += ", in software"
-        return _record(name, found, self.endpoint.host, {"filters": self.filters.get(direction, [])})
+        return _record(name, found, self.endpoint.host, {"filters": list(self.filters.get(direction, []))})
 
-    def packets(self, direction: str, kind: str | None = None, match: JSON | None = None) -> int:
+    def packets(self, direction: str, kind: str | None = None, match: Mapping[str, JSONInput] | None = None) -> int:
         """Packets the matching filters' actions have seen (read tc again for a newer count)."""
         total = 0
         for entry in self.find(direction, kind, match):
-            for action in entry.get("options", {}).get("actions", []):
-                total += int(action.get("stats", {}).get("packets", 0))
+            for action in entry.objs("options", "actions"):
+                total += action.int("stats", "packets", default=0)
         return total
 
 

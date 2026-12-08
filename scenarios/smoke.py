@@ -5,7 +5,7 @@ accepts an object, returns it, and removes it again at cleanup. Changes nothing
 that outlives the run.
 """
 
-from ktest import Node, Test, scenario
+from ktest import Json, Node, Test, scenario
 
 
 def check_node(t: Test, node: Node) -> None:
@@ -37,7 +37,7 @@ def smoke(t: Test) -> None:
         # In --dry-run nothing was applied, so there is nothing to read back.
         if t.dry_run:
             return
-        configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=namespace) or {}
-        t.check("ConfigMap readable after apply", configmap.get("data", {}).get("hello") == "world", evidence=configmap)
-        labels = configmap.get("metadata", {}).get("labels", {})
+        configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=namespace) or Json()
+        t.check("ConfigMap readable after apply", configmap.str("data", "hello", default="") == "world", evidence=configmap)
+        labels = configmap.obj("metadata", "labels")
         t.check("object labelled with the run", labels.get("ktest.io/run") == t.run_label, evidence=labels)

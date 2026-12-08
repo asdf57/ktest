@@ -57,6 +57,8 @@ type NodeSpec struct {
 	Address string `json:"address,omitempty"`
 	User    string `json:"user,omitempty"`
 	Port    int    `json:"port,omitempty"`
+	// SSH options (-o) for this node only, e.g. HostKeyAlias=...; added after ssh.options.
+	Options []string `json:"options,omitempty"`
 }
 
 // Guards limit what a run may disrupt.

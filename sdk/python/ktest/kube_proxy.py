@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from ._api import Node, Test
-from ._rpc import JSON
+from ._json import Json, get_str
 
 
 @dataclass(frozen=True)
@@ -27,12 +27,6 @@ def programmed(t: Test, node: Node, tolerance: int = 20) -> Programmed:
     return Programmed(ok, f"endpoints={expected} chains={chains}")
 
 
-def _has_address(endpoints: JSON) -> bool:
+def _has_address(endpoints: Json) -> bool:
     """The first subset has a first address with an IP (what kube-proxy turns into a KUBE-SVC chain)."""
-    subsets = endpoints.get("subsets") or []
-    if not subsets:
-        return False
-    addresses = subsets[0].get("addresses") or []
-    if not addresses:
-        return False
-    return bool(addresses[0].get("ip"))
+    return bool(endpoints.str("subsets", 0, "addresses", 0, "ip", default=""))

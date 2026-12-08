@@ -9,7 +9,8 @@ import traceback
 
 from . import _scenario, health
 from ._api import Test
-from ._rpc import Cancelled, call
+from ._json import get_dict, get_int, get_list, get_str
+from ._rpc import Cancelled, call, call_obj
 
 # Exit code telling the engine the runner already reported the failure itself.
 EXIT_REPORTED = 3
@@ -60,10 +61,10 @@ def main(argv: list[str]) -> int:
     if command == "describe":
         json.dump(scenario.describe(), sys.stdout)
         return 0
-    info = call("run.info")
+    info = call_obj("run.info")
     t = Test(info)
-    import_site_files("ktest_actions", info.get("actions") or [])
-    import_site_files("ktest_health", info.get("health") or [])
+    import_site_files("ktest_actions", info.strs("actions"))
+    import_site_files("ktest_health", info.strs("health"))
     try:
         before = health.ensure_healthy(t, "before")
         broken = [f for f in before if not f.fixed]
@@ -71,7 +72,7 @@ def main(argv: list[str]) -> int:
             call("run.error", message="the system is unhealthy before the test; not running it: "
                  + "; ".join(f"{f.recipe}: {f.after or f.problem}" for f in broken))
             return EXIT_REPORTED
-        scenario.fn(t, **info["params"])
+        scenario.fn(t, **info.obj("params"))
     except Cancelled:
         return EXIT_REPORTED
     except BaseException:
@@ -89,8 +90,8 @@ def main(argv: list[str]) -> int:
             t.save_notes()
         except BaseException:
             pass
-    status = call("run.status")
-    if status["failed_checks"] or status["errors"]:
+    status = call_obj("run.status")
+    if status.int("failed_checks", default=0) or status.int("errors", default=0):
         _after_failure(t, scenario)
     return 0
 

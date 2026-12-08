@@ -32,6 +32,6 @@ def errors(t: Test) -> None:
     attempt(t, "missing play", lambda: t.ansible.play("plays/none.yml"))
     attempt(t, "exec timeout", lambda: t.node("ktest-worker").read("sleep 5", timeout=1))
     attempt(t, "metric no name", lambda: call("metric", name="", value=1))
-    attempt(t, "action missing", lambda: t.node("ktest-worker").no_such_action())
+    attempt(t, "action missing", lambda: t.node("ktest-worker").action("no_such_action"))
     t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "ktest-err-" + t.run_id[-4:]}})
     raise RuntimeError("boom <after> the namespace")

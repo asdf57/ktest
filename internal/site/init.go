@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -66,6 +68,12 @@ func InventoryNodes(inventory, group string) ([]NodeSpec, error) {
 		if v, ok := vars["ansible_port"].(float64); ok {
 			n.Port = int(v)
 		}
+		if v, ok := vars["ansible_ssh_common_args"].(string); ok {
+			n.Options = sshOptions(v)
+		}
+		if v, ok := vars["ansible_ssh_private_key_file"].(string); ok && v != "" {
+			n.Options = append(n.Options, "IdentityFile="+expandHome(v))
+		}
 		nodes = append(nodes, n)
 	}
 	return nodes, nil
@@ -102,7 +110,7 @@ func GroupHosts(inv map[string]json.RawMessage, group string, seen map[string]bo
 	return hosts, nil
 }
 
-var siteTemplate = template.Must(template.New("site").Parse(`# ktest site file: how to reach this cluster's nodes. See DESIGN.md section 4.
+var siteTemplate = template.Must(template.New("site").Funcs(template.FuncMap{"list": yamlList}).Parse(`# ktest site file: how to reach this cluster's nodes. See DESIGN.md section 4.
 kubeconfig: {{.Kubeconfig}}
 
 ssh:
@@ -134,6 +142,9 @@ nodes:
 {{- end}}
 {{- if .Port}}
     port: {{.Port}}
+{{- end}}
+{{- if .Options}}
+    options: {{list .Options}}
 {{- end}}
 {{- else}} []
 {{- end}}
@@ -185,4 +196,36 @@ func Render(opts InitOptions) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// sshOptions picks the -o options out of an ssh argument string (ansible_ssh_common_args),
+// e.g. "-o HostKeyAlias=x -oUser=y" -> [HostKeyAlias=x User=y].
+func sshOptions(args string) []string {
+	var out []string
+	fields := strings.Fields(args)
+	for i := 0; i < len(fields); i++ {
+		switch f := fields[i]; {
+		case f == "-o" && i+1 < len(fields):
+			i++
+			out = append(out, strings.Trim(fields[i], `"'`))
+		case strings.HasPrefix(f, "-o") && len(f) > 2:
+			out = append(out, strings.Trim(f[2:], `"'`))
+		}
+	}
+	return out
+}
+
+// yamlList writes strings as a YAML flow list (JSON strings are YAML strings).
+func yamlList(ss []string) string {
+	b, _ := json.Marshal(ss)
+	return strings.ReplaceAll(string(b), `","`, `", "`)
+}
+
+// expandHome turns a leading ~/ into the home directory (ssh -o IdentityFile does too, but a
+// site file should say what it means).
+func expandHome(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[2:])
+	}
+	return p
 }

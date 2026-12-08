@@ -77,7 +77,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     target = t.node(node)
 
     with t.step("node is healthy before we start", node=target):
-        t.wait.pods_settled(target, timeout="5m", check="pods settled before the restart")
+        t.wait.pods_settled(target, timeout="5m", record="pods settled before the restart")
 
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
@@ -85,7 +85,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
             target.exec("systemctl restart kubelet")
 
             # Raises (ending the test) if the node does not come back in time.
-            t.wait.node_ready(target, timeout="3m", check="node Ready after the restart")
+            t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")
             # Pods that don't settle fail the check below, but the remaining restarts still run.
             settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
             t.check("pods settled after the restart", settled, node=target)
@@ -150,7 +150,22 @@ t.shell("./tools/flip-switch-port.sh 12", check=True)       # runs here, on the 
 ```
 
 `read`, `exec` and `t.shell` all return a result with `.ok`, `.rc`, `.stdout` and
-`.stderr`. Node commands run with sudo unless you pass `sudo=False`; `t.shell`
+`.stderr`, plus `.lines()` and `.json()` / `.json_list()` for tools that print JSON.
+Common questions have their own calls:
+
+```python
+node.file("/run/flannel/subnet.env")          # the content, or None if missing (sysctls: /proc/sys/...)
+node.has_file("/etc/cni/net.d/10-flannel.conflist")
+node.interfaces()                             # typed: name, kind, vlan_id, mtu, up, addresses
+node.pods()                                   # the pods the API has on this node
+node.k8s_object()                             # the API's Node object
+sandboxes = node.read("crictl pods -o json").json().objs("items")
+sandboxes[0].str("metadata", "name")          # typed reads along a path; JSONError names a bad one
+```
+
+Whatever ktest hands back as JSON (Kubernetes objects, `.json()`, `hostvars`, sampler
+summaries) is a `Json`: a dict with `.str/.int/.float/.bool(*path, default=...)`,
+`.obj()`, `.objs()`, `.strs()`, `.list()` and `.has()`. Node commands run with sudo unless you pass `sudo=False`; `t.shell`
 is skipped in `--dry-run` unless you pass `readonly=True`.
 
 An undo is written to the journal *before* its change runs, so a crash in
@@ -191,7 +206,7 @@ t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="default")   # None if it does not exist
 pods = t.k8s.pods(node=node)
 t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"demo": "yes"}}},
-            undo_patch={"metadata": {"labels": {"demo": None}}})
+            undo={"metadata": {"labels": {"demo": None}}})   # or undo=False: keep it
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")
 ```
 
@@ -267,7 +282,7 @@ change either way.
 Some things depend entirely on the site: a cold boot goes through the BMC, a
 reprovision through your PXE or cloud API, a "reboot the OS only" through
 kexec. Write each one once, as a Python function in a file the site file lists
-under `actions:`, and call it in any test as a method of the node:
+under `actions:`, and call it in any test through the node:
 
 ```python
 # site/actions.py                    (site.yaml: actions: [site/actions.py])
@@ -292,21 +307,22 @@ def firmware_version(t: Test, node: Node) -> str:
 
 ```python
 # in a test
-boot = node.cold_boot()                      # back with a new boot ID, like node.reboot()
+boot = node.reboot(via="cold_boot")          # back with a new boot ID, like node.reboot()
 t.wait.node_ready(node, boot_id=boot.new_boot_id)
-node.reprovision(image="canary")
-t.log(node.firmware_version())
-t.nodes.filter_by_group("k8s_workers").run(lambda n: n.firmware_version())
+node.reboot(via="reprovision", image="canary")
+t.log(node.action("firmware_version"))
+t.nodes.filter_by_group("k8s_workers").run(lambda n: n.action("firmware_version"))
 ```
 
-- An action is `fn(t, node, ...)`: anything after `node` is the method's own
-  arguments. It can do whatever a test can: `t.shell` to run a command here,
+- An action is `fn(t, node, ...)`: anything after `node` comes from the call,
+  `node.action(name, ...)`, or the keywords of `node.reboot(via=name, ...)`. It can do whatever a test can: `t.shell` to run a command here,
   on the machine running ktest, `node.exec`, `t.ansible.play`, `t.k8s`.
 - With `reboots=True` the action only has to *start* the reboot. ktest does
   the rest exactly as for `node.reboot()`: the guards and the confirmation
   before, the boot ID noted, observations carried into the next boot, and the
   wait (up to `timeout`, default 15m) for the node to answer with a new boot
-  ID. The method returns that `Boot`. If the action raises, the reboot is
+  ID. `node.reboot(via=...)` returns that `Boot`; calling a rebooting action
+  with `node.action()` (or a plain one with `reboot(via=)`) is an error. If the action raises, the reboot is
   called off and the error is raised in the test.
 - Calling an action the site doesn't have fails with the list of the ones it
   does. A test that needs one can say so in its docstring; health recipes can
@@ -337,19 +353,19 @@ lock = obs.summary("xtables_lock", node)    # held_seconds, max_waiters, longest
 ### Doing two things at once
 
 Some tests need something to keep happening while the main action runs: churn
-Deployments, delete pods, hold a label off a node. Hand `t.background` a
-function and its arguments. It is called with one more keyword argument,
-`stopping`, an event set when it should stop:
+Deployments, delete pods, hold a label off a node. Hand `t.background` a name
+and a function of one argument, `stopping`, an event set when it should stop
+(pass other arguments with a lambda, so they are type-checked):
 
 ```python
 from ktest.workloads import churn
 
-background = t.background(churn, t, "default", "app=web", 5, name="churn")   # a rolling restart every 5 s
+background = t.background("churn", lambda stopping: churn(t, "default", "app=web", 5, stopping))   # a restart every 5 s
 ...
 background.stop()             # or let the test's end stop it
 ```
 
-Your own functions follow the same convention:
+Your own functions take `stopping` too:
 `def my_action(t: Test, ..., stopping: threading.Event) -> None`, returning
 soon after `stopping` is set (wait with `stopping.wait(seconds)`, not
 `time.sleep`). If one raises, the error is recorded and the test errors.
@@ -412,6 +428,31 @@ methods record the checks. See DESIGN.md §17.1.
 6. Logs and state you'd want after a failure are `collect`ed.
 7. `--dry-run` runs cleanly. `make typecheck` passes: tests are typed and checked with `ty`.
 
+## Using ktest from your own Python
+
+Everything `t` can do works outside a scenario too, with the engine in your process:
+
+```python
+from ktest import KtestClient
+
+with KtestClient({
+    "inventory": "/homelab/inventory/inventory.yaml",   # the nodes, their groups and vars
+    "ssh_key": "~/.ssh/id_ansible_mgmt",                  # or {"beelink": "...", "zima": "..."}: a key per node
+    # "kubeconfig": "...",                              # default: $KUBECONFIG, then ~/.kube/config
+}) as api:
+    node = api.node("beelink")
+    print([i.name for i in node.interfaces()])
+    node.exec("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
+# leaving the block undoes the changes (newest first) and writes the verdicts
+```
+
+The config is typed (`KtestConfig`); its keys are documented in `ktest/session.py`.
+Host keys are checked strictly; `ansible_ssh_common_args` options such as
+`HostKeyAlias` and `ansible_ssh_private_key_file` are taken from the inventory.
+Each session is a run dir like any other (`./ktest-runs`; `ktest recover <dir>` if
+Python dies before closing). `demos/` has short tours of a lab node (interfaces,
+routes, iptables, crictl next to the API) and a few bigger examples.
+
 ## Reading a run
 
 Each run gets a directory:
@@ -456,7 +497,7 @@ from ktest.health import recipe
 
 def uncordon(t: Test, problem: str) -> None:
     for node in t.nodes:
-        t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": False}})
+        t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": False}}, undo=False)
 
 
 @recipe("no node left cordoned", fix=uncordon)
@@ -485,86 +526,56 @@ The check returns a description of the problem, or `None` when all is well.
 ## The Flannel lab trials
 
 `scenarios/flannel/` reproduces the Flannel startup trials the lab ran on
-2026-11-12/13 with the final v14 startup script: one file per combination of
-conditions, grouped by topic (`chaos/`, `contention/`, `cpu_starvation/`,
-`deletions/`). Each test does exactly what the lab's `trial.sh` +
-`ab-scale.sh` did. Every file has the same shape:
+2026-11-12/13 with the final v14 startup script. One scenario, `trial.py`,
+runs one case: it does exactly what the lab's `trial.sh` + `ab-scale.sh` did
+for that combination of conditions.
 
-```python
-"""Does the node recover when the hold script is SIGKILLed mid-boot?
-
-The trial:
-- Flannel and Multus reach the API server directly (not through the kubernetes Service)
-- one backend Deployment is rolling-restarted every 5 s for the whole trial
-- SIGKILL the hold script 70 s into the boot
-- Flannel kept off the node until 240 s after the new boot
-- 8 hostPort pods
-
-Expected: every pod on the node Running again, as in the lab's final-v14 runs (284 and 296 s after the reboot).
-
-Lab runs with this combination (label `envapi-late240-chaoskill9-c5-hp8`):
-- ...
-"""
-
-from flannel import REQUIRES, SCRIPT, Chaos, Conditions, Trial
-
-from ktest import Test, scenario
-
-CONDITIONS = Conditions(
-    api_endpoint_direct=True,
-    endpoint_churn_every=5,
-    hostport_pods=8,
-    flannel_delay=240,
-    chaos=Chaos.KILL_HOLD_SCRIPT,
-)
-
-
-@scenario(requires=REQUIRES, params=SCRIPT)
-def kill_hold_script(t: Test, script: str) -> None:
-    trial = Trial(t, script, lab_label="envapi-late240-chaoskill9-c5-hp8")
-    trial.set_up(CONDITIONS)
-    result = trial.reboot()
-    trial.measure(result)
-
-    result.expect_all_pods_running()
-    result.expect_no_stall()
-    result.expect_clean_end_state()
+```sh
+./ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
+./ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 ...
 ```
 
-- **The docstring** is the question, what the trial does in plain words, the
-  expected outcome, and the lab's history. Where the lab's final-v14 run did
-  not recover, it says so: that test is expected to fail on v14.
-- **`CONDITIONS`** names the options. Each is documented in
-  `lib/flannel/conditions.py`, and its description ends with the lab label
-  part it corresponds to (`envapi`, `late240`, ...).
-- **`Trial`** runs the lab's three phases, which together are the shape of
-  any test (healthy, act, measure, check):
+The cases are one table, `lib/flannel/cases.py`: a name, the question, the
+lab's label, and the conditions:
+
+```python
+"kill_hold_script": Case(
+    "Does the node recover when the hold script is SIGKILLed mid-boot?",
+    "envapi-late240-chaoskill9-c5-hp8",
+    replace(HELD, chaos=Chaos.KILL_HOLD_SCRIPT)),
+```
+
+- **Conditions** are named options, each documented in
+  `lib/flannel/conditions.py` with the lab label part it stands for
+  (`envapi`, `late240`, ...). `Chaos` is the disruption in the new boot, the
+  command byte for byte as the lab ran it.
+- **`Trial`** (`lib/flannel/reboot.py`) runs the lab's three phases:
   - `set_up` applies the conditions and starts the background disruptions;
   - `reboot` waits for a settled node, reboots it through the site's backend
     and watches it recover;
   - `measure` times the boot and reads the end state.
 
-  `lab_label` is the lab's name for the combination: side logs start with it,
-  and it's how `compare_lab.py` finds the lab's runs.
-- **`REQUIRES`** is what every trial needs from the site (exec, reboot, plays,
-  apply). **`SCRIPT`** is the startup script version parameter
-  (`--set script=v13`).
+  A trial passes when every pod on the node is Running again, Flannel did not
+  stall, and the startup script left nothing behind.
+- **The label** is the lab's name for the combination: side logs start with
+  it, and it's how `compare_lab.py` finds the lab's runs.
 - **Words like "hold script" or "gated portmap"** are defined at the top of
   `lib/flannel/__init__.py`. Lab paths (node, script directory, plays, API
   address) come from the site file's `vars.flannel`.
 
 Each trial inherits the node state the trial before it left behind. To
-reproduce the lab's results, run them in the lab's order, with the lab's
-between-batch steps (`lab_steps/`), and compare:
+reproduce the lab's results, run them in the lab's order with the lab's
+between-batch steps (`lab_steps/`), then compare:
 
 ```sh
-./ktest sweep $(grep -v '^#' scenarios/flannel/final_v14_sequence.txt) --site <lab site>
-python3 scenarios/flannel/tools/compare_lab.py <lab-data> runs/sweep-<id>
+scenarios/flannel/run_lab_sequence.sh --site <lab site>    # --from N to resume
+python3 scenarios/flannel/tools/compare_lab.py <lab-data> <run dir>...
 ```
 
-`compare_lab.py` parses both sides the same way and checks each number against
-the lab's final-v14 runs, using the lab's own run-to-run variation as the
-tolerance.
+`lab_sequence.txt` lists the order. The runner stops where `ktest sweep`
+would: on incomplete cleanup or an unhealthy system. `compare_lab.py` parses
+both sides the same way and checks each number against the lab's final-v14
+runs, using the lab's own run-to-run variation as the tolerance.
 
 ## Development
 

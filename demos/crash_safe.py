@@ -1,0 +1,47 @@
+"""Change the node, then crash halfway: ktest still puts everything back. Sets a sysctl and drops
+a file in /etc on the node, raises an exception, and then opens a second client to show both were
+restored. The undo is written to the run dir before each change runs, so a kill -9 instead of an
+exception leaves `ktest recover <run dir>` able to do the same.
+
+    python3 demos/crash_safe.py
+"""
+
+import shlex
+
+from lab import NODE, config
+
+from ktest import KtestClient
+
+SYSCTL = "net.ipv4.tcp_keepalive_time"
+SYSCTL_FILE = "/proc/sys/" + SYSCTL.replace(".", "/")
+FILE = "/etc/ktest-demo-marker"
+
+
+def state(api: KtestClient) -> tuple[str, bool]:
+    node = api.node(NODE)
+    return (node.file(SYSCTL_FILE) or "").strip(), node.has_file(FILE)
+
+
+class SimulatedCrash(Exception):
+    pass
+
+
+with KtestClient(config()) as api:
+    original = state(api)
+print(f"{NODE} before: {SYSCTL}={original[0]}, {FILE} exists={original[1]}")
+
+try:
+    with KtestClient(config()) as api:
+        node = api.node(NODE)
+        node.exec(f"sysctl -w {SYSCTL}=600", undo=f"sysctl -w {SYSCTL}={shlex.quote(original[0])}")
+        node.exec(f"echo demo > {FILE}", undo=f"rm -f {FILE}")
+        print(f"{NODE} changed: {SYSCTL}={state(api)[0]}, {FILE} exists={state(api)[1]}")
+        raise SimulatedCrash("something went wrong in the middle of the test")
+except SimulatedCrash as e:
+    print(f"crashed: {e}")
+
+with KtestClient(config()) as api:
+    after = state(api)
+    print(f"{NODE} after: {SYSCTL}={after[0]}, {FILE} exists={after[1]}")
+    api.check("the crash left nothing behind", after == original, node=NODE,
+              evidence={"before": list(original), "after": list(after)})

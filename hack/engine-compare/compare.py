@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -65,25 +66,30 @@ CASES: dict[str, list[str] | list[list[str]]] = {
 # copy with its own results dir; only beelink is rebooted. Numbers there differ from run to run, so
 # they are compared as N: the steps, checks, verdicts, events and files must match.
 LAB_SITE = "/work/ktest-site/site-compare.yaml"
-FLANNEL = sorted({line for line in open(os.path.join(ROOT, "scenarios/flannel/final_v14_sequence.txt")).read().split("\n")
-                  if line and not line.startswith("#") and "lab_steps" not in line})
+# The Flannel lab trials (scenarios/flannel/lab_sequence.txt), each once: "trial.py case=X ..." lines.
+FLANNEL = sorted({" ".join(line.split()) for line in
+                  open(os.path.join(ROOT, "scenarios/flannel/lab_sequence.txt")).read().splitlines()
+                  if line.startswith("trial.py ")})
 LAB_CASES: dict[str, list[str] | list[list[str]]] = {
     "lab-smoke": ["run", "../../scenarios/smoke.py"],
     "lab-doctor": ["doctor"],
     "lab-health-dry": ["health", "--dry-run"],
-    "lab-flannel-dry": [["run", "../../" + f, "--dry-run"] for f in FLANNEL],
+    "lab-flannel-dry": [["run", "../../scenarios/flannel/trial.py", *(a for kv in line.split()[1:] for a in ("--set", kv)),
+                         "--dry-run"] for line in FLANNEL],
     "lab-pod-connectivity": ["run", "../../scenarios/examples/pod_connectivity.py"],
     "lab-observe-pods": ["run", "../../scenarios/examples/observe_pods.py", "--set", "node=zima", "--set", "pods=5"],
     "lab-restart-kubelet": ["run", "../../scenarios/examples/restart_kubelet.py", "--set", "node=beelink"],
     "lab-observe-reboot": ["run", "lab/observe_reboot.py", "--set", "node=beelink", "--yes"],
 }
-LOOSE = [
+type Subst = list[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]]]
+
+LOOSE: Subst = [
     (re.compile(r"\b[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}\b"), "IPV6"),  # pods' link-local addresses (random MACs)
     (re.compile(r"\b[0-9a-f]{8,}\b"), "H"),
     (re.compile(r"\d+(\.\d+)?"), "N"),
 ]
 
-SUBST = [
+SUBST: Subst = [
     (re.compile(r'"resourceVersion": "\d+"'), '"resourceVersion": "N"'),
     (re.compile(r"\b\d{8}T\d{6}Z(-[a-z0-9_]+)?-[0-9a-f]{4}\b"), lambda m: "RUN" + (m.group(1) or "")),
     (re.compile(r"sweep-\d{8}T\d{6}Z"), "sweep-STAMP"),
@@ -100,7 +106,7 @@ SUBST = [
 
 def normalize(text: str) -> str:
     for pattern, repl in SUBST + (LOOSE if LAB else []):
-        text = pattern.sub(repl, text)  # type: ignore[arg-type]
+        text = pattern.sub(repl, text)
     return text
 
 
@@ -135,11 +141,10 @@ def run_case(engine: str, name: str, case: list[str] | list[list[str]]) -> str:
             fh.write(v + "\n")
     env["KTEST_FAKE_NODE"] = state
     env["PATH"] = os.path.join(HERE, "fake", "bin") + ":" + env["PATH"] if any("fake/" in a for a in _flat(case)) else env["PATH"]
-    commands = case if isinstance(case[0], list) else [case]
+    commands: list[list[str]] = [c for c in case if isinstance(c, list)] or [[c for c in case if isinstance(c, str)]]
     last = ""
     made: list[str] = []
     for i, command in enumerate(commands):
-        assert isinstance(command, list)
         args = [a.replace("{last}", last) for a in command]
         signals: list[float] = []
         if args and args[0].startswith("@touch="):

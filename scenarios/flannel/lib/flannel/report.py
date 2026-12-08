@@ -4,9 +4,7 @@ and ktest's sampler summaries, all as artifacts and metrics."""
 
 import os
 import re
-from typing import Any
-
-from ktest import Observation
+from ktest import JSON, Json, Observation
 
 from .lab import Lab
 
@@ -79,22 +77,24 @@ def cni_trace_summary(lab: Lab) -> str:
     return text
 
 
-def run_summary(lab: Lab, pre_reboot: dict[str, Any]) -> dict[str, Any]:
+def run_summary(lab: Lab, pre_reboot: JSON) -> Json:
     """summarize-run.sh: kubelet NotReady messages, node events, taint evictions, failed CNI DELs by
     reason, pod states, Terminating pods, the StatefulSet, Flannel restarts and crash loops."""
     t, n = lab.t, lab.node
     failed = n.journal(units=["containerd"], grep=r"Failed to destroy network", group=r'error="([^"]{0,70})')
     notready = n.journal(units=["kubelet"], grep=r"Message:", group=r"Message:([^}]*)")
     events = t.k8s.list("v1", "Event", all_namespaces=True)
-    node_events = [e for e in events if e.get("involvedObject", {}).get("kind") == "Node" and e.get("involvedObject", {}).get("name") == n.name]
+    node_events = [e for e in events if e.str("involvedObject", "kind", default="") == "Node"
+                   and e.str("involvedObject", "name", default="") == n.name]
+    messages = [m for e in events if isinstance(m := e.get("message"), str)]
     pods = t.k8s.pods(node=n)
-    summary = {
-        "kubelet_notready_messages": notready.groups,
+    summary: JSON = {
+        "kubelet_notready_messages": {k: v for k, v in notready.groups.items()},
         "node_events": {r: sum(1 for e in node_events if e.get("reason") == r) for r in ("NodeNotReady", "NodeReady", "Rebooted")},
-        "taint_evictions_marked": sum(1 for e in events if "Marking for deletion" in (e.get("message") or "")),
-        "taint_evictions_cancelled": sum(1 for e in events if "Cancelling deletion" in (e.get("message") or "")),
+        "taint_evictions_marked": sum("Marking for deletion" in m for m in messages),
+        "taint_evictions_cancelled": sum("Cancelling deletion" in m for m in messages),
         "failed_cni_dels": failed.matched,
-        "failed_cni_del_reasons": failed.groups,
+        "failed_cni_del_reasons": {k: v for k, v in failed.groups.items()},
         "pods_at_end": {s: sum(1 for p in pods if p.state == s) for s in {p.state for p in pods}},
         "terminating_at_end": sum(p.deleting for p in pods),
         "statefulset": {p.name: p.state for p in pods if re.fullmatch(r"pod-\d", p.name)},
@@ -103,7 +103,7 @@ def run_summary(lab: Lab, pre_reboot: dict[str, Any]) -> dict[str, Any]:
         "pre_reboot": pre_reboot,
     }
     t.artifact("summary.json", summary)
-    return summary
+    return Json(summary)
 
 
 def end_state(lab: Lab) -> dict[str, str]:
@@ -119,12 +119,12 @@ def end_state(lab: Lab) -> dict[str, str]:
     return dict(kv.split("=", 1) for kv in line.split() if "=" in kv)
 
 
-def sampler_summaries(lab: Lab, obs: Observation) -> dict[str, Any]:
+def sampler_summaries(lab: Lab, obs: Observation) -> dict[str, Json]:
     """ktest's samplers for the new boot: xtables lock and exact CNI/iptables process times."""
     segments = obs.segments.get(lab.node.name) or []
-    lab.t.artifact("observations.json", [vars(s) for s in segments])
+    lab.t.artifact("observations.json", segments)
     if not segments:
         return {}
     last = segments[-1]
-    lab.t.log(f"observed the boot from {last.started:.1f}s (boot sampler: {last.from_boot}); exec tracing: {last.summaries.get('cni_exec', {}).get('method')}")
+    lab.t.log(f"observed the boot from {last.started:.1f}s (boot sampler: {last.from_boot}); exec tracing: {(last.summaries.get('cni_exec') or Json()).str('method', default=None)}")
     return last.summaries

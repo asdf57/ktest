@@ -8,9 +8,9 @@ with a deadline and an abort rule, logging its pod states along the way.
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from ._api import Node, Test
+from ._json import JSON, Json
 
 
 def node_settled(t: Test, node: Node, files: list[str] | None = None) -> bool:
@@ -27,10 +27,10 @@ def node_settled(t: Test, node: Node, files: list[str] | None = None) -> bool:
     lines = answer.stdout.split()
     if not lines or lines[-1] != "files-ok":
         return False
-    status = (t.k8s.get("v1", "Node", node.name) or {}).get("status", {})
-    if status.get("nodeInfo", {}).get("bootID") != lines[0]:
+    status = (t.k8s.get("v1", "Node", node.name) or Json()).obj("status")
+    if status.str("nodeInfo", "bootID", default="") != lines[0]:
         return False
-    ready = [c.get("status") for c in status.get("conditions", []) if c.get("type") == "Ready"]
+    ready = [c.str("status", default="") for c in status.objs("conditions") if c.str("type", default="") == "Ready"]
     if ready != ["True"]:
         return False
     pods = t.k8s.pods(node=node)
@@ -45,17 +45,6 @@ def pod_states(t: Test, node: Node) -> str:
     for p in t.k8s.pods(node=node):
         counts[p.state] = counts.get(p.state, 0) + 1
     return " ".join(f"{state}={n}" for state, n in counts.items())
-
-
-def settle(t: Test, ready: Callable[[], bool], max_wait: float, interval: float = 30) -> bool:
-    """Poll ready() every `interval` s for at most `max_wait` s; True if it became ready.
-    Unlike t.wait.until, running out of time is not an error: the reboot goes ahead anyway."""
-    deadline = time.monotonic() + max_wait
-    while time.monotonic() <= deadline:
-        if ready():
-            return True
-        time.sleep(interval)
-    return ready()
 
 
 @dataclass
@@ -109,7 +98,7 @@ class MeasuredReboot:
     node: Node
     within: float  # the watch window, in seconds after the API reported the new boot
     what: str = "ready"  # what ready() means, for the log
-    before: dict[str, Any] = field(default_factory=dict)  # what before_reboot() returned
+    before: JSON = field(default_factory=dict)  # what before_reboot() returned
     new_boot_id: str = ""
     recovery: Recovery | None = None
     window_end: float = 0.0  # time.monotonic() when the watch window ended (or would have)
@@ -154,7 +143,7 @@ def reboot_and_watch(
     settle_max: float,
     within: float,
     what: str = "ready",
-    before_reboot: Callable[[], dict[str, Any]] | None = None,
+    before_reboot: Callable[[], JSON] | None = None,
     settle_ready: Callable[[], bool] | None = None,
     abort: Callable[[], bool] | None = None,
     abort_message: str = "aborted",
@@ -175,7 +164,9 @@ def reboot_and_watch(
     log ("<what>: N s after the reboot returned")."""
     watched = MeasuredReboot(t, node, within, what)
     with t.step("settle", node=node):
-        settle(t, settle_ready or ready, max_wait=settle_max, interval=settle_interval)
+        # Running out of time is not an error here: the reboot goes ahead anyway.
+        t.wait.until(settle_ready or ready, timeout=settle_max, interval=settle_interval, what="settled before the reboot",
+                     on_timeout="return")
         if before_reboot is not None:
             watched.before = before_reboot()
     with t.step("reboot", node=node):
@@ -189,14 +180,16 @@ def reboot_and_watch(
         terminating = [p for p in t.k8s.pods(node=node) if p.deleting]
         for p in terminating[:15]:  # enough to see what is stuck without flooding the log
             t.log(f"  terminating: {p.namespace}/{p.name}")
-        spec = (t.k8s.get("v1", "Node", node.name) or {}).get("spec", {})
-        t.log(f"node unschedulable={spec.get('unschedulable', False)}")
+        unschedulable = (t.k8s.get("v1", "Node", node.name) or Json()).bool("spec", "unschedulable", default=False)
+        t.log(f"node unschedulable={unschedulable}")
     with t.step("recovery", node=node):
         watched.window_end = time.monotonic() + within
         watched.recovery = watch_recovery(t, node, ready, within=within, started=returned, abort=abort,
                                           abort_message=abort_message, log_every=log_every, interval=poll_interval)
         if watched.recovery.done_after is not None:
             t.log(f"{what}: {watched.recovery.done_after:.0f}s after the reboot returned")
+            # Ends the node's "disrupted" state (guards.max_disrupted), so the run may reboot another node.
+            t.wait.node_ready(node, boot_id=watched.new_boot_id, timeout="2m", on_timeout="return")
         else:
             t.log(f"NOT {what} when the watch ended, {watched.recovery.watched:.0f}s after the reboot returned: {pod_states(t, node)}")
     return watched

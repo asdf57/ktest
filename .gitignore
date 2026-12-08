@@ -4,3 +4,5 @@
 /site.yaml
 __pycache__/
 /.venv/
+ktest-runs/
+demo-runs/

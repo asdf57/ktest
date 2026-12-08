@@ -3,6 +3,7 @@ package site
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,13 @@ func TestRenderRoundTrips(t *testing.T) {
 	}
 	if s.SSH.User != "u" || s.SSH.Become != "sudo" {
 		t.Fatalf("round trip lost data: %+v\n%s", s, data)
+	}
+}
+
+func TestSSHOptionsFromAnsibleArgs(t *testing.T) {
+	got := sshOptions(`-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"`)
+	want := []string{"HostKeyAlias=server-1", "User=x", "ProxyCommand=none"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("sshOptions = %q, want %q", got, want)
 	}
 }

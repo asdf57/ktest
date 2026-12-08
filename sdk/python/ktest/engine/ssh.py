@@ -102,6 +102,8 @@ class Client:
             args += ["-o", "ControlMaster=no", "-o", "ControlPath=" + self._socket(n)]
         for o in self.cfg.options:
             args += ["-o", o]
+        for o in n.options:
+            args += ["-o", o]
         if n.port:
             args += ["-p", str(n.port)]
         target = f"{n.user}@{n.address}" if n.user else n.address

@@ -21,7 +21,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     target = t.node(node)
 
     with t.step("node is healthy before we start", node=target):
-        t.wait.pods_settled(target, timeout="5m", check="pods settled before the restart")
+        t.wait.pods_settled(target, timeout="5m", record="pods settled before the restart")
 
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
@@ -29,7 +29,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
             target.exec("systemctl restart kubelet")
 
             # Raises (ending the test) if the node does not come back in time.
-            t.wait.node_ready(target, timeout="3m", check="node Ready after the restart")
+            t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")
             # Pods that don't settle fail the check below, but the remaining restarts still run.
             settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
             t.check("pods settled after the restart", settled, node=target)

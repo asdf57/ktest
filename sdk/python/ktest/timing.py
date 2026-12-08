@@ -11,7 +11,7 @@ def after_new_boot(t: Test, node: Node, old_boot_id: str, delay: float, action: 
     """Wait until the API reports a boot other than old_boot_id for the node (polling every `interval` s),
     then `delay` s more, then run action(). Returns False when `stopping` was set first (action not run).
     Run it with t.background for actions during a reboot."""
-    if not t.wait.new_boot(node, old_boot_id, interval, stopping):
+    if not t.wait.new_boot(node, old_boot_id, interval=interval, stopping=stopping):
         return False
     if stopping.wait(delay):
         return False

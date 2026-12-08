@@ -3,6 +3,7 @@ import unittest
 from typing import Any, override
 from unittest import mock
 
+from ktest import Json
 from ktest._api import Node, Nodes, Test, _actions, action
 
 NODES = [
@@ -31,10 +32,11 @@ class NodesTest(unittest.TestCase):
             self.calls.append(method)
             return {"nodes.list": NODES, "inventory.get": INVENTORY}[method]
 
-        patcher = mock.patch("ktest._api.call", side_effect=fake)
+        # The SDK's engine seam (what KtestClient uses), so call() and call_obj() both go through fake.
+        patcher = mock.patch("ktest._rpc.direct", lambda method, params: {"result": fake(method, **params)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.test = Test({"run_id": "r", "run_label": "l", "run_dir": "/tmp", "params": {}, "dry_run": False})
+        self.test = Test(Json({"run_id": "r", "run_label": "l", "run_dir": "/tmp", "params": {}, "dry_run": False}))
         self.nodes = self.test.nodes
 
     def test_vars(self):
@@ -100,12 +102,13 @@ class ActionTest(unittest.TestCase):
                 return {"node": params["node"], "old_boot_id": "b1", "new_boot_id": "b2"}
             return {}
 
-        patcher = mock.patch("ktest._api.call", side_effect=fake)
+        # The SDK's engine seam (what KtestClient uses), so call() and call_obj() both go through fake.
+        patcher = mock.patch("ktest._rpc.direct", lambda method, params: {"result": fake(method, **params)})
         patcher.start()
         self.addCleanup(patcher.stop)
         saved = dict(_actions)
         self.addCleanup(lambda: (_actions.clear(), _actions.update(saved)))
-        self.test = Test({"run_id": "r", "run_label": "l", "run_dir": "/tmp", "params": {}, "dry_run": False})
+        self.test = Test(Json({"run_id": "r", "run_label": "l", "run_dir": "/tmp", "params": {}, "dry_run": False}))
 
     def test_node_calls_the_site_action(self):
         @action
@@ -113,15 +116,15 @@ class ActionTest(unittest.TestCase):
             self.assertIs(t, self.test)
             return node.name + suffix
 
-        self.assertEqual(self.test.node("w1").bmc_name("-bmc"), "w1-bmc")
-        self.assertEqual(self.test.nodes.run(lambda n: n.bmc_name("")), ["cp1", "w1", "cp2", "extra"])
+        self.assertEqual(self.test.node("w1").action("bmc_name", "-bmc"), "w1-bmc")
+        self.assertEqual(self.test.nodes.run(lambda n: n.action("bmc_name", "")), ["cp1", "w1", "cp2", "extra"])
 
     def test_reboot_action_waits_for_the_new_boot(self):
         @action(reboots=True, timeout="5m")
         def cold_boot(t, node):
             self.calls.append(("cold_boot", {}))
 
-        boot = self.test.node("w1").cold_boot()
+        boot = self.test.node("w1").reboot(via="cold_boot")
         self.assertEqual(boot.new_boot_id, "b2")
         self.assertEqual([c[0] for c in self.calls[-3:]], ["node.reboot.begin", "cold_boot", "node.reboot.end"])
         self.assertEqual(self.calls[-3][1], {"node": "w1", "via": "cold_boot", "timeout": "5m"})
@@ -132,17 +135,21 @@ class ActionTest(unittest.TestCase):
             raise OSError("BMC unreachable")
 
         with self.assertRaisesRegex(OSError, "BMC unreachable"):
-            self.test.node("w1").cold_boot()
+            self.test.node("w1").reboot(via="cold_boot")
         self.assertEqual(self.calls[-1], ("node.reboot.end", {"node": "w1", "error": "OSError: BMC unreachable"}))
 
     def test_unknown_action_lists_the_known_ones(self):
         action(lambda t, node: None, name="reprovision")
-        with self.assertRaisesRegex(AttributeError, "'reprovison'.*reprovision"):
-            self.test.node("w1").reprovison()
+        with self.assertRaisesRegex(LookupError, "'reprovison'.*reprovision"):
+            self.test.node("w1").action("reprovison")
 
-    def test_action_cannot_hide_a_node_method(self):
-        with self.assertRaisesRegex(ValueError, "hidden by Node.reboot"):
-            action(lambda t, node: None, name="reboot")
+    def test_reboot_and_plain_actions_are_not_mixed_up(self):
+        action(lambda t, node: None, name="reprovision", reboots=True)
+        action(lambda t, node: "x", name="bmc")
+        with self.assertRaisesRegex(TypeError, "reboot\\(via='reprovision'\\)"):
+            self.test.node("w1").action("reprovision")
+        with self.assertRaisesRegex(TypeError, "action\\('bmc'\\)"):
+            self.test.node("w1").reboot(via="bmc")
 
 
 if __name__ == "__main__":

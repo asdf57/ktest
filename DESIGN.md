@@ -180,7 +180,7 @@ results:
   dir: ./runs
 health:                         # health recipe files (ktest.health), see §13.1
   - health.py
-actions:                        # site action files (ktest.action): node.cold_boot(), node.reprovision(), ...
+actions:                        # site action files (ktest.action): node.reboot(via="cold_boot"), node.action("bmc_address"), ...
   - actions.py
 # planned: agent: {image, delivery}, results.prometheus_remote_write
 ```
@@ -201,7 +201,7 @@ tools present (iptables/nft/tc/bpftool/conntrack), agent delivery.
 | **Scenario**   | A Python function decorated with `@scenario`; declares params, requirements, preconditions. |
 | **Capability** | An abstract ability: `node.exec`, `node.copy`, `node.reboot`, `node.drain`, `node.chaos`, `cluster.apply`, `cluster.exec_pod`, `ansible.play`. |
 | **Backend**    | Implements capabilities: `ssh`, `ansible`, `k8s`, `local`, `exec:` plugin. |
-| **Site action** | What only the site knows how to do to a node (cold boot through the BMC, reprovision, kexec): a Python `fn(t, node, ...)` in the site's `actions:` files, called as `node.<name>(...)`. With `reboots=True` it gets the `node.reboot` contract: guards, boot ID before, observations carried over, fails unless the boot ID changed. |
+| **Site action** | What only the site knows how to do to a node (cold boot through the BMC, reprovision, kexec): a Python `fn(t, node, ...)` in the site's `actions:` files, called as `node.action(name, ...)`, or `node.reboot(via=name)` for one that reboots. With `reboots=True` it gets the `node.reboot` contract: guards, boot ID before, observations carried over, fails unless the boot ID changed. |
 | **Callable**   | Anything a test invokes: capability calls, an Ansible play, a load job, a chaos action, an exec plugin. Mutating callables register an undo. |
 | **Observer**   | Background data source for a time window: agent samplers, k8s watches, metric scrapes, journal tails. Writes timeline events and series. |
 | **Probe**      | A point-in-time read: "dump tc on node X", "FDB of flannel.1", "iptables-save line count". |
@@ -668,23 +668,26 @@ by CI on tag.
 ## 16. Proof of concept: the Flannel lab trials
 
 The first scenarios are the Flannel lab trials of 2026-11-12/13 (the
-`run-batch.sh` era: 88 measured reboots of beelink, 63 condition combos): one
-test file per combo, doing exactly what that trial did (same steps, order,
-timings, measurements), structured as readable tests (decision 2026-11-14):
+`run-batch.sh` era: 88 measured reboots of beelink, 63 condition combos), doing
+exactly what each trial did (same steps, order, timings, measurements). The 20
+final-v14 combinations are one table and one scenario (2026-12-07, replacing a
+file per combination):
 
-- `scenarios/flannel/<topic>/<what_it_tests>.py`: a docstring with what it
-  tests and the lab's runs and results, named `Conditions`, the `Harness` when
-  the lab ran it with other limits, and explicit `boot.expect_*()` checks. The
-  old lab label is kept as a reference.
-- `scenarios/flannel/lib/flannel/`: `conditions.py` (every trial.sh label
-  part as a named option, the 23 chaos actions as `Chaos` byte for byte from
-  trial.sh, `apply()` in trial.sh's order), `reboot.py` (`Trial`: `set_up` = trial.sh's
-  conditions and background disruptions, `reboot` = ab-scale.sh's
-  settle/programmed, reboot, recovery with the STALL rule, `measure` =
-  measure-boot.sh, end state and metrics; tests call the three in order), `background.py` (late, kpdel, earlydel, del, churn with their
-  timings), `report.py` (collect-run.sh, measure-boot.sh and
-  cni-trace-summary.sh unchanged, summarize-run.sh, the end-state line,
-  sampler summaries), `load.py` (gen-load.sh, hostport-ds.yaml).
+- `scenarios/flannel/trial.py --set case=<name>`: runs one case and checks it.
+- `scenarios/flannel/lib/flannel/`: `cases.py` (each case: question, lab label,
+  `Conditions`), `conditions.py` (the label parts as named options, the chaos
+  actions as `Chaos` byte for byte from trial.sh, `apply()` in trial.sh's
+  order, switching off the earlier experiments the final trials never used),
+  `reboot.py` (`Trial`: `set_up` = trial.sh's conditions and background
+  disruptions, `reboot` = ab-scale.sh's settle/programmed, reboot, recovery
+  with the STALL rule, `measure` = measure-boot.sh, end state and metrics),
+  `background.py` (late, kpdel, earlydel, churn with their timings),
+  `report.py` (collect-run.sh, measure-boot.sh and cni-trace-summary.sh
+  unchanged, summarize-run.sh, the end-state line, sampler summaries),
+  `load.py` (gen-load.sh, hostport-ds.yaml).
+- `lab_sequence.txt` + `run_lab_sequence.sh`: the lab's order with the
+  between-batch `lab_steps/`; `tools/compare_lab.py` checks the runs against
+  the lab's.
 - Experiment plays get no undo, as in trial.sh: every trial sets every
   experiment and the node stays as the last trial left it. Only the
   `lab/flannel` node label (late Flannel) has an undo.

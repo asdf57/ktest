@@ -152,6 +152,9 @@ func (c *Client) args(n site.Node) []string {
 	for _, o := range c.cfg.Options {
 		args = append(args, "-o", o)
 	}
+	for _, o := range n.Options {
+		args = append(args, "-o", o)
+	}
 	if n.Port != 0 {
 		args = append(args, "-p", strconv.Itoa(n.Port))
 	}

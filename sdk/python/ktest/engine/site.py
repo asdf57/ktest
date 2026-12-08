@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from ._go import Struct, omit
+from ._go import Struct, dumps, omit
 
 
 class SiteError(Exception):
@@ -182,11 +182,13 @@ class SSH:
 @dataclass
 class NodeSpec:
     GOTYPE = "NodeSpec"
-    FIELDS = {"name": ("name", "str"), "address": ("address", "str"), "user": ("user", "str"), "port": ("port", "int")}
+    FIELDS = {"name": ("name", "str"), "address": ("address", "str"), "user": ("user", "str"), "port": ("port", "int"),
+              "options": ("options", ("list", "str"))}
     name: str = ""
     address: str = ""
     user: str = ""
     port: int = 0
+    options: list[str] = field(default_factory=list)  # ssh -o options for this node only, after ssh.options
 
 
 @dataclass
@@ -378,6 +380,7 @@ class Node:
     address: str = ""
     user: str = ""
     port: int = 0
+    options: list[str] = field(default_factory=list)
     in_cluster: bool = False
 
     def to_json(self) -> Struct:
@@ -386,6 +389,8 @@ class Node:
             out["user"] = self.user
         if self.port:
             out["port"] = self.port
+        if self.options:
+            out["options"] = self.options
         out["in_cluster"] = self.in_cluster
         return out
 
@@ -416,6 +421,7 @@ def resolve(s: Site, discovered: list[Discovered]) -> tuple[list[Node], list[str
             n.address = spec.address
         n.user = spec.user
         n.port = spec.port
+        n.options = spec.options
         by_name[spec.name] = n
     nodes: list[Node] = []
     # Go ranges over the map in random order; the first node without an address is the error.
@@ -469,8 +475,36 @@ def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
             n.user = v["ansible_user"]
         if isinstance(v.get("ansible_port"), (int, float)) and not isinstance(v.get("ansible_port"), bool):
             n.port = int(v["ansible_port"])
+        if isinstance(v.get("ansible_ssh_common_args"), str):
+            n.options = ssh_options(v["ansible_ssh_common_args"])
+        key = v.get("ansible_ssh_private_key_file")
+        if isinstance(key, str) and key:
+            n.options.append("IdentityFile=" + _expand_home(key))
         nodes.append(n)
     return nodes
+
+
+def ssh_options(args: str) -> list[str]:
+    """The -o options of an ssh argument string (ansible_ssh_common_args), e.g. "-o HostKeyAlias=x
+    -oUser=y" -> [HostKeyAlias=x, User=y]."""
+    out: list[str] = []
+    fields = args.split()
+    i = 0
+    while i < len(fields):
+        f = fields[i]
+        if f == "-o" and i + 1 < len(fields):
+            i += 1
+            out.append(fields[i].strip("\"'"))
+        elif f.startswith("-o") and len(f) > 2:
+            out.append(f[2:].strip("\"'"))
+        i += 1
+    return out
+
+
+def _expand_home(p: str) -> str:
+    """A leading ~/ as the home directory."""
+    home = os.path.expanduser("~")
+    return os.path.join(home, p[2:]) if p.startswith("~/") and home != "~" else p
 
 
 @dataclass
@@ -509,6 +543,8 @@ def render(opts: InitOptions) -> str:
                 out.append(f"    user: {n.user}")
             if n.port:
                 out.append(f"    port: {n.port}")
+            if n.options:
+                out.append("    options: " + dumps(n.options).replace('","', '", "'))
     else:
         out.append("nodes: []")
     out += ["", "guards:", "  max_disrupted: 1                 # nodes disrupted at the same time",

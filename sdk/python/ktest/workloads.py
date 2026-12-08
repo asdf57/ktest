@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable
 
 from ._api import Test
+from ._json import get_str
 
 
 def churn(t: Test, namespace: str, selector: str, every: float, stopping: threading.Event,
@@ -14,7 +15,7 @@ def churn(t: Test, namespace: str, selector: str, every: float, stopping: thread
     if note is None:
         def note(line: str) -> None:
             t.note("churn.log", line)
-    names = [d["metadata"]["name"] for d in t.k8s.list("apps/v1", kind, namespace=namespace, label_selector=selector)]
+    names = [d.str("metadata", "name") for d in t.k8s.list("apps/v1", kind, namespace=namespace, label_selector=selector)]
     note(f"== churn every {every:g}s over {len(names)} {kind}s ({selector})")
     i = 0
     while names and not stopping.is_set():

@@ -56,11 +56,11 @@ def fake_reboot(t):
         t.check("max_disrupted refuses a second node", False)
     except GuardRefused as e:
         t.check("max_disrupted refuses a second node", "max_disrupted" in str(e))
-    cold = a.power_cycle()
+    cold = a.reboot(via="power_cycle")
     t.check("a reboot action waits for the new boot", cold.old_boot_id == boot.new_boot_id and cold.new_boot_id == "boot-cold", evidence=cold.raw)
-    t.check("an action returns its value", a.name_with("-x") == "a-x")
+    t.check("an action returns its value", a.action("name_with", "-x") == "a-x")
     try:
-        a.unreachable_bmc()
+        a.reboot(via="unreachable_bmc")
         t.check("a failed reboot action raises", False)
     except RuntimeError:
         t.check("a failed reboot action raises", True)

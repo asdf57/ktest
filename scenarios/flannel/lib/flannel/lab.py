@@ -1,10 +1,8 @@
 """The lab a trial runs in: settings from the site file's `vars.flannel`."""
 
-from typing import Any
+from ktest import JSON, Node, Test
 
-from ktest import Node, Test
-
-DEFAULTS: dict[str, Any] = {
+DEFAULTS: JSON = {
     "node": "beelink",
     "script_dir": "/work/private",  # private copies of the startup script (never in git): guard-vN
     "lab_dir": "/work",  # flannel-investigation/lab-data (lab copies of some experiment plays)
@@ -26,14 +24,14 @@ class Lab:
         settings = t.settings("flannel", DEFAULTS)
         self.t = t
         self.label = label
-        self.node: Node = t.node(settings["node"])
-        self.script_dir: str = settings["script_dir"]
-        self.lab_dir: str = settings["lab_dir"]
-        self.experiments: str = settings["experiments"]
-        self.kubectl: str = settings["kubectl"]
-        self.refresh_credentials: str = settings["refresh_credentials"]
-        self.api_host: str = settings["api_host"]
-        self.observe: bool = settings["observe"]
+        self.node: Node = t.node(settings.str("node"))
+        self.script_dir = settings.str("script_dir")
+        self.lab_dir = settings.str("lab_dir")
+        self.experiments = settings.str("experiments")
+        self.kubectl = settings.str("kubectl")
+        self.refresh_credentials = settings.str("refresh_credentials")
+        self.api_host = settings.str("api_host")
+        self.observe = settings.bool("observe")
 
     def note(self, log: str, line: str) -> None:
         """A line of one of the lab's side logs (kpdel.log, earlydel.log, ...), prefixed with the label like the lab's."""
@@ -44,4 +42,4 @@ class Lab:
 
     def flannel_ready(self) -> bool:
         """Flannel is up on the node: it wrote its subnet file."""
-        return self.node.ok(f"test -s {SUBNET_ENV}")
+        return bool(self.node.file(SUBNET_ENV))

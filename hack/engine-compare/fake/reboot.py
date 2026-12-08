@@ -17,15 +17,15 @@ def fake_reboot(t: Test) -> None:
     except GuardRefused as e:
         t.check("max_disrupted refuses a second node", "max_disrupted" in str(e))
         t.log(f"guard: {e}")
-    cold = a.power_cycle()
+    cold = a.reboot(via="power_cycle")
     t.check("a reboot action waits for the new boot", cold.old_boot_id == boot.new_boot_id and cold.new_boot_id == "boot-cold")
-    t.check("an action returns its value", a.name_with("-x") == "a-x")
+    t.check("an action returns its value", a.action("name_with", "-x") == "a-x")
     try:
-        a.unreachable_bmc()
+        a.reboot(via="unreachable_bmc")
     except RuntimeError as e:
         t.log(f"failed action: {e}")
     try:
-        a.never_down()
+        a.reboot(via="never_down")
     except Exception as e:
         t.log(f"timeout: {type(e).__name__}: {e}")
     a.collect("hello.txt", "echo hello")

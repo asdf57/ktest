@@ -46,8 +46,8 @@ def pod_connectivity(t: Test, mtu: int) -> None:
     with t.step("each pod has a working eth0"):
         for pod in pods:
             eth0 = [i for i in pod.interfaces() if i.name == "eth0"]
-            t.check(f"{pod.label}: eth0 up with an address", eth0 and eth0[0].up and eth0[0].addresses,
-                    node=pod.node, evidence=[i.__dict__ for i in eth0])
+            t.check(f"{pod.label}: eth0 up with an address", bool(eth0 and eth0[0].up and eth0[0].addresses),
+                    node=pod.node, evidence=eth0)
 
     with t.step("pod to pod, both ways"):
         for source in pods:

@@ -1,6 +1,6 @@
 import unittest
 
-from ktest import param, seconds
+from ktest import Json, param, seconds
 from ktest._scenario import Scenario
 
 
@@ -23,11 +23,11 @@ class ScenarioTest(unittest.TestCase):
             pass
 
         s = Scenario(fn, "s", ["node.exec"], {"loops": 0, "wait": param("duration", "30m"), "flag": True, "name": param(str)})
-        params = s.describe()["params"]
+        params = Json(s.describe()).obj("params")
         self.assertEqual(params["loops"], {"type": "int", "has_default": True, "doc": "", "default": 0})
-        self.assertEqual(params["flag"]["type"], "bool")
-        self.assertEqual(params["wait"]["type"], "duration")
-        self.assertFalse(params["name"]["has_default"])
+        self.assertEqual(params.str("flag", "type"), "bool")
+        self.assertEqual(params.str("wait", "type"), "duration")
+        self.assertFalse(params.bool("name", "has_default"))
 
     def test_param_must_be_an_argument(self):
         def fn(t):
