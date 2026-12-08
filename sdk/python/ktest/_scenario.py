@@ -23,7 +23,7 @@ type Value = bool | int | float | str
 
 class Param:
     """A typed scenario parameter. `type` is int, float, bool, str or "duration"
-    (a Go duration string like "10m", or seconds)."""
+    (like "10m", "1h30m" or a number of seconds)."""
 
     def __init__(self, type: ParamType = "str", default: Value | None | _Missing = MISSING, choices: list[Value] | None = None,
                  doc: str = "") -> None:
