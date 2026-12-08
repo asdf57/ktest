@@ -15,7 +15,7 @@ A scenario is one decorated function in a Python file:
     @scenario(params={"count": param(int, 3)})
     def my_test(t: Test, count: int) -> None:
         for node in t.nodes:
-            res = node.read("uname -r")
+            res = node.run("uname -r")
             t.check(f"{node.name} answers", res.ok)
 
 Run it with `./ktest run my_test.py --set count=5`.

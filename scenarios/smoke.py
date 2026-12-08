@@ -10,10 +10,10 @@ from ktest import Json, Node, Test, scenario
 
 def check_node(t: Test, node: Node) -> None:
     """One node's checks. t.nodes.run calls this on every node at the same time."""
-    answer = node.read("uname -r; cat /proc/sys/kernel/random/boot_id", sudo=False)
+    answer = node.run("uname -r; cat /proc/sys/kernel/random/boot_id", sudo=False, check=False)
     t.check("answers over SSH", answer.ok, node=node, evidence=answer)
 
-    whoami = node.read("id -u")
+    whoami = node.run("id -u", check=False)
     t.check("sudo works", whoami.ok and whoami.stdout.strip() == "0", severity="warn", node=node, evidence=whoami)
 
     node.collect("uname.txt", "uname -a", sudo=False)
@@ -33,10 +33,6 @@ def smoke(t: Test) -> None:
             "metadata": {"name": "ktest-smoke", "namespace": namespace},
             "data": {"hello": "world"},
         })
-
-        # In --dry-run nothing was applied, so there is nothing to read back.
-        if t.dry_run:
-            return
         configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=namespace) or Json()
         t.check("ConfigMap readable after apply", configmap.str("data", "hello", default="") == "world", evidence=configmap)
         labels = configmap.obj("metadata", "labels")

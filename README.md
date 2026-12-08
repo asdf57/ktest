@@ -82,7 +82,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
-            target.exec("systemctl restart kubelet")
+            target.run("systemctl restart kubelet")
 
             # Raises (ending the test) if the node does not come back in time.
             t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")
@@ -119,34 +119,24 @@ follow it too.
 ### Run it
 
 ```sh
-./ktest run scenarios/examples/restart_kubelet.py --set node=beelink --dry-run         # shows what it would change; changes nothing
 ./ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
-./ktest describe scenarios/examples/restart_kubelet.py              # its docstring, requirements and params
+./ktest describe scenarios/examples/restart_kubelet.py              # its docstring and params
 ```
 
-Use `--dry-run` with every new test first. Commands that only read run for
-real, so you see what the test would see. Anything that would change something
-is printed instead of done.
-
-So in a dry run nothing you changed is really there. Code that reads back its
-own changes, or judges the outcome of a reboot, should stop early:
-
-```python
-if t.dry_run:
-    return
-```
+Try a new test on a throwaway cluster first (`make kind`).
 
 ### Talking to nodes
 
 ```python
 node = t.node("beelink")                # `for node in t.nodes:` loops over all; t.nodes[0] is the first
-result = node.read("cat /proc/loadavg") # only reads; runs even in --dry-run
-node.exec("systemctl restart kubelet")  # changes the node; skipped in --dry-run; raises if it fails
-node.exec("touch /run/marker", undo="rm -f /run/marker")   # undone when the test ends
-t.shell("./tools/flip-switch-port.sh 12", check=True)       # runs here, on the machine running ktest
+load = node.run("cat /proc/loadavg").stdout
+node.run("systemctl restart kubelet")   # raises CommandFailed unless it exits 0
+node.run("test -e /run/x", check=False).ok                 # check=False: look at .ok / .rc yourself
+node.run("touch /run/marker", undo="rm -f /run/marker")    # undone when the test ends
+t.shell("./tools/flip-switch-port.sh 12")                  # runs here, on the machine running ktest
 ```
 
-`read`, `exec` and `t.shell` all return a result with `.ok`, `.rc`, `.stdout` and
+`node.run` and `t.shell` return a result with `.ok`, `.rc`, `.stdout` and
 `.stderr`, plus `.lines()` and `.json()` / `.json_list()` for tools that print JSON.
 Common questions have their own calls:
 
@@ -156,32 +146,28 @@ node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.interfaces()                             # typed: name, kind, vlan_id, mtu, up, addresses
 node.pods()                                   # the pods the API has on this node
 node.k8s_object()                             # the API's Node object
-sandboxes = node.read("crictl pods -o json").json().objs("items")
+sandboxes = node.run("crictl pods -o json").json().objs("items")
 sandboxes[0].str("metadata", "name")          # typed reads along a path; JSONError names a bad one
 ```
 
 Whatever ktest hands back as JSON (Kubernetes objects, `.json()`, `hostvars`, sampler
 summaries) is a `Json`: a dict with `.str/.int/.float/.bool(*path, default=...)`,
-`.obj()`, `.objs()`, `.strs()`, `.list()` and `.has()`. Node commands run with sudo unless you pass `sudo=False`; `t.shell`
-is skipped in `--dry-run` unless you pass `readonly=True`.
+`.obj()`, `.objs()`, `.strs()`, `.list()` and `.has()`. Node commands run with sudo unless you pass `sudo=False`.
 
 An undo is written to the journal *before* its change runs, so a crash in
 between still gets cleaned up. That means an undo must also succeed when
 there is nothing to undo: `! ip link show eth0.100 > /dev/null 2>&1 || ip link del eth0.100`,
 not just `ip link del eth0.100`.
 
-Keep the difference in mind: **`read` is for looking, `exec` is for
-changing.** That is what keeps `--dry-run` honest.
-
 To do the same thing on many nodes, give `run` a function that takes one
 node. It runs on all of them at the same time and returns the results in
 node order:
 
 ```python
-uptimes = t.nodes.run(lambda n: n.read("cut -d. -f1 /proc/uptime").stdout)   # every node
+uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)   # every node
 
 coordinators = t.nodes.filter_by_group("k8s_coordinators")   # an Ansible inventory group
-coordinators.run(lambda n: n.exec("systemctl restart kubelet"))
+coordinators.run(lambda n: n.run("systemctl restart kubelet"))
 first = coordinators[0]                                        # it is a list: index it, loop over it
 port = first.hostvars["api_port"]                              # as a play sees hostvars[host]
 first.groupvars["k8s_coordinators"]                            # that group's own vars, by group name
@@ -299,7 +285,7 @@ def reprovision(t: Test, node: Node, image: str = "stable") -> None:
 
 @action
 def firmware_version(t: Test, node: Node) -> str:
-    return node.read("cat /sys/class/dmi/id/bios_version", check=True).stdout.strip()
+    return node.run("cat /sys/class/dmi/id/bios_version").stdout.strip()
 ```
 
 ```python
@@ -380,7 +366,7 @@ recovery hook:
 
 ```python
 def put_node_back(t: Test) -> None:
-    t.nodes.get("beelink").exec("systemctl start kubelet")
+    t.nodes.get("beelink").run("systemctl start kubelet")
 
 @scenario(recover=put_node_back)
 def my_test(t: Test) -> None: ...
@@ -407,7 +393,7 @@ it already has generic building blocks used across tests:
 | `ktest.timing` | `after_new_boot`: wait for a new boot, then a delay |
 | `ktest.kube_proxy` | `programmed`: does kube-proxy have a chain for every Service? |
 | `ktest.health` | health recipes (see below) |
-| `node` / `pod` as network endpoints | `pod.read(cmd)` runs in the pod's netns with the node's tools; `interfaces()`, `address_of(ifname)`, `probe(other)` (`.via()`, `.size()`, `.count()`, `.run()` returning `expect_reachable/unreachable/path/mtu/loss/latency`), `tc(dev)` (`expect_qdisc`, `expect_filter(..., offloaded=)`, `packets()`) |
+| `node` / `pod` as network endpoints | `pod.run(cmd)` runs in the pod's netns with the node's tools; `interfaces()`, `address_of(ifname)`, `probe(other)` (`.via()`, `.size()`, `.count()`, `.run()` returning `expect_reachable/unreachable/path/mtu/loss/latency`), `tc(dev)` (`expect_qdisc`, `expect_filter(..., offloaded=)`, `packets()`) |
 
 New capabilities follow the same shape: a method on the object it concerns
 (`Node`, `Pod`, `Test`) that returns a result, and the result's `expect_*`
@@ -423,7 +409,7 @@ methods record the checks. See DESIGN.md §17.1.
 4. Waits have timeouts. Each timeout is either a check or deliberately handled.
 5. Check names say what should be true.
 6. Logs and state you'd want after a failure are `collect`ed.
-7. `--dry-run` runs cleanly. `make typecheck` passes: tests are typed and checked with `ty`.
+7. `make typecheck` passes: tests are typed and checked with `ty`.
 
 ## Using ktest from your own Python
 
@@ -439,7 +425,7 @@ with KtestClient({
 }) as api:
     node = api.node("beelink")
     print([i.name for i in node.interfaces()])
-    node.exec("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
+    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
 # leaving the block undoes the changes (newest first) and writes the verdicts
 ```
 
@@ -514,7 +500,7 @@ The check returns a description of the problem, or `None` when all is well.
 - **When they run:**
   - before every test; a test doesn't run on a system with an unfixed problem.
   - after a failed test.
-  - on demand with `./ktest health` (or `--dry-run` to only look).
+  - on demand with `./ktest health`.
 - **One try per fix:** a fix runs once, then the check runs again. It counts
   as fixed only if the check is now clean.
 - **Where findings go:** into `verdicts.json`. A sweep stops while a problem

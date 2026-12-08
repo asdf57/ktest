@@ -44,16 +44,12 @@ class TrialResult:
 
     def expect_all_pods_running(self) -> bool:
         """Every pod on the node is Running with all containers ready before the watch ended."""
-        if self.t.dry_run:
-            return True
         if self.reboot is None:
             return self.t.check("all pods running after the reboot", False, node=self.lab.node, evidence="no reboot happened")
         return self.reboot.expect_recovered(None, name=f"all pods running before the watch ended ({TRIAL_MAX}s window)")
 
     def expect_no_stall(self) -> bool:
         """Flannel became ready within STALL_AFTER s of boot."""
-        if self.t.dry_run:
-            return True
         if self.reboot is None:
             return self.t.check(STALL, False, node=self.lab.node, evidence="no reboot happened")
         return self.reboot.expect_not_aborted(STALL)
@@ -62,8 +58,6 @@ class TrialResult:
         """The startup script left nothing behind: kube-proxy is not frozen, its hold mounts are gone, and
         /opt/cni/bin/portmap is the real plugin again. (Its pending release timers are its dead man's
         switch and are allowed.)"""
-        if self.t.dry_run:
-            return True
         state, node = self.end_state, self.lab.node
         thawed = self.t.check("end state: kube-proxy not frozen", state.get("kube-proxy") in ("THAWED", ""), node=node, evidence=state)
         unmounted = self.t.check("end state: no hold mounts", state.get("hold-mounts") == "0", node=node, evidence=state)
@@ -128,18 +122,15 @@ class Trial:
         """Time the boot (measure-boot.sh), stop the churn and the samplers, then read the end state and
         record the metrics."""
         t, lab = self.t, self.lab
-        if not t.dry_run:
-            with t.step("measure", node=lab.node):
-                _wait_for_flannel(result)
-                result.measure_boot_output = report.measure_boot(lab)
+        with t.step("measure", node=lab.node):
+            _wait_for_flannel(result)
+            result.measure_boot_output = report.measure_boot(lab)
         # The lab stopped the churn as soon as the reboot and its measurement were done.
         if self._churn is not None:
             self._churn.stop()
         self._open.close()
         if self._observation is not None:
             result.samplers = report.sampler_summaries(lab, self._observation)
-        if t.dry_run:
-            return
         result.end_state = report.end_state(lab)
         result.summary = report.run_summary(lab, result.pre_reboot)
         _record_metrics(result)
@@ -155,7 +146,7 @@ def flannel_late(lab: Lab) -> bool:
     """Flannel is still not ready STALL_AFTER s into the boot. A node that does not answer counts as late."""
     cmd = f'if test -s {SUBNET_ENV} || [ "$(cut -d. -f1 /proc/uptime)" -lt {STALL_AFTER} ]; then echo fine; else echo late; fi'
     try:
-        answer = lab.node.read(cmd, timeout=10)
+        answer = lab.node.run(cmd, timeout=10, check=False)
     except Exception:
         return True
     return answer.stdout.strip() == "late"
@@ -171,7 +162,7 @@ def _settle_reboot_and_watch(result: TrialResult) -> None:
     def before_reboot() -> JSON:
         kube_proxy = programmed(t, node)
         was_settled = settled(lab)
-        nat = node.read("iptables-save -t nat | wc -l", timeout=120).stdout.strip()
+        nat = node.run("iptables-save -t nat | wc -l", timeout=120, check=False).stdout.strip()
         pre: JSON = {
             "settled": was_settled,
             "programmed": kube_proxy.detail,
@@ -205,8 +196,6 @@ def _settle_reboot_and_watch(result: TrialResult) -> None:
     )
     result.reboot = watched
     result.pre_reboot = watched.before
-    if t.dry_run:
-        return
     result.stalled = watched.aborted
     result.settled_after = watched.recovered_after
 

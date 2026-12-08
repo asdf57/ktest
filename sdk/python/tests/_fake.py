@@ -27,7 +27,7 @@ class SDKTestCase(unittest.TestCase):
         patcher = mock.patch("ktest._rpc.direct", direct)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.t = Test(Json({"run_id": "r1", "run_label": "l1", "run_dir": "/tmp", "params": {}, "dry_run": False}))
+        self.t = Test(Json({"run_id": "r1", "run_label": "l1", "run_dir": "/tmp", "params": {}}))
 
     def answer(self, method: str, value: Any) -> None:
         self._answers[method] = value if callable(value) else (lambda **_: value)

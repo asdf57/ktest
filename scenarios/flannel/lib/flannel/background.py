@@ -38,7 +38,7 @@ def delete_kube_proxy_while_held(lab: Lab, old_boot: str, stopping: threading.Ev
     if not lab.t.wait.new_boot(lab.node, old_boot, interval=1, stopping=stopping):
         return
     while not stopping.is_set():
-        if lab.node.read("pgrep -x kube-proxy").ok:
+        if lab.node.run("pgrep -x kube-proxy", check=False).ok:
             break
         stopping.wait(1)
     if stopping.wait(3):
@@ -46,7 +46,7 @@ def delete_kube_proxy_while_held(lab: Lab, old_boot: str, stopping: threading.Ev
     pods = lab.t.k8s.pods("kube-system", selector="k8s-app=kube-proxy", node=lab.node)
     for p in pods:
         lab.t.k8s.delete("v1", "Pod", p.name, namespace="kube-system")
-    freezer = lab.node.read(KUBE_PROXY_FREEZER_STATE, timeout=30).stdout.strip()
+    freezer = lab.node.run(KUBE_PROXY_FREEZER_STATE, timeout=30, check=False).stdout.strip()
     lab.note("kpdel.log", f"deleted {[p.name for p in pods]} (kube-proxy freezer: {freezer})")
     started = time.monotonic()
     while time.monotonic() - started < 10 * 60 and not stopping.is_set():

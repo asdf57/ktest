@@ -356,7 +356,6 @@ class Options:
     site_path: str = ""
     scenario: str = ""
     sets: list[str] = field(default_factory=list)
-    dry_run: bool = False
     yes: bool = False
     out: TextIO = sys.stdout
 
@@ -459,7 +458,6 @@ class Run:
         self.ssh = env.ssh
         self.meta = meta
         self.params = params
-        self.dry_run = opts.dry_run
         self.yes = opts.yes
         self.id = ""
         self.label = ""
@@ -519,7 +517,7 @@ class Run:
         write_json(os.path.join(self.dir, "run.json"), dict(  # a map in Go: sorted keys
             id=self.id, label=self.label, scenario=self.scenario, meta=self.meta.to_json(), site=self.site.path,
             cluster=self.kube.host if self.kube is not None else "", nodes=[n.to_json() for n in self.nodes],
-            dry_run=self.dry_run, version=version(), started=GoTime.now().rfc3339()))
+            version=version(), started=GoTime.now().rfc3339()))
 
     def node(self, name: str) -> Node:
         for n in self.nodes:
@@ -533,8 +531,6 @@ class Run:
         """Run the scenario child, then collectors and undo, and write the verdicts."""
         started = GoTime.now()
         self.log.printf(f"run {self.id}: scenario {self.meta.name} params {compact(self.params)}")
-        if self.dry_run:
-            self.log.printf("DRY RUN: changes are logged, not made")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
         signals = {"count": 0}
@@ -690,8 +686,7 @@ class Run:
 
     def rpc_info(self, ctx: Context, raw: dict[str, Any]) -> Any:
         return {"run_id": self.id, "run_label": self.label, "vars": self.site.vars, "health": self.site.health,
-                "actions": self.site.actions, "run_dir": self.dir, "scenario": self.meta.name, "params": self.params,
-                "dry_run": self.dry_run}
+                "actions": self.site.actions, "run_dir": self.dir, "scenario": self.meta.name, "params": self.params}
 
     def rpc_error(self, ctx: Context, raw: dict[str, Any]) -> Any:
         p = Spec("", message="str").decode(raw)
@@ -752,15 +747,10 @@ class Run:
         return value
 
     def rpc_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("execParams", node="str", cmd="str", sudo="optbool", timeout="any", stdin="str", readonly="bool", undo="str").decode(raw)
+        p = Spec("execParams", node="str", cmd="str", sudo="optbool", timeout="any", stdin="str", undo="str").decode(raw)
         n = self.node(p["node"])
         sudo = p["sudo"] is None or p["sudo"]
         timeout = duration_or(p["timeout"], 60)
-        if not p["readonly"]:
-            self.r.event("engine", "node.exec", n.name, {"cmd": truncate(p["cmd"], 300)})
-            if self.dry_run:
-                self.log.printf(f"DRY RUN exec on {n.name}: {truncate(p['cmd'], 300)}")
-                return {"rc": 0, "stdout": "", "stderr": "", "dry_run": True}
         undo_id = 0
         if p["undo"]:
             undo_id = self.j.push(f"exec on {n.name}: {truncate(p['undo'], 200)}", undo.exec_(n.name, p["undo"], sudo))
@@ -806,9 +796,7 @@ class Run:
     def rpc_reboot(self, ctx: Context, raw: dict[str, Any]) -> Any:
         """Reboot through the site's node.reboot backend."""
         backend = self.site.backends["node.reboot"]
-        n, pending, dry = self.start_reboot(ctx, raw, backend.name)
-        if pending is None:
-            return dry
+        n, pending = self.start_reboot(ctx, raw, backend.name)
         try:
             if backend.name == "ssh":
                 self.ssh.issue_reboot(ctx.with_timeout(60), n)
@@ -830,9 +818,7 @@ class Run:
 
     def rpc_reboot_begin(self, ctx: Context, raw: dict[str, Any]) -> Any:
         """Start a reboot that a site action issues; node.reboot.end waits for the new boot ID."""
-        n, pending, dry = self.start_reboot(ctx, raw, "")
-        if pending is None:
-            return dry
+        n, pending = self.start_reboot(ctx, raw, "")
         with self._lock:
             if n.name in self.reboots:
                 raise params_error(f"a reboot of {n.name} is already in progress")
@@ -841,8 +827,6 @@ class Run:
 
     def rpc_reboot_end(self, ctx: Context, raw: dict[str, Any]) -> Any:
         p = Spec("rebootParams", node="str", timeout="any", via="str", error="str").decode(raw)
-        if self.dry_run:
-            return {"dry_run": True}
         n = self.node(p["node"])
         with self._lock:
             pending = self.reboots.pop(n.name, None)
@@ -853,16 +837,12 @@ class Run:
             return None
         return self.await_reboot(ctx, n, pending)
 
-    def start_reboot(self, ctx: Context, raw: dict[str, Any], backend: str) -> tuple[Node, PendingReboot | None, Any]:
-        """Check the guards, note the boot ID, pause observations of the node. In --dry-run only
-        the dry-run result."""
+    def start_reboot(self, ctx: Context, raw: dict[str, Any], backend: str) -> tuple[Node, PendingReboot]:
+        """Check the guards, note the boot ID, pause observations of the node."""
         p = Spec("rebootParams", node="str", timeout="any", via="str", error="str").decode(raw)
         n = self.node(p["node"])
         timeout = duration_or(p["timeout"], 15 * 60)
         via = f"action {p['via']}" if p["via"] else backend
-        if self.dry_run:
-            self.log.printf(f"DRY RUN reboot {n.name} via {via}")
-            return n, None, {"dry_run": True}
         self.confirm("node.reboot", n.name)
         self.disrupt(n, "node.reboot")
         try:
@@ -873,7 +853,7 @@ class Run:
         self.log.printf(f"rebooting {n.name} via {via} (boot_id {old})")
         self.r.event("engine", "reboot.requested", n.name, {"backend": via, "boot_id": old})
         pending.paused = self.before_reboot(ctx, n)
-        return n, pending, None
+        return n, pending
 
     def abandon_reboot(self, ctx: Context, n: Node, pending: PendingReboot, reason: str) -> None:
         """A reboot that was never issued: observations continue in this boot."""
@@ -930,10 +910,6 @@ class Run:
                 if exists and owner != self.label:
                     raise guard_error(f"{ref} already exists and was not created by this run; undo would delete it. Pass undo=False to change it without undo")
             self.r.event("engine", "k8s.apply", "", {"ref": str(ref)})
-            if self.dry_run:
-                self.log.printf(f"DRY RUN apply {ref}")
-                refs.append(ref.to_json())
-                continue
             if with_undo:
                 undo_ids.append(self.j.push(f"delete {ref}", undo.k8s_delete(ref.to_json())))
             self.k.apply(ctx, obj, self.label if with_undo else "")
@@ -959,9 +935,6 @@ class Run:
         ref = self._ref(p["ref"])
         patch_type = p["type"] or "merge"
         self.r.event("engine", "k8s.patch", "", {"ref": str(ref), "patch": p["patch"]})
-        if self.dry_run:
-            self.log.printf(f"DRY RUN patch {ref}: {compact(p['patch'])}")
-            return {"dry_run": True}
         undo_id = 0
         if p["undo_patch"] is not None:
             undo_id = self.j.push(f"patch {ref} back", undo.k8s_patch(ref.to_json(), patch_type, p["undo_patch"]))
@@ -973,9 +946,6 @@ class Run:
         ref = self._ref(p["ref"])
         wait = duration_or(p["wait"], 0)
         self.r.event("engine", "k8s.delete", "", {"ref": str(ref)})
-        if self.dry_run:
-            self.log.printf(f"DRY RUN delete {ref}")
-            return {"dry_run": True}
         self.k.delete(ctx, ref, wait)
 
     def rpc_play(self, ctx: Context, raw: dict[str, Any]) -> Any:
@@ -985,9 +955,6 @@ class Run:
         if not os.path.exists(path):
             raise params_error(f"play {p['play']}: stat {path}: no such file or directory")
         self.r.event("engine", "ansible.play", p["limit"], {"play": p["play"], "vars": p["vars"]})
-        if self.dry_run:
-            self.log.printf(f"DRY RUN play {p['play']} limit={p['limit']} vars={compact(p['vars'])}")
-            return {"dry_run": True}
         undo_id = 0
         if p["undo_play"] or p["undo_vars"] is not None:
             play = p["undo_play"] or p["play"]
@@ -1103,13 +1070,9 @@ class Run:
         return Struct(rc=rc, stdout=done.stdout.decode(errors="replace"), stderr=done.stderr.decode(errors="replace"), duration=done.duration)
 
     def rpc_local_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec("", cmd="str", timeout="any", readonly="bool", env="strmap", stream="bool").decode(raw)
+        p = Spec("", cmd="str", timeout="any", env="strmap", stream="bool").decode(raw)
         timeout = duration_or(p["timeout"], 60)
-        if not p["readonly"]:
-            self.r.event("engine", "local.exec", "", {"cmd": truncate(p["cmd"], 300)})
-            if self.dry_run:
-                self.log.printf(f"DRY RUN local: {truncate(p['cmd'], 300)}")
-                return Struct(rc=0, stdout="", stderr="", duration=0.0)
+        self.r.event("engine", "local.exec", "", {"cmd": truncate(p["cmd"], 300)})
         return self.local_run(ctx.with_timeout(timeout), p["cmd"], p["env"], p["stream"])
 
     def rpc_health_report(self, ctx: Context, raw: dict[str, Any]) -> Any:
@@ -1163,9 +1126,6 @@ class Run:
         with self._lock:
             obs = Observation(len(self.observations) + 1, nodes, samplers, flags, max_age)
             self.observations.append(obs)
-        if self.dry_run:
-            self.log.printf(f"DRY RUN observe {','.join(samplers)} on {','.join(nodes)}")
-            return {"id": obs.id}
         for name in nodes:
             n = self.node(name)
             try:
@@ -1579,13 +1539,12 @@ def run(ctx: Context, opts: Options) -> int:
     return code
 
 
-def health(ctx: Context, site_path: str, dry_run: bool, out: TextIO) -> int:
+def health(ctx: Context, site_path: str, out: TextIO) -> int:
     """The built-in health scenario: the site's recipes are checked before it and what is broken is fixed."""
     sdk = sdk_path()
     if not sdk:
         raise ParamError("sdk/python not found (set KTEST_HOME)")
-    return run(ctx, Options(site_path=site_path, scenario=os.path.join(sdk, "ktest", "builtin", "health_check.py"), dry_run=dry_run,
-                            yes=True, out=out))
+    return run(ctx, Options(site_path=site_path, scenario=os.path.join(sdk, "ktest", "builtin", "health_check.py"), yes=True, out=out))
 
 
 __all__ = ["Env", "Meta", "Options", "ParamError", "RunError", "SiteError", "describe", "health", "load_env", "resolve_params", "run",

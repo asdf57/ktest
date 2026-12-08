@@ -112,7 +112,6 @@ class Result:
     stdout: str
     stderr: str
     duration: float
-    dry_run: bool
     handle: Handle
 
     @classmethod
@@ -122,7 +121,6 @@ class Result:
             stdout=raw.str("stdout", default=""),
             stderr=raw.str("stderr", default=""),
             duration=raw.float("duration", default=0.0),
-            dry_run=raw.bool("dry_run", default=False),
             handle=Handle([raw.int("undo_id", default=0)]),
         )
 
@@ -152,12 +150,10 @@ class Boot:
     node: str | None
     old_boot_id: str | None
     new_boot_id: str | None
-    dry_run: bool
 
     @classmethod
     def from_raw(cls, raw: Json) -> "Boot":
-        return cls(raw, raw.str("node", default=None), raw.str("old_boot_id", default=None),
-                   raw.str("new_boot_id", default=None), raw.bool("dry_run", default=False))
+        return cls(raw, raw.str("node", default=None), raw.str("old_boot_id", default=None), raw.str("new_boot_id", default=None))
 
 
 @dataclass
@@ -290,26 +286,15 @@ class Pod(Endpoint):
         return f"{self.namespace}/{self.name}"
 
     @override
-    def read(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = False) -> "Result":
-        """Run a read-only command in the pod's network namespace (also runs in --dry-run)."""
-        raw = call_obj("node.exec", node=self.host, cmd=pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout,
-                       stdin=stdin, readonly=True)
-        res = Result.from_raw(raw)
-        if check and not res.ok:
-            raise CommandFailed(self.label, cmd, res)
-        return res
-
-    def exec(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True,
-             undo: str | None = None) -> "Result":
-        """Run a command that may change the pod's network namespace; with undo=<cmd>, that command runs in it
-        at cleanup. Skipped in --dry-run."""
-        undo_cmd = None
-        if undo is not None:
-            undo_cmd = pod_netns_command(self.uid, undo)
+    def run(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True,
+            undo: str | None = None) -> "Result":
+        """Run a command in the pod's network namespace, on its node. check=True raises CommandFailed unless
+        it exits 0; undo=<cmd> runs in the namespace at cleanup."""
+        undo_cmd = pod_netns_command(self.uid, undo) if undo is not None else None
         raw = call_obj("node.exec", node=self.host, cmd=pod_netns_command(self.uid, cmd), sudo=sudo, timeout=timeout,
                        stdin=stdin, undo=undo_cmd)
         res = Result.from_raw(raw)
-        if check and not res.ok and not res.dry_run:
+        if check and not res.ok:
             raise CommandFailed(self.label, cmd, res)
         return res
 
@@ -381,18 +366,12 @@ class Node(Endpoint):
     def label(self) -> str:
         return self.name
 
-    def exec(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True, undo: str | None = None) -> Result:
-        """Run a command that may change the node. With undo=<cmd>, that command
-        is journalled first and runs at cleanup. Skipped in --dry-run."""
-        res = Result.from_raw(call_obj("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo=undo))
-        if check and not res.ok:
-            raise CommandFailed(self.name, cmd, res)
-        return res
-
     @override
-    def read(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = False) -> Result:
-        """Run a read-only command (also runs in --dry-run)."""
-        res = Result.from_raw(call_obj("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, readonly=True))
+    def run(self, cmd: str, sudo: bool = True, timeout: Duration = 60, stdin: str | None = None, check: bool = True,
+            undo: str | None = None) -> Result:
+        """Run a command on the node over SSH. check=True raises CommandFailed unless it exits 0 (check=False
+        to look at .rc yourself). undo=<cmd> is journalled before the command runs and runs at cleanup."""
+        res = Result.from_raw(call_obj("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo=undo))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
@@ -403,18 +382,18 @@ class Node(Endpoint):
     def reachable(self, timeout: Duration = 30) -> bool:
         """Whether the node answers over SSH now (False while it is down or rebooting)."""
         try:
-            return self.read("true", sudo=False, timeout=timeout).ok
+            return self.run("true", sudo=False, timeout=timeout, check=False).ok
         except KtestError:
             return False
 
-    def run_script(self, path: str, *args: str, sudo: bool = True, timeout: Duration = 300) -> Result:
-        """Run a local script file on the node (bash -s, read-only)."""
+    def run_script(self, path: str, *args: str, sudo: bool = True, timeout: Duration = 300, check: bool = True) -> Result:
+        """Run a local script file on the node (bash -s)."""
         with open(path) as f:
             script = f.read()
         cmd = "bash -s"
         if args:
             cmd = "bash -s -- " + shlex.join(args)
-        return self.read(cmd, sudo=sudo, timeout=timeout, stdin=script)
+        return self.run(cmd, sudo=sudo, timeout=timeout, stdin=script, check=check)
 
     def at_boot(self, command: "str | BootCommand", at: float | None = None, tag: str = "ktest-at-boot") -> Result:
         """Run `command` once in the node's NEXT boot, at `at` seconds since boot (sh -c, as root).
@@ -451,10 +430,10 @@ WantedBy=multi-user.target
                    f"printf '%s\\n%s\\n' {shlex.quote(str(int(at)))} {shlex.quote(command)} > {armed}\nchmod 0600 {armed}\n"
                    f"systemctl daemon-reload\nsystemctl enable --quiet {name}.service")
         undo = f"systemctl disable --quiet {name}.service 2>/dev/null; rm -f {unit} {runner} {armed}; systemctl daemon-reload"
-        return self.exec(install, undo=undo, timeout=60)
+        return self.run(install, undo=undo, timeout=60)
 
     def uptime(self) -> float:
-        return float(self.read("cut -d' ' -f1 /proc/uptime", sudo=False, check=True).stdout)
+        return float(self.run("cut -d' ' -f1 /proc/uptime", sudo=False, check=True).stdout)
 
     def reboot(self, timeout: Duration = "15m", via: str | None = None, **action_args: object) -> Boot:
         """Reboot through the site's node.reboot backend, or with via=<name> through a site action
@@ -474,7 +453,7 @@ WantedBy=multi-user.target
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
         node.file("/proc/sys/net/ipv4/ip_forward"))."""
-        res = self.read(f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}")
+        res = self.run(f"cat -- {shlex.quote(path)} 2>/dev/null || {{ test -e {shlex.quote(path)} && exit 2; exit 3; }}", check=False)
         if res.rc == 3:
             return None
         if not res.ok:
@@ -483,7 +462,7 @@ WantedBy=multi-user.target
 
     def has_file(self, path: str) -> bool:
         """Whether the path exists on the node (a file, directory or anything else)."""
-        res = self.read(f"test -e {shlex.quote(path)}")
+        res = self.run(f"test -e {shlex.quote(path)}", check=False)
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
@@ -522,7 +501,7 @@ WantedBy=multi-user.target
             cmd.append("-k")
         for u in units or []:
             cmd += ["-u", u]
-        res = self.read(shlex.join(cmd), timeout=300)
+        res = self.run(shlex.join(cmd), timeout=300, check=False)
         pattern = None
         if grep:
             pattern = re.compile(grep)
@@ -563,7 +542,7 @@ WantedBy=multi-user.target
     def boot_timeline(self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None) -> BootTimeline:
         """Boot milestones from systemd (units started/active, failed units),
         file appearance (mtime) and the start of the oldest process per name."""
-        head = self.read(
+        head = self.run(
             "cat /proc/sys/kernel/random/boot_id; cut -d' ' -f1 /proc/uptime; awk '/^btime/ {print $2}' /proc/stat; "
             "systemctl show -p UserspaceTimestampMonotonic -p FinishTimestampMonotonic",
             check=True,
@@ -582,7 +561,7 @@ WantedBy=multi-user.target
         )
         if units:
             props = "Id,LoadState,ActiveState,SubState,Result,NRestarts,InactiveExitTimestampMonotonic,ExecMainStartTimestampMonotonic,ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic"
-            out = self.read(f"systemctl show -p {props} -- {shlex.join(units)}", check=True).stdout
+            out = self.run(f"systemctl show -p {props} -- {shlex.join(units)}", check=True).stdout
             for block in out.split("\n\n"):
                 p = _props(block)
                 if not p.get("Id") or p.get("LoadState") == "not-found":
@@ -598,15 +577,15 @@ WantedBy=multi-user.target
                     active=_usec(p.get("ActiveEnterTimestampMonotonic")),
                     inactive=_usec(p.get("InactiveEnterTimestampMonotonic")),
                 )
-        failed = self.read("systemctl list-units --state=failed --plain --no-legend --no-pager").stdout
+        failed = self.run("systemctl list-units --state=failed --plain --no-legend --no-pager", check=False).stdout
         timeline.failed = [line.split()[0] for line in failed.splitlines() if line.strip()]
         for f in files or []:
-            res = self.read(f"stat -c %Y {shlex.quote(f)}")
+            res = self.run(f"stat -c %Y {shlex.quote(f)}", check=False)
             timeline.files[f] = None
             if res.ok:
                 timeline.files[f] = float(int(res.stdout) - btime)
         for name in processes or []:
-            res = self.read(f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat")
+            res = self.run(f"pid=$(pgrep -xo {shlex.quote(name)}) && awk '{{print $22}}' /proc/$pid/stat", check=False)
             timeline.processes[name] = None
             if res.ok and res.stdout.strip():
                 timeline.processes[name] = int(res.stdout) / 100  # clock ticks (USER_HZ 100) to seconds
@@ -1005,7 +984,6 @@ class Test:
         self.run_dir: str = info.str("run_dir")
         self.params: Json = info.obj("params")
         self.vars: Json = info.obj("vars")  # the site file's free-form `vars:`
-        self.dry_run: bool = info.bool("dry_run")
         self.nodes = Nodes(self)
         self.k8s = K8s()
         self.ansible = Ansible()
@@ -1039,11 +1017,10 @@ class Test:
         call("check", name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
         return bool(ok)
 
-    def shell(self, cmd: str, timeout: Duration = 60, readonly: bool = False, check: bool = False, env: dict[str, str] | None = None) -> Result:
+    def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
         """Run sh -c cmd here, on the machine running ktest (in the site file's directory), output
-        streamed to the run log. Skipped in --dry-run unless readonly."""
-        res = Result.from_raw(call_obj("local.exec", cmd=cmd, timeout=timeout, readonly=readonly or None, env=dict(env) if env else None,
-                                       stream=True))
+        streamed to the run log. check=True raises CommandFailed unless it exits 0."""
+        res = Result.from_raw(call_obj("local.exec", cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True))
         if check and not res.ok:
             raise CommandFailed("local", cmd, res)
         return res

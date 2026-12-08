@@ -19,7 +19,7 @@ def programmed(t: Test, node: Node, tolerance: int = 20) -> Programmed:
     for endpoints in t.k8s.list("v1", "Endpoints", all_namespaces=True):
         if _has_address(endpoints):
             expected += 1
-    out = node.read("iptables-save -t nat | grep -c '^:KUBE-SVC-'", timeout=120).stdout.strip()
+    out = node.run("iptables-save -t nat | grep -c '^:KUBE-SVC-'", timeout=120, check=False).stdout.strip()
     chains = 0
     if out.isdigit():
         chains = int(out)

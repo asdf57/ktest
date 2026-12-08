@@ -13,7 +13,7 @@ def body(*lines: str) -> str:
     return HEADER + "".join(f"    {line}\n" for line in lines)
 
 
-TOUCH_MARKER = 't.node("a").exec("touch $KTEST_FAKE_NODE/marker", undo="rm -f $KTEST_FAKE_NODE/marker")'
+TOUCH_MARKER = 't.node("a").run("touch $KTEST_FAKE_NODE/marker", undo="rm -f $KTEST_FAKE_NODE/marker")'
 
 ACTIONS = """
 from ktest import Node, Test, action
@@ -37,7 +37,7 @@ class RunTest(unittest.TestCase):
         self.marker = self.cluster.node_file("a", "marker")
 
     def test_a_change_is_undone_when_the_run_passes(self) -> None:
-        run = self.cluster.run(body(TOUCH_MARKER, 't.check("marker made", t.node("a").read("test -e $KTEST_FAKE_NODE/marker").ok)'))
+        run = self.cluster.run(body(TOUCH_MARKER, 't.check("marker made", t.node("a").run("test -e $KTEST_FAKE_NODE/marker", check=False).ok)'))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(run.checks(), {"marker made": "pass"})
         self.assertFalse(self.marker.exists())
@@ -55,16 +55,9 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.checks(), {"one is two": "fail", "fine": "pass"})
 
     def test_an_undo_that_fails_leaves_cleanup_incomplete(self) -> None:
-        run = self.cluster.run(body('t.node("a").exec("true", undo="exit 1")'))
+        run = self.cluster.run(body('t.node("a").run("true", undo="exit 1")'))
         self.assertEqual(run.code, 3, run.output)
         self.assertEqual(run.verdicts().str("status"), "cleanup-incomplete")
-
-    def test_dry_run_reads_but_does_not_change(self) -> None:
-        run = self.cluster.run(body(TOUCH_MARKER, 't.check("read ran", t.node("a").read("cat $KTEST_FAKE_NODE/boot_id").stdout == "boot-1\\n")'),
-                               "--dry-run")
-        self.assertEqual(run.code, 0, run.output)
-        self.assertEqual(run.checks(), {"read ran": "pass"})
-        self.assertFalse(self.marker.exists())
 
     def test_collect_saves_command_output_in_the_run_dir(self) -> None:
         run = self.cluster.run(body('t.node("a").collect("hello.txt", "echo hello")'))

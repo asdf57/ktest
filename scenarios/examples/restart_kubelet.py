@@ -25,7 +25,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
-            target.exec("systemctl restart kubelet")
+            target.run("systemctl restart kubelet")
 
             # Raises (ending the test) if the node does not come back in time.
             t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")

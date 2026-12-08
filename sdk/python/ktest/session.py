@@ -8,7 +8,7 @@ no background process).
         "ssh_key": "~/.ssh/id_ed25519",
         # "kubeconfig": "...",              # default: $KUBECONFIG, then ~/.kube/config
     })
-    api.node("worker-1").read("uname -r").stdout
+    api.node("worker-1").run("uname -r").stdout
     api.k8s.apply({...})                    # journalled, like in a scenario
     api.close()                             # undo what was changed, write the verdicts
 
@@ -52,7 +52,6 @@ class KtestConfig(TypedDict, total=False):
     actions: site action files (node.<action>() calls).
     vars: free-form settings (api.vars, api.settings()).
     results: where the session's run dir goes (default ./ktest-runs).
-    dry_run: log changes instead of making them.
     yes: do not ask on the terminal before reboots.
     out: where the log goes (default stdout).
     """
@@ -71,7 +70,6 @@ class KtestConfig(TypedDict, total=False):
     actions: list[str]
     vars: dict[str, JSONValue]
     results: str
-    dry_run: bool
     yes: bool
     out: TextIO
 
@@ -137,7 +135,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     site = cfg.get("site") or _write_site(cfg)
     ctx = background()
     env = core.load_env(ctx, site, out)
-    r = core.Run(env, "", core.Meta("session"), {}, core.Options(site_path=site, dry_run=cfg.get("dry_run", False), yes=cfg.get("yes", False), out=out))
+    r = core.Run(env, "", core.Meta("session"), {}, core.Options(site_path=site, yes=cfg.get("yes", False), out=out))
     if not cfg.get("site"):
         r.cwd = os.getcwd()  # api.shell runs where Python runs, not in the results dir
     r.create_dir()
@@ -149,7 +147,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     started = core.GoTime.now()
     control = tempfile.mkdtemp(prefix="ktest-")
     r.ssh.multiplex(control)
-    r.log.printf(f"session {r.id}" + (" (DRY RUN: changes are logged, not made)" if cfg.get("dry_run") else ""))
+    r.log.printf(f"session {r.id}")
     r.r.event("engine", "scenario.start", "", {"params": {}})
     methods = r.methods()
 

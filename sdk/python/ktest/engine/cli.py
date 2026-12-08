@@ -20,7 +20,7 @@ from .site import InitOptions, SiteError, render
 USAGE = """usage: ktest <command> [flags]
 
 commands:
-  run <scenario.py>     run a scenario (--set key=value, --dry-run, --yes)
+  run <scenario.py>     run a scenario (--set key=value, --yes)
   sweep <scenario.py>...  run scenarios --repeat N times, interleaved (--set, --resume DIR, --yes)
   compare <dir>...      metrics per scenario over the runs of a sweep (or run dirs)
   describe <scenario.py> print a scenario's params and requirements
@@ -160,13 +160,12 @@ def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) ->
     try:
         if command == "run":
             fs.add("set", "multi", None, "scenario param key=value (repeatable)")
-            fs.add("dry-run", "bool", False, "log changes instead of making them")
             fs.add("yes", "bool", False, "do not ask before guarded actions (reboots)")
             pos = fs.parse(args, err)
             if len(pos) != 1:
-                err.write("usage: ktest run <scenario.py> [--set key=value ...] [--dry-run] [--yes]\n")
+                err.write("usage: ktest run <scenario.py> [--set key=value ...] [--yes]\n")
                 return 2
-            code = run(ctx, Options(fs.get("site"), pos[0], fs.get("set"), fs.get("dry-run"), fs.get("yes"), out))
+            code = run(ctx, Options(fs.get("site"), pos[0], fs.get("set"), fs.get("yes"), out))
         elif command == "sweep":
             fs.add("set", "multi", None, "param key=value for every scenario that declares it (repeatable)")
             fs.add("repeat", "int", 1, "runs per scenario")
@@ -194,9 +193,8 @@ def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) ->
             fs.parse(args, err)
             code = doctor(ctx, fs.get("site"), out)
         elif command == "health":
-            fs.add("dry-run", "bool", False, "only check, do not fix")
             fs.parse(args, err)
-            code = health(ctx, fs.get("site"), fs.get("dry-run"), out)
+            code = health(ctx, fs.get("site"), out)
         elif command == "recover":
             pos = fs.parse(args, err)
             if len(pos) != 1:
@@ -288,7 +286,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
             ctx.raise_if_done()
             out.write(f"\n=== sweep {index + 1}/{total}: {meta.name} (repeat {r})\n")
             out.flush()
-            code, run_dir = run_scenario(ctx, env, path, meta, params, Options(site_path, path, [], False, yes, out))
+            code, run_dir = run_scenario(ctx, env, path, meta, params, Options(site_path, path, [], yes, out))
             status = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, "")
             append_ledger(ledger, Struct(index=index, scenario=path, repeat=r, run_dir=run_dir, status=status, exit=code,
                                          finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))

@@ -114,7 +114,7 @@ def end_state(lab: Lab) -> dict[str, str]:
            "elf=$(head -c 4 /opt/cni/bin/portmap | tail -c 3) "
            "timers=$(systemctl list-units --all --no-legend 'flannel-startup-hold-release-*.timer' | grep -c .) "
            "uptime=$(cut -d. -f1 /proc/uptime) boots-chaos=$(journalctl -b -t homelab-boot-chaos --no-pager -q | wc -l)")
-    line = lab.node.read(cmd, timeout=60).stdout.strip()
+    line = lab.node.run(cmd, timeout=60, check=False).stdout.strip()
     lab.note("end-state.log", f"end state: {line}")
     return dict(kv.split("=", 1) for kv in line.split() if "=" in kv)
 

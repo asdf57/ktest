@@ -29,7 +29,7 @@ def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | Non
         cmd += f" mtu {mtu}"
     cmd += f" type vlan id {vlan_id} && ip addr add {address} dev {name} && ip link set {name} up"
     # The undo is journalled before the change runs, so it must also succeed when there is nothing to remove.
-    node.exec(cmd, undo=f"! ip link show {name} > /dev/null 2>&1 || ip link del {name}")
+    node.run(cmd, undo=f"! ip link show {name} > /dev/null 2>&1 || ip link del {name}")
     return name
 
 
@@ -42,8 +42,6 @@ def vlan_connectivity(t: Test, parent: str) -> None:
         same_b = add_vlan(b, parent, SAME_VLAN, "192.168.100.2/24", MTU)
         lonely_a = add_vlan(a, parent, 200, "192.168.150.1/24")
         lonely_b = add_vlan(b, parent, 300, "192.168.150.2/24")
-        if t.dry_run:
-            return
 
     with t.step("the interfaces are up with their VLAN IDs"):
         for node, wanted in ((a, {same_a: SAME_VLAN, lonely_a: 200}), (b, {same_b: SAME_VLAN, lonely_b: 300})):

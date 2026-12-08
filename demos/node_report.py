@@ -15,7 +15,7 @@ with KtestClient(config()) as api:
     node = api.node(NODE)
 
     # One SSH round trip for the host facts.
-    host = node.read(
+    host = node.run(
         ". /etc/os-release; echo \"$PRETTY_NAME\"; uname -r; cut -d' ' -f1 /proc/uptime; nproc; "
         "awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo; "
         "containerd --version | awk '{print $3}'; stat -fc %T /sys/fs/cgroup",

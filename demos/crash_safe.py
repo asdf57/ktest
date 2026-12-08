@@ -33,8 +33,8 @@ print(f"{NODE} before: {SYSCTL}={original[0]}, {FILE} exists={original[1]}")
 try:
     with KtestClient(config()) as api:
         node = api.node(NODE)
-        node.exec(f"sysctl -w {SYSCTL}=600", undo=f"sysctl -w {SYSCTL}={shlex.quote(original[0])}")
-        node.exec(f"echo demo > {FILE}", undo=f"rm -f {FILE}")
+        node.run(f"sysctl -w {SYSCTL}=600", undo=f"sysctl -w {SYSCTL}={shlex.quote(original[0])}")
+        node.run(f"echo demo > {FILE}", undo=f"rm -f {FILE}")
         print(f"{NODE} changed: {SYSCTL}={state(api)[0]}, {FILE} exists={state(api)[1]}")
         raise SimulatedCrash("something went wrong in the middle of the test")
 except SimulatedCrash as e:

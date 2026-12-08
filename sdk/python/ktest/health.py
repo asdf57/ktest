@@ -82,7 +82,7 @@ def _check(t: Test, r: Recipe) -> str | None:
 
 
 def ensure_healthy(t: Test, phase: str) -> list[Finding]:
-    """Run every recipe's check; fix what is broken (not in --dry-run); report to the engine.
+    """Run every recipe's check; fix what is broken; report to the engine.
     Returns the findings (empty when healthy)."""
     findings: list[Finding] = []
     for r in _recipes:
@@ -91,7 +91,7 @@ def ensure_healthy(t: Test, phase: str) -> list[Finding]:
             continue
         t.log(f"health ({phase}): {r.name}: {problem}")
         f = Finding(r.name, problem)
-        if r.fix is not None and not t.dry_run:
+        if r.fix is not None:
             try:
                 r.fix(t, problem)
             except Exception as e:

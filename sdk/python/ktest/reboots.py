@@ -21,7 +21,7 @@ def node_settled(t: Test, node: Node, files: list[str] | None = None) -> bool:
         cmd += f"; test -s {path} || exit 0"
     cmd += "; echo files-ok"
     try:
-        answer = node.read(cmd, timeout=30)
+        answer = node.run(cmd, timeout=30, check=False)
     except Exception:
         return False
     lines = answer.stdout.split()
@@ -118,8 +118,6 @@ class MeasuredReboot:
         """ready() held again before the watch ended. With `within`, also at most that many seconds after the
         reboot returned. (The window starts when the API reports the new boot, so the time since the reboot
         returned can be a few seconds longer than the window.)"""
-        if self.t.dry_run:
-            return True  # nothing was rebooted: there is nothing to judge
         after = self.recovered_after
         if within is None:
             ok = after is not None
@@ -131,8 +129,6 @@ class MeasuredReboot:
         return self.t.check(name or default, ok, node=self.node, evidence=evidence)
 
     def expect_not_aborted(self, name: str = "the abort rule did not end the watch") -> bool:
-        if self.t.dry_run:
-            return True
         return self.t.check(name, not self.aborted, node=self.node)
 
 
@@ -171,8 +167,6 @@ def reboot_and_watch(
             watched.before = before_reboot()
     with t.step("reboot", node=node):
         boot = node.reboot(timeout="20m")
-        if t.dry_run:
-            return watched
         returned = time.monotonic()
         watched.new_boot_id = boot.new_boot_id or ""
         t.wait.until(lambda: t.k8s.boot_id(node) == watched.new_boot_id, timeout=30 * 60, interval=2, what="API reports the new boot")

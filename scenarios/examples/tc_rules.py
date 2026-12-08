@@ -30,15 +30,13 @@ def tc_rules(t: Test, node: str, dev: str, offloaded: bool) -> None:
     sender = t.nodes.others(target)[0]
 
     with t.step("install the rule", node=target):
-        target.exec(f"tc qdisc add dev {dev} clsact",
+        target.run(f"tc qdisc add dev {dev} clsact",
                   undo=f"! tc qdisc show dev {dev} | grep -q clsact || tc qdisc del dev {dev} clsact")
         skip = "skip_sw"
         if not offloaded:
             skip = "skip_hw"
-        added = target.exec(f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass",
+        added = target.run(f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass",
                           check=False)
-        if t.dry_run:
-            return
         # A kernel or NIC that cannot do the requested mode rejects the rule here (e.g. skip_sw without offload).
         if not t.check("the kernel accepted the filter", added.ok, node=target, evidence=added):
             return

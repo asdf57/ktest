@@ -15,11 +15,11 @@ with KtestClient(config()) as api:
     # Files (sysctls are files under /proc/sys).
     print("ip_forward:", (node.file("/proc/sys/net/ipv4/ip_forward") or "?").strip())
     print("bridge-nf-call-iptables:", (node.file("/proc/sys/net/bridge/bridge-nf-call-iptables") or "module not loaded").strip())
-    print("CNI configs:", node.read("ls /etc/cni/net.d").lines())
+    print("CNI configs:", node.run("ls /etc/cni/net.d", check=False).lines())
     print("has /etc/containerd/config.toml:", node.has_file("/etc/containerd/config.toml"))
 
     # A command's result: rc, stdout, stderr, ok; check=True raises CommandFailed instead.
-    res = node.read("systemctl is-active kubelet containerd")
+    res = node.run("systemctl is-active kubelet containerd", check=False)
     print("units:", res.lines(), "rc", res.rc)
 
     # The node as the API has it, and as the inventory has it.
@@ -29,11 +29,11 @@ with KtestClient(config()) as api:
           "| groups", node.groups, "| ansible_host", node.hostvars.get("ansible_host"))
 
     # Every node at once, one thread each, results in node order.
-    kernels = api.nodes.run(lambda n: n.read("uname -r").stdout.strip())
+    kernels = api.nodes.run(lambda n: n.run("uname -r", check=False).stdout.strip())
     print("kernels:", dict(zip([n.name for n in api.nodes], kernels)))
 
     # A change with its undo: put back when the client closes (or now, with .handle.undo()).
-    node.exec("touch /run/ktest-tour", undo="rm -f /run/ktest-tour")
+    node.run("touch /run/ktest-tour", undo="rm -f /run/ktest-tour")
     print("marker while open:", node.has_file("/run/ktest-tour"))
 
 with KtestClient(config()) as api:

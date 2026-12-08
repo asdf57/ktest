@@ -41,7 +41,7 @@ with KtestClient(config()) as api:
     a, b = sorted(api.k8s.pods(namespace), key=lambda p: p.name)
 
     before = ping(a, b)
-    delay = a.exec(f"tc qdisc add dev eth0 root netem delay {DELAY_MS}ms", undo="tc qdisc del dev eth0 root")
+    delay = a.run(f"tc qdisc add dev eth0 root netem delay {DELAY_MS}ms", undo="tc qdisc del dev eth0 root")
     during = ping(a, b)
     delay.handle.undo()  # or leave it: close() would remove it anyway
     after = ping(a, b)

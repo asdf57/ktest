@@ -122,7 +122,7 @@ def apply(t: Test, lab: Lab, c: Conditions, script: str) -> None:
     PlayToggle(f"{exp}/api_endpoint_env/play.yml", localhost=True).set(
         t, node, c.api_endpoint_direct, {"api_endpoint_host": lab.api_host, "api_endpoint_port": 6443}, env=kubectl)
     PlayToggle(f"{work}/multus_readiness/play.yml", localhost=True).set(t, node, False, env=kubectl)
-    gate = node.read('grep -o "readinessindicatorfile[^,]*" /etc/cni/net.d/00-multus.conf || echo no-readiness-gate').stdout.strip()
+    gate = node.run('grep -o "readinessindicatorfile[^,]*" /etc/cni/net.d/00-multus.conf || echo no-readiness-gate', check=False).stdout.strip()
     lab.note("cni-gate.log", f"multus conf on {node.name}: {gate}")
     # Leaked pod-IP reservations from the previous boot would starve this trial; release them.
     PlayToggle(f"{exp}/ipam_gc/play.yml").run(t, node, "run")
@@ -133,7 +133,7 @@ def apply(t: Test, lab: Lab, c: Conditions, script: str) -> None:
         after_kubelet_play.set(t, node, False)
     else:
         path = os.path.join(lab.script_dir, f"guard-{script}")
-        if not t.dry_run and not os.path.exists(path):
+        if not os.path.exists(path):
             raise FileNotFoundError(path)
         if _version(script) >= 11:
             PlayToggle(f"{work}/flannel_first_v11/play.yml").set(t, node, True, {

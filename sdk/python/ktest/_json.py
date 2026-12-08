@@ -203,7 +203,7 @@ class Json(dict[str, JSONValue]):
     vars, a sampler summary), with typed reads along a path of keys and list indexes that chain:
 
         pod.raw.str("spec", "nodeName", default=None)
-        node.read("crictl pods -o json").json().objs("items")[0].str("metadata", "name")
+        node.run("crictl pods -o json").json().objs("items")[0].str("metadata", "name")
 
     It is a dict too (.get, in, iteration, JSON-encoding all work). A missing path raises JSONError
     naming it unless a default is given; a value of another type always raises."""

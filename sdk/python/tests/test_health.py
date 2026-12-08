@@ -45,14 +45,6 @@ class EnsureHealthyTest(SDKTestCase):
         self.assertIn("cannot", findings[0].error)
         self.assertEqual(findings[1].problem, "check failed: unreachable")
 
-    def test_dry_run_does_not_fix(self) -> None:
-        fixed: list[str] = []
-        health.register(health.Recipe("r", lambda t: "x", lambda t, p: fixed.append(p)))
-        self.t.dry_run = True
-        findings = health.ensure_healthy(self.t, "before")
-        self.assertEqual(fixed, [])
-        self.assertFalse(findings[0].fixed)
-
     def test_no_report_when_healthy(self) -> None:
         health.register(health.Recipe("r", lambda t: None))
         self.assertEqual(health.ensure_healthy(self.t, "before"), [])

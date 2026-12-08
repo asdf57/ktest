@@ -8,7 +8,7 @@ namespace) and a Pod (its own, entered from its node) are both endpoints:
     node.probe(other.at("eth0.100")).via("eth0.100").run().expect_unreachable()
     node.tc("eth0").expect_filter("ingress", kind="flower", match={"keys": {"ip_proto": "icmp"}}, offloaded=False)
 
-Probes and tc reads only look, so they also run in --dry-run. Commands run with
+Commands run with
 the node's own tools (ip, ping, tcpdump, tc), so they work in any pod, even one
 whose image has no shell.
 """
@@ -54,9 +54,10 @@ class Interface:
 
 class Endpoint:
     """What Node and Pod share: a network namespace you can run commands in. Subclasses provide
-    read(cmd) (runs in the namespace) and the two names below."""
+    run(cmd) (runs in the namespace) and the two names below."""
 
-    def read(self, cmd: str, sudo: bool = True, timeout: "Duration" = 60) -> "Result":
+    def run(self, cmd: str, sudo: bool = True, timeout: "Duration" = 60, stdin: str | None = None, check: bool = True,
+            undo: str | None = None) -> "Result":
         raise NotImplementedError
 
     @property
@@ -72,7 +73,7 @@ class Endpoint:
     def interfaces(self) -> list[Interface]:
         """The namespace's interfaces (ip -j -d addr)."""
         found: list[Interface] = []
-        for link in _loads(self.read("ip -j -d addr show", timeout=30).stdout):
+        for link in _loads(self.run("ip -j -d addr show", timeout=30, check=False).stdout):
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(Interface(
@@ -107,10 +108,10 @@ class Endpoint:
 
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
-        qdiscs = _loads(self.read(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30).stdout)
+        qdiscs = _loads(self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False).stdout)
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
-            out = self.read(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30).stdout
+            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30, check=False).stdout
             filters[direction] = [e for e in _loads(out) if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
@@ -178,7 +179,7 @@ class Probe:
         route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
         if self._via:
             route_cmd += f" oif {shlex.quote(self._via)}"
-        routes = _loads(self.source.read(route_cmd + " 2>/dev/null || echo []", timeout=30).stdout)
+        routes = _loads(self.source.run(route_cmd + " 2>/dev/null || echo []", timeout=30, check=False).stdout)
         if routes:
             result.out_interface = routes[0].str("dev", default="")
             result.source_address = routes[0].str("prefsrc", default="")
@@ -187,7 +188,7 @@ class Probe:
             watcher = threading.Thread(target=result._watch_arrivals, daemon=True)
             watcher.start()
             time.sleep(1)  # let tcpdump start before the first packet
-        result.output = self.source.read(self._ping(self._size), timeout=self._count + REPLY_WAIT + 30).stdout
+        result.output = self.source.run(self._ping(self._size), timeout=self._count + REPLY_WAIT + 30, check=False).stdout
         result.sent, result.received, result.rtt_avg, result.rtt_max = _parse_ping(result.output)
         if watcher is not None:
             watcher.join(timeout=REPLY_WAIT + 10)
@@ -235,7 +236,7 @@ class ProbeResult:
         listen = REPLY_WAIT + self.probe._count + 3
         cmd = (f"timeout {listen} tcpdump -i any -nn -l -q -c {self.probe._count} "
                f"'icmp[icmptype] = icmp-echo and dst host {target.address}' 2>/dev/null")
-        out = target.endpoint.read(cmd, timeout=listen + 30).stdout
+        out = target.endpoint.run(cmd, timeout=listen + 30, check=False).stdout
         for line in out.splitlines():
             # 16:50:01.123456 eth0  In  IP 10.244.1.2 > 10.244.0.5: ICMP echo request, ...
             found = re.match(r"\S+ (\S+) +\S+ +IP (\S+) > ", line)
@@ -303,7 +304,7 @@ class ProbeResult:
 
     def _resend(self, size: int) -> "ProbeResult":
         again = ProbeResult(self.probe)
-        again.output = self.probe.source.read(self.probe._ping(size), timeout=self.probe._count + REPLY_WAIT + 30).stdout
+        again.output = self.probe.source.run(self.probe._ping(size), timeout=self.probe._count + REPLY_WAIT + 30, check=False).stdout
         again.sent, again.received, again.rtt_avg, again.rtt_max = _parse_ping(again.output)
         return again
 

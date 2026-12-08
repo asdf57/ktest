@@ -120,17 +120,14 @@ class NodeCommandTest(SDKTestCase):
         self.assertTrue(self.node.has_file(self.dir))
         self.assertFalse(self.node.has_file(f"{self.dir}/nope"))
 
-    def test_read_is_marked_readonly_and_exec_sends_its_undo(self) -> None:
-        self.node.read("true")
-        self.assertTrue(self.calls[-1][1]["readonly"])
-        self.node.exec("true", undo="rm -f /run/x")
+    def test_run_sends_its_undo(self) -> None:
+        self.node.run("true", undo="rm -f /run/x")
         self.assertEqual(self.calls[-1][1]["undo"], "rm -f /run/x")
-        self.assertFalse(self.calls[-1][1].get("readonly"))
 
-    def test_exec_raises_when_the_command_fails_and_read_does_not(self) -> None:
-        self.assertEqual(self.node.read("exit 4").rc, 4)
+    def test_run_raises_when_the_command_fails_unless_check_is_off(self) -> None:
+        self.assertEqual(self.node.run("exit 4", check=False).rc, 4)
         with self.assertRaises(CommandFailed):
-            self.node.exec("exit 4")
+            self.node.run("exit 4")
 
     def test_reachable_is_false_when_the_node_is_down(self) -> None:
         self.assertTrue(self.node.reachable())

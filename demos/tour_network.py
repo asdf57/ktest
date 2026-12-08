@@ -25,12 +25,12 @@ with KtestClient(config()) as api:
 
     # Anything a tool prints as JSON: .json(), then the typed accessors.
     print("routes:")
-    for route in node.read("ip -j route").json_list():
+    for route in node.run("ip -j route", check=False).json_list():
         via = route.str("gateway", default="")
         print(f"  {route.str('dst'):<18} dev {route.str('dev'):<12} {'via ' + via if via else ''}")
 
     # Text output: .lines().
-    nat = node.read("iptables-save -t nat").lines()
+    nat = node.run("iptables-save -t nat", check=False).lines()
     # ":KUBE-SVC-ABC123 - [0:0]" declares a chain; count them by kind (KUBE-SVC, KUBE-SEP, ...).
     chains = Counter("-".join(line[1:].split()[0].split("-")[:2]) for line in nat if line.startswith(":KUBE-"))
     print(f"iptables nat: {len(nat)} lines; kube-proxy chains: " + ", ".join(f"{k} {n}" for k, n in chains.most_common()))

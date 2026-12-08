@@ -37,8 +37,6 @@ def pod_connectivity(t: Test, mtu: int) -> None:
         t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
         for node in nodes:
             t.k8s.apply(pause_pod(namespace, f"pod-{node.name}", node.name))
-        if t.dry_run:
-            return
         t.wait.until(lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes), timeout="3m",
                      what="the pods are ready")
         pods = t.k8s.pods(namespace)

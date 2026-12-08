@@ -15,7 +15,7 @@ NODE = os.environ.get("KTEST_NODE", "beelink")
 
 
 def config() -> KtestConfig:
-    """Add to it per demo with keywords: KtestClient(config(), dry_run=True)."""
+    """Add to it per demo with keywords: KtestClient(config(), yes=True)."""
     cfg: KtestConfig = {
         "inventory": "/homelab/inventory/inventory.yaml",
         "ssh_key": "~/.ssh/id_ansible_mgmt",  # or {"beelink": "~/.ssh/a", "zima": "~/.ssh/b"} for a key per node
