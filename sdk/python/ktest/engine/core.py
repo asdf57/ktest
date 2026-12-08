@@ -409,22 +409,26 @@ class Run:
             raise RPCError(CODE_FAILED, "no cluster connection")
         return self.kube
 
-    def create_dir(self) -> None:
+    def create_dir(self, directory: str = "") -> None:
+        """runs/<id>, and runs/latest pointing to it; or `directory` (a session's state dir)."""
         suffix = secrets.token_hex(2)
         now = stamp()
         self.label = f"{now}-{suffix}"
         self.id = f"{now}-{self.meta.name}-{suffix}"
-        self.dir = os.path.join(self.site.results.dir, self.id)
-        os.makedirs(self.dir, exist_ok=True)
-        latest = os.path.join(self.site.results.dir, "latest")
-        try:
-            os.remove(latest)
-        except OSError:
-            pass
-        try:
-            os.symlink(self.id, latest)
-        except OSError:
-            pass
+        if directory:
+            self.dir = directory
+        else:
+            self.dir = os.path.join(self.site.results.dir, self.id)
+            os.makedirs(self.dir, exist_ok=True)
+            latest = os.path.join(self.site.results.dir, "latest")
+            try:
+                os.remove(latest)
+            except OSError:
+                pass
+            try:
+                os.symlink(self.id, latest)
+            except OSError:
+                pass
         shutil.copyfile(self.site.path, os.path.join(self.dir, "site.yaml"))
         write_json(os.path.join(self.dir, "params.json"), self.params)
         write_json(os.path.join(self.dir, "run.json"), dict(
@@ -463,6 +467,7 @@ class Run:
         try:
             sock = os.path.join(sock_dir, "rpc.sock")
             self.ssh.multiplex(sock_dir)
+            self.ssh.warm(self.nodes)
             server = RPCServer(scenario_ctx, sock, self.methods())
             server.start()
             self.r.event("engine", "scenario.start", "", {"params": self.params})

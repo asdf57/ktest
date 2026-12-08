@@ -315,8 +315,16 @@ with KtestClient({
     node = api.node("beelink")
     print([i.name for i in node.interfaces()])
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
-# at the end of the block, ktest undoes the changes and writes the results
+# at the end of the block, ktest undoes the changes
 ```
+
+A session differs from a test run in three ways:
+
+- It prints nothing. Pass `"out": sys.stderr` to see the log.
+- It has no collectors.
+- It keeps no run directory. The undo journal is in a temporary directory, which
+  ktest deletes at the end. If an undo fails, or the process stops before the end,
+  ktest keeps the directory. Then run `uv run ktest recover <that directory>`.
 
 `KtestConfig` in `ktest/session.py` lists the keys. The default kubeconfig is
 `$KUBECONFIG`, then `~/.kube/config`. ktest checks host keys strictly. It reads

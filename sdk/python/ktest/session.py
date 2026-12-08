@@ -10,11 +10,13 @@ no background process).
     })
     api.node("worker-1").run("uname -r").stdout
     api.k8s.apply({...})                    # journalled, like in a scenario
-    api.close()                             # undo what was changed, write the verdicts
+    api.close()                             # undo what was changed
 
 `with KtestClient({...}) as api:` closes at the end of the block; otherwise it closes when Python
-exits. Everything a scenario's `t` has works the same, and the session is a run dir like any other
-(`ktest recover <dir>` if the process dies before closing)."""
+exits. Everything a scenario's `t` has works the same, with three differences: a session prints
+nothing (unless `out` is given), has no collectors, and keeps no run dir. Its state (the undo journal
+and a log) is in a temp dir that close() removes; if cleanup is incomplete, or the process dies
+before closing, `ktest recover <that dir>` runs the pending undo entries."""
 
 import atexit
 import json
@@ -25,7 +27,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from types import TracebackType
-from typing import TextIO, TypedDict, Unpack, cast
+from typing import TextIO, TypedDict, Unpack
 
 from . import _rpc
 from ._api import Test
@@ -50,9 +52,8 @@ class KtestConfig(TypedDict, total=False):
     reboot: a command that reboots a node, for node.reboot() (with KTEST_NODE, KTEST_NODE_ADDRESS
         and KTEST_BOOT_ID set); default `systemctl reboot` over SSH.
     vars: free-form settings (api.vars, api.settings()).
-    results: where the session's run dir goes (default ./ktest-runs).
     yes: do not ask on the terminal before reboots.
-    out: where the log goes (default stdout).
+    out: where the log also goes, e.g. sys.stderr (default: nowhere; a session prints nothing).
     """
 
     inventory: str
@@ -67,7 +68,6 @@ class KtestConfig(TypedDict, total=False):
     site: str
     reboot: str
     vars: dict[str, JSONValue]
-    results: str
     yes: bool
     out: TextIO
 
@@ -100,8 +100,7 @@ class KtestClient(Test):
         atexit.register(self.close)
 
     def close(self) -> str:
-        """Stop background work, undo the changes (newest first) and write the verdicts; returns the
-        status. Closing twice does nothing."""
+        """Stop background work and undo the changes (newest first); returns the status. Closing twice does nothing."""
         global _open
         if not self.status:
             self.stop_background()
@@ -117,29 +116,42 @@ class KtestClient(Test):
 
 
 def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
-    """Load the site, open a run dir and route SDK calls to its handlers: run.info and the closer."""
+    """Load the site, open the state dir and route SDK calls to its handlers: run.info and the closer."""
     from .engine import core
     from .engine.ansible import Runner
     from .engine.journal import Journal
     from .engine.proc import background
     from .engine.results import Results, timestamp
 
-    out = cfg.get("out") or cast("TextIO", sys.stdout)
-    site = cfg.get("site") or _write_site(cfg)
-    ctx = background()
-    env = core.load_env(ctx, site, out)
-    r = core.Run(env, "", core.Meta("session"), {}, core.Options(site_path=site, yes=cfg.get("yes", False), out=out))
-    if not cfg.get("site"):
-        r.cwd = os.getcwd()  # api.shell runs where Python runs, not in the results dir
-    r.create_dir()
-    log_file = open(os.path.join(r.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - closed by the closer
-    r.log = core.Logger(out, log_file)
-    r.ansible = Runner(env.site.ansible, r.log.prefixed(""))
-    r.journal = Journal(os.path.join(r.dir, "undo.jsonl"))
-    r.results = Results(r.dir)
+    # No run dir: the engine's files (undo journal, log, timeline) go to a state dir that close()
+    # removes, unless cleanup is incomplete. Nothing goes to the terminal unless `out` is given.
+    state = tempfile.mkdtemp(prefix="ktest-session-")
+    log_file = open(os.path.join(state, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - closed by the closer
+    outs: list[TextIO] = [log_file]
+    if cfg.get("out"):
+        outs.append(cfg["out"])
+    log = core.Logger(*outs)
+    try:
+        site = cfg.get("site") or _write_site(cfg, state)
+        ctx = background()
+        env = core.load_env(ctx, site, log_file)
+        r = core.Run(env, "", core.Meta("session"), {}, core.Options(site_path=site, yes=cfg.get("yes", False), out=log_file))
+        if not cfg.get("site"):
+            r.cwd = os.getcwd()  # api.shell runs where Python runs
+        r.create_dir(state)
+        r.log = log
+        r.ansible = Runner(env.site.ansible, r.log.prefixed(""))
+        r.journal = Journal(os.path.join(r.dir, "undo.jsonl"))
+        r.results = Results(r.dir)
+    except BaseException:
+        log_file.close()
+        shutil.rmtree(state, ignore_errors=True)
+        raise
     started = timestamp(fraction=False)
-    control = tempfile.mkdtemp(prefix="ktest-")
+    control = os.path.join(state, "ssh")
+    os.mkdir(control)
     r.ssh.multiplex(control)
+    r.ssh.warm(r.nodes)
     r.log.printf(f"session {r.id}")
     r.r.event("engine", "scenario.start", "", {"params": {}})
     methods = r.methods()
@@ -153,20 +165,23 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
 
     def close() -> str:
         _rpc.direct = None
+        left = 1
         try:
             r.r.event("engine", "scenario.end", "", None)
             cleanup = background().with_timeout(30 * 60)
             r.stop_all_observations(cleanup)
-            if not r.collected:
-                r.collect(cleanup)
             left = r.j.run_all(cleanup, r.undo, r.log.printf)
             verdicts = r.r.finish("session", started, left)
             core.print_verdicts(verdicts, r.log.write, r.dir)
             return str(verdicts["status"])
         finally:
             r.ssh.close_masters(r.nodes)
-            shutil.rmtree(control, ignore_errors=True)
             log_file.close()
+            if left:
+                # The pending undo entries stay for `ktest recover`.
+                sys.stderr.write(f"ktest: cleanup incomplete; run `ktest recover {state}`\n")
+            else:
+                shutil.rmtree(state, ignore_errors=True)
 
     _rpc.direct = direct
     try:
@@ -176,8 +191,8 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
         raise
 
 
-def _write_site(cfg: KtestConfig) -> str:
-    """The site file a session runs with, from the config: <results>/session.yaml."""
+def _write_site(cfg: KtestConfig, state: str) -> str:
+    """The site file a session runs with, from the config: <state dir>/session.yaml."""
     import yaml
 
     from .engine.site import SiteError, inventory_nodes
@@ -231,10 +246,7 @@ def _write_site(cfg: KtestConfig) -> str:
         data["reboot"] = cfg["reboot"]
     if "vars" in cfg:
         data["vars"] = cfg["vars"]
-    data["results"] = {"dir": "."}
-    site = os.path.join(path(cfg.get("results", "ktest-runs")), "session.yaml")
-    os.makedirs(os.path.dirname(site), exist_ok=True)
+    site = os.path.join(state, "session.yaml")
     with open(site, "w", encoding="utf-8") as f:
-        f.write("# Written by KtestClient for its session; each run dir keeps a copy.\n")
         yaml.safe_dump(data, f, sort_keys=False)
     return site

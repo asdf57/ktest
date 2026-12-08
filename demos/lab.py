@@ -19,7 +19,6 @@ def config() -> KtestConfig:
     cfg: KtestConfig = {
         "inventory": "/homelab/inventory/inventory.yaml",
         "ssh_key": "~/.ssh/id_ansible_mgmt",  # or {"beelink": "~/.ssh/a", "zima": "~/.ssh/b"} for a key per node
-        "results": "demo-runs",
         "out": sys.stderr,  # ktest's own log; the demo's report goes to stdout
     }
     if site := os.environ.get("KTEST_SITE"):

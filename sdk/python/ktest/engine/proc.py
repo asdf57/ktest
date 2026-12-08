@@ -146,11 +146,13 @@ def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cw
                 pass
         threading.Thread(target=feed, daemon=True).start()
     killed = False
+    poll = 0.001  # short commands return in milliseconds: poll fast first, then every 50 ms
     while True:
         try:
-            proc.wait(timeout=0.05)
+            proc.wait(timeout=poll)
             break
         except subprocess.TimeoutExpired:
+            poll = min(poll * 2, 0.05)
             if ctx.err() is not None:
                 proc.kill()
                 killed = True
@@ -158,4 +160,7 @@ def run_command(ctx: Context, args: list[str], *, stdin: bytes | None = None, cw
                 break
     for th in threads:
         th.join()
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            stream.close()
     return Completed(proc.returncode, b"".join(out_chunks), b"".join(err_chunks), time.monotonic() - start, killed)

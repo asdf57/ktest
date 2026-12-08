@@ -93,11 +93,15 @@ class Cluster:
     def node_file(self, node: str, name: str) -> pathlib.Path:
         return self.root / "nodes" / node / name
 
+    def env(self) -> dict[str, str]:
+        """The environment that makes ssh the fake one."""
+        return {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "KTEST_FAKE_NODES": str(self.root / "nodes")}
+
     def run(self, scenario: str, *flags: str) -> Run:
         """`ktest run` of a scenario given as source, with --yes."""
         path = self.root / "scenario.py"
         path.write_text(scenario)
-        env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", KTEST_FAKE_NODES=str(self.root / "nodes"))
+        env = dict(os.environ, **self.env())
         done = subprocess.run([sys.executable, "-m", "ktest.engine", "run", str(path), "--site", str(self.root / "site.yaml"), "--yes", *flags],
                               capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=120, check=False)
         return Run(done.returncode, done.stdout + done.stderr, (self.root / "runs" / "latest").resolve())

@@ -6,7 +6,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from .proc import Context, run_command
+from .proc import Context, background, run_command
 from .site import SSH, Node
 
 
@@ -45,9 +45,18 @@ class Client:
         self.cfg = cfg
         self.control_dir = ""
         self._lock = threading.Lock()
+        self._node_locks: dict[str, threading.Lock] = {}
 
     def multiplex(self, directory: str) -> None:
         self.control_dir = directory
+
+    def warm(self, nodes: list[Node]) -> None:
+        """Open each node's master connection now, in the background, so first commands do not
+        wait for SSH setup. A node that does not answer is reported by its first command."""
+        if not self.control_dir:
+            return
+        for n in nodes:
+            threading.Thread(target=self._ensure_master, args=(background(), n), daemon=True).start()
 
     def run(self, ctx: Context, n: Node, cmd: str, sudo: bool, stdin: str | bytes = "") -> Result:
         """cmd on the node with sh -c, under sudo when become is set and sudo is true."""
@@ -114,10 +123,13 @@ class Client:
 
     def _ensure_master(self, ctx: Context, n: Node) -> None:
         """Start the node's shared connection when there is none: no stdio, backgrounded (-f),
-        so no command waits on it; it exits after 60 s unused or when the node goes away."""
+        so no command waits on it; it exits when the run ends (close_masters), after an hour
+        unused, or when the node goes away."""
         if not self.control_dir:
             return
         with self._lock:
+            lock = self._node_locks.setdefault(n.name, threading.Lock())
+        with lock:
             if os.path.exists(self._socket(n)):
                 return
             base = self._args(n)
@@ -126,7 +138,7 @@ class Client:
             for i in range(len(args) - 1):
                 if args[i] == "-o" and args[i + 1].startswith("ControlMaster="):
                     args[i + 1] = "ControlMaster=yes"
-            args += ["-o", "ControlPersist=60s", "-N", "-f", target]
+            args += ["-o", "ControlPersist=1h", "-N", "-f", target]
             # No pipes: the backgrounded master would hold them open.
             timeout = 20.0
             rem = ctx.remaining()

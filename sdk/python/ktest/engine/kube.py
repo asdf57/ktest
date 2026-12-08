@@ -8,6 +8,7 @@ import builtins
 import http.client
 import json
 import os
+import pathlib
 import ssl
 import subprocess
 import tempfile
@@ -76,17 +77,12 @@ class _Auth:
     insecure: bool = False
     cert_file: str = ""
     key_file: str = ""
+    ca: bytes = b""  # the *-data values: used over the files
+    cert: bytes = b""
+    key: bytes = b""
     token: str = ""
     token_file: str = ""
     exec_spec: JSON | None = None
-
-
-def _data_file(data: str, directory: str) -> str:
-    """A kubeconfig *-data value as a file (ssl wants files); removed at exit."""
-    fd, path = tempfile.mkstemp(prefix="ktest-kube-", dir=directory)
-    with os.fdopen(fd, "wb") as f:
-        f.write(base64.b64decode(data))
-    return path
 
 
 def _load_kubeconfig(path: str) -> _Auth:
@@ -123,20 +119,13 @@ def _load_kubeconfig(path: str) -> _Auth:
             p = os.path.join(base, p)
         return p
 
-    tmp = tempfile.mkdtemp(prefix="ktest-kube-")
+    def data(section: JSON, key: str) -> bytes:
+        return base64.b64decode(str(section.get(key) or ""))
+
     auth = _Auth(server=server, insecure=bool(cluster.get("insecure-skip-tls-verify")))
-    if cluster.get("certificate-authority-data"):
-        auth.ca_file = _data_file(str(cluster["certificate-authority-data"]), tmp)
-    else:
-        auth.ca_file = rel(cluster.get("certificate-authority"))
-    if user.get("client-certificate-data"):
-        auth.cert_file = _data_file(str(user["client-certificate-data"]), tmp)
-    else:
-        auth.cert_file = rel(user.get("client-certificate"))
-    if user.get("client-key-data"):
-        auth.key_file = _data_file(str(user["client-key-data"]), tmp)
-    else:
-        auth.key_file = rel(user.get("client-key"))
+    auth.ca_file, auth.ca = rel(cluster.get("certificate-authority")), data(cluster, "certificate-authority-data")
+    auth.cert_file, auth.cert = rel(user.get("client-certificate")), data(user, "client-certificate-data")
+    auth.key_file, auth.key = rel(user.get("client-key")), data(user, "client-key-data")
     auth.token = str(user.get("token") or "")
     auth.token_file = rel(user.get("tokenFile"))
     if isinstance(user.get("exec"), dict):
@@ -209,12 +198,24 @@ class Client:
         with self._lock:
             if self._ssl is not None:
                 return self._ssl
-            ctx = ssl.create_default_context(cafile=self._auth.ca_file or None)
-            if self._auth.insecure:
+            a = self._auth
+            if a.ca:
+                ctx = ssl.create_default_context(cadata=a.ca.decode())
+            else:
+                ctx = ssl.create_default_context(cafile=a.ca_file or None)
+            if a.insecure:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
-            if self._auth.cert_file and self._auth.key_file:
-                ctx.load_cert_chain(self._auth.cert_file, self._auth.key_file)
+            if a.cert or a.key:
+                # ssl reads a client key only from a file: one that exists while it is loaded.
+                with tempfile.TemporaryDirectory(prefix="ktest-kube-") as tmp:
+                    cert, key = os.path.join(tmp, "cert"), os.path.join(tmp, "key")
+                    for path, content, name in ((cert, a.cert, a.cert_file), (key, a.key, a.key_file)):
+                        with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "wb") as f:
+                            f.write(content or pathlib.Path(name).read_bytes())
+                    ctx.load_cert_chain(cert, key)
+            elif a.cert_file and a.key_file:
+                ctx.load_cert_chain(a.cert_file, a.key_file)
             self._ssl = ctx
             return ctx
 
