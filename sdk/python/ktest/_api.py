@@ -2,6 +2,7 @@
 plain commands over SSH); the engine does the work, journals undo for every
 change, and cleans up on any exit, so scenarios never write cleanup code."""
 
+import abc
 import builtins
 import concurrent.futures
 import contextlib
@@ -346,15 +347,27 @@ def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, s
     return res
 
 
-# A reboot mechanism: it issues the reboot of the node and returns an exit code (0: issued).
-RebootMechanism: TypeAlias = Callable[["Node"], int]
+class RebootMethod(abc.ABC):
+    """How node.reboot() starts a reboot. A reboot method is a subclass that implements start().
+    ktest.reboot has the built-in methods."""
+
+    @abc.abstractmethod
+    def start(self, node: "Node") -> None:
+        """Start the reboot of the node. Return when the reboot is started. Raise an exception if the
+        reboot did not start."""
+
+    @property
+    def name(self) -> str:
+        """The name in the run log and the timeline."""
+        return type(self).__name__
 
 
-def ssh_reboot(node: "Node") -> int:
-    """systemctl reboot over SSH, in two seconds, so that the SSH session ends cleanly first."""
-    return node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot",
-                    timeout=60,
-                    check=False).rc
+class Ssh(RebootMethod):
+    """systemctl reboot over SSH. The reboot starts two seconds later, so the SSH session ends first."""
+
+    @override
+    def start(self, node: "Node") -> None:
+        node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot", timeout=60)
 
 
 class Node(Endpoint):
@@ -430,23 +443,22 @@ class Node(Endpoint):
         except KtestError:
             return False
 
-    def reboot(self, via: "RebootMechanism | None" = None, timeout: Duration = "15m") -> Boot:
-        """Reboot the node in three steps: ktest reads the boot ID, `via` issues the reboot, and
-        ktest waits for a new boot ID. Returns only when the node answers with a new boot ID;
-        raises otherwise. `via` is a function that takes the node and returns an exit code
-        (0: the reboot was issued); ktest.reboot has the built-in ones. Default: systemctl
-        reboot over SSH. Running observations continue in the new boot from before containerd
-        and kubelet start."""
-        mechanism = via or ssh_reboot
-        name = getattr(mechanism, "__name__", type(mechanism).__name__)
-        call("node.reboot.begin", node=self.name, timeout=timeout, via=name)
+    def reboot(self, via: RebootMethod | None = None, timeout: Duration = "15m") -> Boot:
+        """Reboot the node in three steps:
+        1. ktest checks the guards and reads the boot ID.
+        2. The reboot method starts the reboot (default: Ssh, systemctl reboot over SSH).
+        3. ktest waits for a new boot ID.
+        Returns when the node answers with a new boot ID. Raises an exception if it does not.
+        Running observations continue in the new boot, from before containerd and kubelet start."""
+        method = via or Ssh()
+        call("node.reboot.begin", node=self.name, timeout=timeout, via=method.name)
         try:
-            rc = mechanism(self)
+            method.start(self)
         except BaseException as e:
-            with contextlib.suppress(KtestError):  # the engine reports the failed reboot; e is the cause
-                call("node.reboot.end", node=self.name, rc=-1, error=f"{type(e).__name__}: {e}")
+            with contextlib.suppress(KtestError):  # the engine records the failed reboot; e is the cause
+                call("node.reboot.end", node=self.name, error=f"{type(e).__name__}: {e}")
             raise
-        return Boot.from_raw(call_obj("node.reboot.end", node=self.name, rc=rc))
+        return Boot.from_raw(call_obj("node.reboot.end", node=self.name))
 
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:

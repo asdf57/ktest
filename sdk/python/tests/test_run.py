@@ -82,26 +82,26 @@ class RunTest(unittest.TestCase):
         for event in ("reboot.issued", "node.unreachable", "node.booted"):
             self.assertIn(event, run.timeline())
 
-    def test_a_reboot_mechanism(self) -> None:
+    def test_a_reboot_method(self) -> None:
         run = self.cluster.run(
-            body(f'boot = t.node("a").reboot(via=reboot.command({REBOOT!r}))',
+            body(f'boot = t.node("a").reboot(via=reboot.Command({REBOOT!r}))',
                  't.check("waits for the new boot", boot.new_boot_id == "boot-cold")'))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
 
-    def test_a_failed_mechanism_fails_the_reboot(self) -> None:
+    def test_a_failed_reboot_method_fails_the_reboot(self) -> None:
         run = self.cluster.run(
             body(
-                "from ktest import KtestError",
+                "from ktest import CommandFailed",
                 "try:",
-                '    t.node("a").reboot(via=lambda n: 1)',
-                '    t.check("rc 1 fails", False)',
-                "except KtestError as e:",
-                '    t.check("rc 1 fails", "rc=1" in str(e))',
+                '    t.node("a").reboot(via=reboot.Command("exit 1"))',
+                '    t.check("exit code 1 fails", False)',
+                "except CommandFailed:",
+                '    t.check("exit code 1 fails", True)',
                 "try:",
-                '    t.node("a").reboot(via=reboot.ilo_cold_boot)',
+                '    t.node("a").reboot(via=reboot.IloColdBoot())',
                 "except NotImplementedError:",
-                '    t.check("an error in the mechanism comes back", True)',
+                '    t.check("the error of the reboot method comes back", True)',
             ))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())

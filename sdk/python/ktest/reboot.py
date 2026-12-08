@@ -1,42 +1,57 @@
-"""Reboot mechanisms for node.reboot(via=...).
+"""Reboot methods for node.reboot(via=...).
 
-node.reboot() has three steps: ktest reads the boot ID, the mechanism issues the reboot, and ktest
-waits for a new boot ID. A mechanism only issues the reboot: it takes the node and returns an exit
-code (0: the reboot was issued). Thus a new mechanism is one function:
+node.reboot() has three steps: ktest reads the boot ID, the reboot method starts the reboot, and
+ktest waits for a new boot ID. A reboot method is a subclass of RebootMethod. It implements one
+method, start(node). start() returns when the reboot is started. It raises an exception if the
+reboot did not start.
 
-    def power_cycle(node: Node) -> int:
-        return shell(f"./bmc-cycle.sh {node.address}", check=False).rc
+    class PowerCycle(RebootMethod):
+        def start(self, node: Node) -> None:
+            shell(f"./bmc-cycle.sh {node.address}")
 
-    node.reboot(via=power_cycle)
+    node.reboot(via=PowerCycle())
 
-A mechanism for one site or one family of tests goes next to those tests, or in ktest/ext/.
+Put a reboot method for one site in ktest/ext/, or next to the tests that use it.
 """
 
-from ._api import Node, RebootMechanism, shell, ssh_reboot
+from typing import override
 
-ssh = ssh_reboot
+from ._api import Duration, Node, RebootMethod, Ssh, shell
 
 
-def command(cmd: str) -> RebootMechanism:
-    """A command on this machine that reboots the node: sh -c cmd in the site file's directory,
-    with KTEST_NODE, KTEST_NODE_ADDRESS and KTEST_BOOT_ID set."""
+class Command(RebootMethod):
+    """A command on this machine starts the reboot: sh -c cmd in the site file's directory, with
+    KTEST_NODE, KTEST_NODE_ADDRESS and KTEST_BOOT_ID set. Exit code 0: the reboot is started."""
 
-    def run(node: Node) -> int:
+    def __init__(self, cmd: str, timeout: Duration = "30m") -> None:
+        self.cmd = cmd
+        self.timeout = timeout
+
+    @property
+    @override
+    def name(self) -> str:
+        return f"Command({self.cmd})"
+
+    @override
+    def start(self, node: Node) -> None:
         env = {"KTEST_NODE": node.name, "KTEST_NODE_ADDRESS": node.address, "KTEST_BOOT_ID": node.boot_id()}
-        return shell(cmd, timeout="30m", check=False, env=env).rc
-
-    run.__name__ = f"command({cmd})"
-    return run
+        shell(self.cmd, timeout=self.timeout, env=env)
 
 
-def ipmi_power_cycle(node: Node) -> int:
+class IpmiPowerCycle(RebootMethod):
     """Stub: a cold boot through the node's BMC (ipmitool chassis power cycle)."""
-    raise NotImplementedError(f"ipmi_power_cycle({node.name}): not implemented")
+
+    @override
+    def start(self, node: Node) -> None:
+        raise NotImplementedError(f"IpmiPowerCycle: not implemented ({node.name})")
 
 
-def ilo_cold_boot(node: Node) -> int:
+class IloColdBoot(RebootMethod):
     """Stub: a cold boot through HPE iLO."""
-    raise NotImplementedError(f"ilo_cold_boot({node.name}): not implemented")
+
+    @override
+    def start(self, node: Node) -> None:
+        raise NotImplementedError(f"IloColdBoot: not implemented ({node.name})")
 
 
-__all__ = ["RebootMechanism", "command", "ilo_cold_boot", "ipmi_power_cycle", "ssh"]
+__all__ = ["Command", "IloColdBoot", "IpmiPowerCycle", "RebootMethod", "Ssh"]

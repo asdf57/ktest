@@ -87,7 +87,7 @@ on each node.
   (until `wait.node_ready` sees that node). With `confirm_reboot`, it asks before a reboot unless
   `--yes` is set.
 - **Reboots:** the engine checks the guards and reads the boot ID (`node.reboot.begin`), the
-  mechanism (a function in the test) starts the reboot, and the engine waits for a new boot ID
+  reboot method (a `RebootMethod` subclass in the test) starts the reboot, and the engine waits for a new boot ID
   (`node.reboot.end`). A reboot returns only when the node has a new boot ID. Otherwise it fails.
 - **Verdicts come from state:** a wait that times out fails with the observed state.
 - **Health recipes** (`ktest.health`): a check that does not change the system, and an optional
@@ -140,7 +140,7 @@ runs/<UTC time>-<scenario>-<id>/
   or measurement returns a result. Checks (`t.check`, `expect_*` methods) judge results. Thus a
   test can also only record numbers.
 - Put methods that a site adds to a node in an extension (`ktest/ext/`): a class that wraps the
-  node. Put reboot mechanisms there or next to the tests that use them.
+  node. Put reboot methods there or next to the tests that use them.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
 - All Python code passes ty (types), pylint (lint) and yapf (format); `make test` runs all three, and

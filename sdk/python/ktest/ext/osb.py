@@ -1,9 +1,9 @@
 """OSB: the inventory API that knows each server's LOM (lights-out management) address.
 
-    from ktest.ext.osb import Osb, osb_cold_boot
+    from ktest.ext.osb import Osb, OsbColdBoot
 
     Osb(node).entry().lom                  # e.g. "10.0.40.12"
-    node.reboot(via=osb_cold_boot)         # a cold boot through the LOM
+    node.reboot(via=OsbColdBoot())         # a cold boot through the LOM
 
 The API needs a client certificate on this machine. Set:
     KTEST_OSB_URL   the API base URL, e.g. https://osb.example
@@ -21,8 +21,9 @@ import ssl
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from typing import override
 
-from .._api import Node, shell
+from .._api import Node, RebootMethod, shell
 from .._json import Json, get_dict, loads
 from . import NodeExtension
 
@@ -54,11 +55,13 @@ class Osb(NodeExtension):
         return OsbEntry(lom=raw.str("lom"), raw=raw)
 
 
-def osb_cold_boot(node: Node) -> int:
-    """Reboot mechanism: a cold boot through the node's LOM (./ilo_reboot.sh <LOM address>, in the
+class OsbColdBoot(RebootMethod):
+    """Reboot method: a cold boot through the node's LOM (./ilo_reboot.sh <LOM address>, in the
     site file's directory)."""
-    lom = Osb(node).entry().lom
-    return shell(f"./ilo_reboot.sh {shlex.quote(lom)}", timeout="10m", check=False).rc
+
+    @override
+    def start(self, node: Node) -> None:
+        shell(f"./ilo_reboot.sh {shlex.quote(Osb(node).entry().lom)}", timeout="10m")
 
 
-__all__ = ["Osb", "OsbEntry", "osb_cold_boot"]
+__all__ = ["Osb", "OsbColdBoot", "OsbEntry"]

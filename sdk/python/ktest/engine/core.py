@@ -748,7 +748,7 @@ class Run:
 
     def rpc_reboot_begin(self, ctx: Context, raw: dict[str, Any]) -> Any:
         """Step 1 of node.reboot(): check the guards, read the boot ID, prepare the observations.
-        Step 2, the reboot itself, runs in the test process (the mechanism)."""
+        Step 2, the start of the reboot, is the reboot method in the test."""
         p = Spec(node="str", timeout="any", via="str").decode(raw)
         n, pending = self.start_reboot(ctx, p)
         with self._lock:
@@ -756,18 +756,17 @@ class Run:
         return {"old_boot_id": pending.old}
 
     def rpc_reboot_end(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        """Step 3: wait for a new boot ID. If the mechanism failed (rc != 0 or an error), the reboot
-        did not occur: observations continue in this boot."""
-        p = Spec(node="str", rc="int", error="str").decode(raw)
+        """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not
+        start: observations continue in this boot."""
+        p = Spec(node="str", error="str").decode(raw)
         n = self.node(p["node"])
         with self._lock:
             pending = self.pending_reboots.pop(n.name, None)
         if pending is None:
             raise params_error(f"no reboot of {n.name} was started")
-        if p["error"] or p["rc"] != 0:
-            reason = p["error"] or f"rc={p['rc']}"
-            self.abandon_reboot(ctx, n, pending, reason)
-            raise RunError(f"reboot of {n.name} via {pending.via}: {reason}")
+        if p["error"]:
+            self.abandon_reboot(ctx, n, pending, p["error"])
+            raise RunError(f"reboot of {n.name} via {pending.via}: {p['error']}")
         return self.await_reboot(ctx, n, pending)
 
     def start_reboot(self, ctx: Context, p: dict[str, Any]) -> tuple[Node, PendingReboot]:
@@ -802,7 +801,7 @@ class Run:
             if time.monotonic() > pending.deadline:
                 raise RunError(f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s"
                                f" (down seen: {'yes' if down else 'no'})")
-            # Check before sleeping: some mechanisms return only when the node is back.
+            # Check before the sleep: some reboot methods return only when the node is back.
             if not first:
                 e = ctx.sleep(3)
                 if e is not None:

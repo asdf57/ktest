@@ -4,7 +4,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from ktest import Json, Node, Observation, Test, reboot
+from ktest import Json, Observation, Test, reboot
 
 from .cases import Case
 from .conditions import SETTLE_MAX, SUBNET_ENV, TRIAL_MAX, Lab, apply
@@ -13,13 +13,9 @@ from .load import NS
 SAMPLERS = ("xtables_lock", "cni_exec", "pressure", "kube_proxy")
 STALL_AFTER = 20 * 60  # Flannel still not ready this long into the boot: the trial ends early
 
-
-def operator_reboot(node: Node) -> int:
-    """Reboot mechanism: the lab's platform operator owns the node's power. The script is next to
-    the lab's site file. It waits until no other operation claims the node, then asks the operator
-    for the reboot."""
-    return reboot.command("./reboot-via-operator.sh")(node)
-
+# The lab's platform operator controls the power of the node. The script is in the directory of the
+# lab's site file. It waits until no other operation uses the node, then the operator reboots it.
+OPERATOR_SCRIPT = "./reboot-via-operator.sh"
 
 KUBE_PROXY_FROZEN = (
     "cat /sys/fs/cgroup/freezer$(grep freezer /proc/$(pgrep -xo kube-proxy)/cgroup | cut -d: -f3)/freezer.state"
@@ -54,7 +50,7 @@ class Trial:
                          on_timeout="return")
         with t.observe(node, *SAMPLERS) as obs:
             with t.step("reboot", node=node):
-                boot = node.reboot(via=operator_reboot, timeout="20m")
+                boot = node.reboot(via=reboot.Command(OPERATOR_SCRIPT), timeout="20m")
                 returned = time.monotonic()
                 t.wait.until(lambda: t.k8s.boot_id(node) == boot.new_boot_id,
                              timeout="30m",

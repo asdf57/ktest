@@ -232,25 +232,36 @@ for confirmation on the terminal. To skip the question, use `--yes` or set
 `confirm_reboot: false` in the site file. ktest reboots only one node at a time:
 it refuses a second reboot until `t.wait.node_ready` sees the first node again.
 
-A reboot has three steps: ktest reads the boot ID, a mechanism starts the
-reboot, and ktest waits for a new boot ID. The default mechanism runs
-`systemctl reboot` over SSH. `via=` selects a different one:
+A reboot has three steps:
+
+1. ktest checks the guards and reads the boot ID.
+2. The reboot method starts the reboot.
+3. ktest waits for a new boot ID.
+
+The default reboot method is `Ssh`: `systemctl reboot` over SSH. Use `via=` to
+select a different one:
 
 ```python
-from ktest import reboot, shell
+from ktest import reboot
 
-node.reboot(via=reboot.command("./bmc-cycle.sh"))   # on this machine, with KTEST_NODE,
+node.reboot(via=reboot.Command("./bmc-cycle.sh"))   # runs on this machine, with KTEST_NODE,
                                                     # KTEST_NODE_ADDRESS and KTEST_BOOT_ID set
-
-def power_cycle(node: Node) -> int:                 # a mechanism is a function: node -> exit code
-    return shell(f"ipmitool -H {node.address}-bmc chassis power cycle", check=False).rc
-
-node.reboot(via=power_cycle)
+node.reboot(via=reboot.IloColdBoot())
 ```
 
-The mechanism only starts the reboot and returns its exit code (0: started).
-`ktest.reboot` has the built-in mechanisms. A mechanism is set in code, not in
-the site file.
+A reboot method is a subclass of `RebootMethod`. It implements `start(node)`.
+`start()` returns when the reboot is started. It raises an exception if the
+reboot did not start:
+
+```python
+class PowerCycle(reboot.RebootMethod):
+    def start(self, node: Node) -> None:
+        shell(f"ipmitool -H {node.address}-bmc chassis power cycle")
+```
+
+`ktest.reboot` has the built-in reboot methods. `IpmiPowerCycle` and
+`IloColdBoot` are stubs. Select the reboot method in the test, not in the site
+file.
 
 ### Extensions
 
@@ -258,10 +269,10 @@ An extension adds methods to a node. It is a class in `ktest/ext/` that wraps
 the node:
 
 ```python
-from ktest.ext.osb import Osb, osb_cold_boot
+from ktest.ext.osb import Osb, OsbColdBoot
 
 Osb(node).entry().lom              # the node's LOM address from the OSB API
-node.reboot(via=osb_cold_boot)     # a cold boot through the LOM
+node.reboot(via=OsbColdBoot())     # a cold boot through the LOM
 ```
 
 `ktest/ext/__init__.py` shows how to write one.
