@@ -9,17 +9,17 @@ active, node Ready, every pod settled - plus the worst pressure seen while it ca
 import sys
 import time
 
-from lab import NODE, config
+from lab import NODE, config, reboot_method
 
 from ktest import KtestClient
 
-with KtestClient(config(), reboot="/work/ktest-site/reboot-via-operator.sh", yes="--yes" in sys.argv) as api:
+with KtestClient(config(), yes="--yes" in sys.argv) as api:
     node = api.node(NODE)
     api.wait.pods_settled(node, timeout="10m", record="pods settled before the reboot")
 
     with api.observe(node, "pressure") as obs:
         started = time.monotonic()
-        boot = node.reboot()  # returns once SSH answers with a new boot ID
+        boot = node.reboot(via=reboot_method())  # returns when SSH answers with a new boot ID
         ssh_back = time.monotonic() - started
         api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m", record="node Ready after the reboot")
         ready = time.monotonic() - started

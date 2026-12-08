@@ -377,7 +377,23 @@ A session differs from a test run in three ways:
 `KtestConfig` in `ktest/session.py` lists the keys. The default kubeconfig is
 `$KUBECONFIG`, then `~/.kube/config`. ktest checks host keys strictly. It reads
 `ansible_ssh_private_key_file` and `ansible_ssh_common_args` from the inventory.
-`demos/` has short examples.
+`demos/` has short examples. Each one is a complete program:
+
+| Demo | Shows |
+|---|---|
+| `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, undo |
+| `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (read-only) |
+| `journal.py` | journal entries with filters |
+| `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
+| `crash_safe.py` | a crash after a change: ktest still undoes the change |
+| `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
+| `reboot.py` | one reboot, step by step |
+| `reboot_methods.py` | reboot methods: a custom one, and a failed one |
+| `reboot_timeline.py` | a reboot with samplers, and the recovery times |
+| `extension.py` | a node extension |
+
+`demos/lab.py` has the settings. Set `KTEST_SITE` and `KTEST_NODE` to use a
+different cluster.
 
 ## Results
 
