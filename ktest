@@ -1,21 +1,14 @@
-#!/usr/bin/env bash
-# ktest: run the engine (Python) from this checkout. The node agent is a Go binary: it is built
-# into .cache/ when Go is available and its sources changed, or taken from .cache/ as it is
-# (put there by `make agent` elsewhere, or a release).
-set -euo pipefail
+#!/usr/bin/env python3
+"""ktest: run the engine from this checkout. The node agent (Go) is built into .cache/ when a
+node first needs it, if Go is installed; otherwise .cache/ must already have it (`make agent`)."""
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-export KTEST_HOME=$here
-cache=$here/.cache
+import os
+import sys
 
-if command -v go > /dev/null 2>&1; then
-  arch=$(go env GOARCH)
-  agent=$cache/ktest-agent-linux-$arch
-  if [[ ! -x $agent || -n $(find "$here/cmd/ktest-agent" "$here/internal/agent" "$here/go.mod" -newer "$agent" -print -quit) ]]; then
-    mkdir -p "$cache"
-    (cd "$here" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$agent.tmp" ./cmd/ktest-agent)
-    mv "$agent.tmp" "$agent"
-  fi
-fi
-export PYTHONPATH=$here/sdk/python${PYTHONPATH:+:$PYTHONPATH}
-exec "${KTEST_PYTHON:-python3}" -m ktest.engine "$@"
+here = os.path.dirname(os.path.realpath(__file__))
+os.environ["KTEST_HOME"] = here
+sys.path.insert(0, os.path.join(here, "sdk", "python"))
+
+from ktest.engine.cli import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))
