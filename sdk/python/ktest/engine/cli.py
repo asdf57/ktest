@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import shutil
 import sys
 import threading
 import time
@@ -11,7 +10,7 @@ from typing import Any, TextIO
 
 from .ansible import AnsibleError, Runner
 from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted, load_env,
-                   python, resolve_params, run, run_scenario, sdk_path, stamp)
+                   resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
@@ -64,6 +63,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 # --- commands ----------------------------------------------------------------------------------
+
+def command() -> None:
+    """The `ktest` command (pyproject.toml [project.scripts]; `uv run ktest ...`)."""
+    sys.exit(main(sys.argv[1:]))
+
 
 def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
     try:
@@ -322,12 +326,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     except AnsibleError as e:
         out.write(f"ansible:  not available ({e}); ansible.play scenarios will refuse to start\n")
     sdk = sdk_path()
-    if not sdk:
-        out.write("sdk:      NOT FOUND (set KTEST_HOME to the ktest checkout)\n")
-    elif shutil.which(python()) is None:
-        out.write(f"sdk:      {sdk}, but {python()} not found\n")
-    else:
-        out.write(f"sdk:      {sdk} ({shutil.which(python())})\n")
+    out.write(f"sdk:      {sdk} ({sys.executable})\n")
     out.write(f"reboot:   {env.site.reboot or 'systemctl reboot over SSH'}\n\n")
     reports: list[dict[str, Any]] = [{} for _ in env.nodes]
 

@@ -1,6 +1,6 @@
 """One Flannel boot trial: reboot the lab node under one case's conditions and check that it recovers.
 
-    ./ktest run scenarios/flannel/trial.py --set case=kill_hold_script [--set script=v13]
+    uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script [--set script=v13]
 
 It passes when every pod on the node is Running again within the watch window, Flannel did not stall,
 and the startup script left nothing behind. The cases are in lib/flannel/cases.py.

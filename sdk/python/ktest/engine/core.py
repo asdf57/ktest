@@ -65,11 +65,8 @@ interrupted = threading.Event()
 
 
 def ktest_home() -> str:
-    """The ktest checkout: $KTEST_HOME (set by the ./ktest wrapper), else the one this engine is in."""
-    home = os.environ.get("KTEST_HOME", "")
-    if home:
-        return home
-    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+    """The ktest checkout this engine is in (empty if it was installed some other way)."""
+    here = os.path.dirname(os.path.dirname(sdk_path()))
     return here if os.path.exists(os.path.join(here, "VERSION")) else ""
 
 
@@ -191,28 +188,15 @@ def resolve_params(meta: Meta, sets: list[str]) -> dict[str, Any]:
 
 # --- paths ------------------------------------------------------------------------------------
 
-def python() -> str:
-    return os.environ.get("KTEST_PYTHON") or "python3"
-
-
 def sdk_path() -> str:
-    """sdk/python: $KTEST_HOME, else the one this engine was imported from."""
-    paths = []
-    home = os.environ.get("KTEST_HOME", "")
-    if home:
-        paths.append(os.path.join(home, "sdk", "python"))
-    paths.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-    paths.append(os.path.join(".", "sdk", "python"))
-    for p in paths:
-        if os.path.exists(os.path.join(p, "ktest", "__init__.py")):
-            return os.path.abspath(p)
-    return ""
+    """The directory the ktest package is in (sdk/python in a checkout): scenarios import it from there."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def describe(ctx: Context, scenario: str) -> Meta:
     """The scenario's declared metadata, from the Python runner."""
     env = dict(os.environ, PYTHONPATH=sdk_path())
-    done = run_command(ctx, [python(), "-m", "ktest.runner", "describe", scenario], env=env)
+    done = run_command(ctx, [sys.executable, "-m", "ktest.runner", "describe", scenario], env=env)
     if done.rc != 0:
         raise ParamError(f"describing {scenario}: {done.stderr.decode(errors='replace').strip()}")
     try:
@@ -518,7 +502,7 @@ class Run:
         env = dict(os.environ, PYTHONPATH=sdk_path(), PYTHONUNBUFFERED="1", KTEST_SOCKET=sock)
         out = self.log.prefixed("scenario| ")
         try:
-            proc = subprocess.Popen([python(), "-m", "ktest.runner", "run", self.scenario], env=env, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen([sys.executable, "-m", "ktest.runner", "run", self.scenario], env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, process_group=0)
         except OSError as e:
             raise RunError(f"starting scenario: {e}") from None
@@ -1257,12 +1241,12 @@ def _release(j: Journal, undo_id: int) -> None:
 
 
 def agent_binary(arch: str) -> bytes:
-    """ktest-agent for a node architecture, from $KTEST_HOME/.cache. With Go installed it is
+    """ktest-agent for a node architecture, from the checkout's .cache. With Go installed it is
     (re)built there when missing or older than its sources."""
     name = "ktest-agent-linux-" + arch
     home = ktest_home()
     if not home:
-        raise RunError(f"no ktest checkout to find {name} in (set KTEST_HOME)")
+        raise RunError(f"ktest is not running from a checkout: no .cache to find {name} in")
     out = os.path.join(home, ".cache", name)
     if shutil.which("go") is None or not _agent_stale(home, out):
         try:
@@ -1437,10 +1421,7 @@ def run(ctx: Context, opts: Options) -> int:
 
 def health(ctx: Context, site_path: str, out: TextIO) -> int:
     """The built-in health scenario: the site's recipes are checked before it and what is broken is fixed."""
-    sdk = sdk_path()
-    if not sdk:
-        raise ParamError("sdk/python not found (set KTEST_HOME)")
-    return run(ctx, Options(site_path=site_path, scenario=os.path.join(sdk, "ktest", "builtin", "health_check.py"), yes=True, out=out))
+    return run(ctx, Options(site_path=site_path, scenario=os.path.join(sdk_path(), "ktest", "builtin", "health_check.py"), yes=True, out=out))
 
 
 __all__ = ["Env", "Meta", "Options", "ParamError", "RunError", "SiteError", "describe", "health", "load_env", "resolve_params", "run",

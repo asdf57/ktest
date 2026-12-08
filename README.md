@@ -13,31 +13,32 @@ guide: how to run tests and, mostly, how to write them.
 
 ```sh
 git clone <this repo> && cd ktest
-./ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519
-./ktest doctor                   # can ktest reach the API and every node? (SSH, sudo, clock, tools)
-./ktest run scenarios/smoke.py   # a first, harmless test
+uv run ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519
+uv run ktest doctor                     # can ktest reach the API and every node? (SSH, sudo, clock, tools)
+uv run ktest run scenarios/smoke.py     # a first, harmless test
 ```
 
 Simple tests to start from are in `scenarios/basics/`: pods schedule, run and
 go away (`pods.py`), a cordoned node takes no pods until uncordoned
 (`cordon.py --set node=<name>`), a DaemonSet runs once per node (`daemonset.py`).
 
-`./ktest init` writes `site.yaml`, the description of your site. With an
+`uv run ktest init` writes `site.yaml`, the description of your site. With an
 Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
 fills in the nodes for you (their names must match the Kubernetes node names).
 
-`./ktest` is a Python script (3.12+, plus PyYAML) that runs the engine from
-this checkout. The node agent is a small Go binary: ktest builds it when a node
-first needs it and Go is installed; on a runner without Go, copy in the
+ktest is a Python project run through [uv](https://docs.astral.sh/uv/):
+`uv run ktest` sets up Python 3.12+ and PyYAML in `.venv` and runs the engine
+from this checkout. The node agent is a small Go binary: ktest builds it when a
+node first needs it and Go is installed; on a runner without Go, copy in the
 `.cache/ktest-agent-linux-*` that `make agent` builds elsewhere. Otherwise
-running tests needs only ssh and python3.
+running tests needs only uv and ssh.
 
 ### Try it on a throwaway cluster
 
 ```sh
 make kind                        # a local kind cluster with SSH into its nodes
-./ktest run scenarios/smoke.py --site .cache/kind/site.yaml
-./ktest run scenarios/examples/restart_kubelet.py --site .cache/kind/site.yaml
+uv run ktest run scenarios/smoke.py --site .cache/kind/site.yaml
+uv run ktest run scenarios/examples/restart_kubelet.py --site .cache/kind/site.yaml
 make kind-down
 ```
 
@@ -123,8 +124,8 @@ follow it too.
 ### Run it
 
 ```sh
-./ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
-./ktest describe scenarios/examples/restart_kubelet.py              # its docstring and params
+uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
+uv run ktest describe scenarios/examples/restart_kubelet.py              # its docstring and params
 ```
 
 Try a new test on a throwaway cluster first (`make kind`).
@@ -310,7 +311,7 @@ soon after `stopping` is set (wait with `stopping.wait(seconds)`, not
 
 Every change made through ktest is journalled before it happens. When the test
 ends (passed, failed, crashed or interrupted with Ctrl-C), the journal is
-undone in reverse order. If ktest itself dies, `./ktest recover runs/<id>`
+undone in reverse order. If ktest itself dies, `uv run ktest recover runs/<id>`
 finishes the job.
 
 Undo only knows about what *this test* changed. Sometimes a failure leaves the
@@ -396,14 +397,14 @@ runs/<UTC time>-<test>-<id>/     (runs/latest points at the newest)
 
 Exit codes: **0** passed, **1** a check failed, **2** error (the test raised,
 was interrupted, or got bad input), **3** cleanup incomplete (run
-`./ktest recover runs/<id>`).
+`uv run ktest recover runs/<id>`).
 
 To run tests many times and compare:
 
 ```sh
-./ktest sweep scenarios/a.py scenarios/b.py --repeat 5      # interleaved: a b a b ...
-./ktest sweep ... --resume runs/sweep-<id>                  # continue; errored runs are retried
-./ktest compare runs/sweep-<id>                              # median/min/max of every metric per test
+uv run ktest sweep scenarios/a.py scenarios/b.py --repeat 5      # interleaved: a b a b ...
+uv run ktest sweep ... --resume runs/sweep-<id>                  # continue; errored runs are retried
+uv run ktest compare runs/sweep-<id>                              # median/min/max of every metric per test
 ```
 
 ## Health and recovery
@@ -442,7 +443,7 @@ The check returns a description of the problem, or `None` when all is well.
 - **When they run:**
   - before every test; a test doesn't run on a system with an unfixed problem.
   - after a failed test.
-  - on demand with `./ktest health`.
+  - on demand with `uv run ktest health`.
 - **One try per fix:** a fix runs once, then the check runs again. It counts
   as fixed only if the check is now clean.
 - **Where findings go:** into `verdicts.json`. A sweep stops while a problem
@@ -455,8 +456,8 @@ and checks that it recovers: every pod on the node Running again within the
 watch window, Flannel not stalled, and the startup script left nothing behind.
 
 ```sh
-./ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
-./ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 ...
+uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
+uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 ...
 ```
 
 The cases are one table, `lib/flannel/cases.py`: a name, the question, and the

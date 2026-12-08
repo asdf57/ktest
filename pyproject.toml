@@ -7,6 +7,9 @@ requires-python = ">=3.12"
 # The scenario SDK is standard library only; the engine (ktest.engine) also needs PyYAML.
 dependencies = ["pyyaml>=6"]
 
+[project.scripts]
+ktest = "ktest.engine.cli:command"   # uv run ktest ...
+
 # Installed editable into .venv by `uv sync`, so every editor and type checker using .venv sees
 # the typed package (py.typed), not just ty with the extra-paths below.
 [build-system]

@@ -13,7 +13,7 @@ agent:
 test: typecheck
 	go vet ./...
 	go test ./...
-	PYTHONPATH=sdk/python $(PYTHON) -m unittest discover -s sdk/python/tests
+	$(PYTHON) -m unittest discover -s sdk/python/tests
 
 typecheck:
 	$(TY) check

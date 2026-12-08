@@ -47,9 +47,9 @@ results:
   dir: runs
 SITE
   echo
-  echo "ready: ./ktest doctor --site $dir/site.yaml"
-  echo "       ./ktest run scenarios/smoke.py --site $dir/site.yaml"
-  echo "       ./ktest run scenarios/examples/restart_kubelet.py --site $dir/site.yaml --set node=$name-worker"
+  echo "ready: uv run ktest doctor --site $dir/site.yaml"
+  echo "       uv run ktest run scenarios/smoke.py --site $dir/site.yaml"
+  echo "       uv run ktest run scenarios/examples/restart_kubelet.py --site $dir/site.yaml --set node=$name-worker"
 }
 
 case ${1:-} in

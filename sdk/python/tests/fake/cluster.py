@@ -9,6 +9,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import threading
 from dataclasses import dataclass
 from typing import override
@@ -16,7 +17,6 @@ from typing import override
 from ktest import Json
 from ktest._json import get_dict, get_str, loads
 
-REPO = pathlib.Path(__file__).resolve().parents[4]
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
 
@@ -98,6 +98,6 @@ class Cluster:
         path = self.root / "scenario.py"
         path.write_text(scenario)
         env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", KTEST_FAKE_NODES=str(self.root / "nodes"))
-        done = subprocess.run([str(REPO / "ktest"), "run", str(path), "--site", str(self.root / "site.yaml"), "--yes", *flags],
+        done = subprocess.run([sys.executable, "-m", "ktest.engine", "run", str(path), "--site", str(self.root / "site.yaml"), "--yes", *flags],
                               capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=120, check=False)
         return Run(done.returncode, done.stdout + done.stderr, (self.root / "runs" / "latest").resolve())

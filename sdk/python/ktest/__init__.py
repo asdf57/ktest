@@ -14,7 +14,7 @@ A scenario is one decorated function in a Python file:
             res = node.run("uname -r")
             t.check(f"{node.name} answers", res.ok)
 
-Run it with `./ktest run my_test.py --set count=5`.
+Run it with `uv run ktest run my_test.py --set count=5`.
 
 Everything is typed, with no Any. What ktest hands back as JSON (Kubernetes objects, command
 output via .json(), inventory vars, sampler summaries) is a Json: a dict with typed reads along a

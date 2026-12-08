@@ -20,7 +20,7 @@ long-running service.
 
 ```
 runner host                                                        nodes
-scenario.py ──JSON-RPC, unix socket──► engine (./ktest, Python) ──SSH──► commands, ktest-agent
+scenario.py ──JSON-RPC, unix socket──► engine (uv run ktest)   ──SSH──► commands, ktest-agent
   (its own process, the SDK)             site, undo journal, guards,        (samplers, Go)
                                          kube REST, ansible, results
                                                     │
@@ -32,7 +32,7 @@ scenario.py ──JSON-RPC, unix socket──► engine (./ktest, Python) ──
   apply), a small kube REST client, Ansible plays, and the results.
 - **SDK** (`sdk/python/ktest/`): what tests import (`Test`, `Node`, `Pod`, `Json`, `KtestClient`).
   Every call is one RPC to the engine. Standard library only, so any `python3` runs a test.
-- **Test process**: a scenario runs in its own process (`python3 -m ktest.runner run x.py`), so a
+- **Test process**: a scenario runs in its own process (`python -m ktest.runner run x.py`, on the engine's own Python), so a
   test that crashes, hangs or is killed cannot skip undo or collectors.
 - **KtestClient** runs the same engine inside the caller's process for interactive use and
   scripts; closing it (or leaving the `with` block) is the end of the run.
@@ -41,8 +41,8 @@ scenario.py ──JSON-RPC, unix socket──► engine (./ktest, Python) ──
 
 ## 3. A run
 
-1. `./ktest run x.py` loads the site file, asks the scenario for its params
-   (`python3 -m ktest.runner describe x.py`) and converts `--set` values to their types.
+1. `uv run ktest run x.py` loads the site file, asks the scenario for its params
+   (`python -m ktest.runner describe x.py`) and converts `--set` values to their types.
 2. The site's health recipes run; a problem that is not fixed means the scenario does not run.
 3. The engine opens `runs/<id>/`, starts the scenario process with the socket, and serves its
    calls.
@@ -51,8 +51,8 @@ scenario.py ──JSON-RPC, unix socket──► engine (./ktest, Python) ──
    failure), then the undo journal newest first, then the verdicts are written. The exit code is
    the status: 0 passed, 1 failed, 2 error, 3 cleanup incomplete.
 
-`./ktest sweep` runs scenarios `--repeat` times, interleaved so drift does not bias one variant,
-and stops while the system is unhealthy or cleanup is incomplete. `./ktest compare` prints each
+`uv run ktest sweep` runs scenarios `--repeat` times, interleaved so drift does not bias one variant,
+and stops while the system is unhealthy or cleanup is incomplete. `uv run ktest compare` prints each
 metric per scenario over a sweep's runs.
 
 ## 4. The site file
@@ -71,8 +71,8 @@ vars: { flannel: { node: beelink } }   # free-form settings for tests: t.setting
 health: [health.py]                    # health recipe files
 ```
 
-Paths are relative to the site file. Unknown keys are an error. `./ktest init` writes one (from
-flags, the API, or an Ansible inventory); `./ktest doctor` checks SSH, sudo, clocks and tools on
+Paths are relative to the site file. Unknown keys are an error. `uv run ktest init` writes one (from
+flags, the API, or an Ansible inventory); `uv run ktest doctor` checks SSH, sudo, clocks and tools on
 every node.
 
 ## 5. Safety
@@ -80,7 +80,7 @@ every node.
 - **Undo journal**: every change made through ktest (`node.run(undo=...)`, `t.k8s.apply`,
   `t.k8s.patch(undo=...)`, `t.ansible.play(undo_vars=...)`, agent files, at-boot units) is
   written to `runs/<id>/undo.jsonl` before it happens and undone newest first on every exit path.
-  An undo that fails stays pending; `./ktest recover <run dir>` replays what is left. An undo must
+  An undo that fails stays pending; `uv run ktest recover <run dir>` replays what is left. An undo must
   succeed when there is nothing to undo. Objects ktest applies carry `ktest.io/run=<id>`.
 - **Guards**: a reboot is refused while another node is still disrupted (until
   `wait.node_ready` sees it back); `confirm_reboot` asks before a reboot unless `--yes`.
@@ -89,7 +89,7 @@ every node.
 - **Verdicts come from state**: a wait that times out fails with the observed state.
 - **Health recipes** (`ktest.health`): read-only checks with an optional fix, listed in the site
   file. A fix runs at most once and counts only if the check is clean afterwards. They run before
-  every scenario and after a failed one; `./ktest health` runs them alone. Recovery never turns a
+  every scenario and after a failed one; `uv run ktest health` runs them alone. Recovery never turns a
   failed run into a pass.
 - Every SSH command and every wait has a timeout. Run dirs never contain keys or tokens.
 
