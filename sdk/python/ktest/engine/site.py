@@ -62,12 +62,6 @@ class NodeSpec:
 
 
 @dataclass
-class Guards:
-    max_disrupted: int = 0
-    require_confirm: list[str] | None = None  # None: the default; [] asks for nothing
-
-
-@dataclass
 class AnsibleCfg:
     project_dir: str = ""
     inventory: str = ""
@@ -80,46 +74,17 @@ class Results:
 
 
 @dataclass
-class AnsiblePlay:
-    play: str = ""
-    vars: dict[str, Any] | None = None
-
-
-@dataclass
-class BackendSpec:
-    """A bare name ("ssh") or an object naming the backend with its settings."""
-    name: str = ""
-    ansible: AnsiblePlay | None = None
-    exec_command: str | None = None
-
-
-def _backend(value: Any, where: str) -> BackendSpec:
-    if isinstance(value, str):
-        return BackendSpec(name=value)
-    if not isinstance(value, dict):
-        raise SiteError(f"{where}: want a backend name or an object, got {value!r}")
-    ans, ex = value.get("ansible"), value.get("exec")
-    if isinstance(ans, dict):
-        vars_ = ans.get("vars")
-        return BackendSpec(name="ansible", ansible=AnsiblePlay(play=str(ans.get("play") or ""), vars=vars_ if isinstance(vars_, dict) else None))
-    if isinstance(ex, dict) and ex.get("command"):
-        return BackendSpec(name="exec", exec_command=str(ex["command"]))
-    raise SiteError(f"{where}: a backend object needs one of: ansible, exec (with a command)")
-
-
-@dataclass
 class Site:
     kubeconfig: str = ""
     ssh: SSH = field(default_factory=SSH)
     discover: bool | None = None
     nodes: list[NodeSpec] = field(default_factory=list)
-    guards: Guards = field(default_factory=Guards)
-    backends: dict[str, BackendSpec] = field(default_factory=dict)
+    reboot: str = ""  # a command on this host that reboots $KTEST_NODE; empty: systemctl reboot over SSH
+    confirm_reboot: bool = True  # ask on the terminal before a reboot unless --yes
     ansible: AnsibleCfg = field(default_factory=AnsibleCfg)
     results: Results = field(default_factory=Results)
     vars: dict[str, Any] = field(default_factory=dict)
     health: list[str] = field(default_factory=list)
-    actions: list[str] = field(default_factory=list)
     path: str = field(default="", init=False)  # the file itself, not a key in it
 
     def spec(self, name: str) -> NodeSpec | None:
@@ -147,8 +112,6 @@ def _value(value: Any, hint: Any, where: str) -> Any:
         if not isinstance(value, dict):
             raise SiteError(f"{where}: want a mapping, got {value!r}")
         return {str(k): _value(v, args[1], f"{where}.{k}") for k, v in value.items()}
-    if hint is BackendSpec:
-        return _backend(value, where)
     if dataclasses.is_dataclass(hint):
         return _fill(typing.cast("type", hint), value, where)
     if isinstance(value, hint) and (hint is bool or not isinstance(value, bool)):
@@ -170,14 +133,6 @@ def _fill[T](cls: type[T], data: Any, where: str) -> T:
         if value is not None:
             setattr(obj, key, _value(value, hints[key], name))
     return obj
-
-
-# What a site can choose a backend for, and the default. (Commands always go over SSH.)
-DEFAULT_BACKENDS = {"node.reboot": "ssh"}
-
-
-def known_backend_capabilities() -> list[str]:
-    return sorted(DEFAULT_BACKENDS)
 
 
 def load(path: str) -> Site:
@@ -215,16 +170,6 @@ def _normalize(s: Site, base: str) -> None:
         if n.name in seen:
             raise SiteError(f"nodes: {n.name} is listed twice")
         seen.add(n.name)
-    if s.guards.max_disrupted == 0:
-        s.guards.max_disrupted = 1
-    if s.guards.require_confirm is None:
-        s.guards.require_confirm = ["node.reboot"]
-    for capability in s.backends:
-        if capability not in DEFAULT_BACKENDS:
-            raise SiteError(f'backends: unknown capability "{capability}" (known: {", ".join(known_backend_capabilities())})')
-    for capability, name in DEFAULT_BACKENDS.items():
-        if capability not in s.backends:
-            s.backends[capability] = BackendSpec(name=name)
     s.ansible.project_dir = resolve_path(base, s.ansible.project_dir)
     s.ansible.inventory = resolve_path(base, s.ansible.inventory)
     if s.ansible.playbook == "":
@@ -233,7 +178,6 @@ def _normalize(s: Site, base: str) -> None:
         s.results.dir = "runs"
     s.results.dir = resolve_path(base, s.results.dir)
     s.health = [resolve_path(base, h) for h in s.health]
-    s.actions = [resolve_path(base, a) for a in s.actions]
 
 
 def resolve_path(base: str, p: str) -> str:
@@ -424,9 +368,8 @@ def render(opts: InitOptions) -> str:
                 out.append("    options: " + json.dumps(n.options))
     else:
         out.append("nodes: []")
-    out += ["", "guards:", "  max_disrupted: 1                 # nodes disrupted at the same time",
-            "  require_confirm: [node.reboot]   # asked on the terminal unless --yes", "", "backends:",
-            "  node.reboot: ssh                 # or: { ansible: { play: plays/reboot.yml, vars: {} } }"]
+    out += ["", "# reboot: ./reboot.sh       # how node.reboot() reboots $KTEST_NODE (default: systemctl reboot over SSH)",
+            "confirm_reboot: true        # ask on the terminal before a reboot unless --yes"]
     if opts.project_dir or opts.inventory:
         out += ["", "ansible:"]
         if opts.project_dir:

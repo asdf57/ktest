@@ -24,18 +24,17 @@ class SiteFileTest(unittest.TestCase):
         s = load(self.site("kubeconfig: kube.yaml\nssh: {identity: ~/.ssh/id_ed25519}\n"))
         self.assertEqual(s.kubeconfig, os.path.join(self.dir, "kube.yaml"))
         self.assertFalse(s.ssh.identity.startswith("~"))
-        self.assertEqual(s.guards.max_disrupted, 1)
-        self.assertEqual(s.guards.require_confirm, ["node.reboot"])
-        self.assertEqual(s.backends["node.reboot"].name, "ssh")
+        self.assertEqual(s.reboot, "")
+        self.assertTrue(s.confirm_reboot)
         self.assertEqual(s.results.dir, os.path.join(self.dir, "runs"))
 
     def test_mistakes_are_rejected(self) -> None:
         for text, message in (("ssh: {user: x}\n", "kubeconfig is required"),
                               ("kubeconfig: k\nbogus: 1\n", "bogus"),
-                              ("kubeconfig: k\nbackends: {node.teleport: ssh}\n", "node.teleport"),
+                              ("kubeconfig: k\nconfirm_reboot: maybe\n", "true or false"),
                               ("kubeconfig: k\nnodes: [{name: a, address: x}, {name: a}]\n", "listed twice"),
                               ("kubeconfig: k\nssh: {become: doas}\n", "become"),
-                              ("kubeconfig: k\nbackends: {node.exec: ssh}\n", "node.exec"),
+                              ("kubeconfig: k\nguards: {max_disrupted: 2}\n", "guards"),
                               ("kubeconfig: k\nkubeconfig: j\n", "kubeconfig")):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
                 load(self.site(text))

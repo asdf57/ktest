@@ -26,11 +26,11 @@ go away (`pods.py`), a cordoned node takes no pods until uncordoned
 Ansible inventory, `--from-ansible-inventory "$ANSIBLE_INVENTORY" --group lab`
 fills in the nodes for you (their names must match the Kubernetes node names).
 
-`./ktest` runs the engine (Python 3.12+, plus PyYAML) from this checkout. The
-node agent is a small Go binary: `./ktest` builds it when Go is installed;
-on a runner without Go, copy in the `.cache/ktest-agent-linux-*` that
-`make agent` builds elsewhere. Otherwise running tests needs only bash, ssh
-and python3.
+`./ktest` is a Python script (3.12+, plus PyYAML) that runs the engine from
+this checkout. The node agent is a small Go binary: ktest builds it when a node
+first needs it and Go is installed; on a runner without Go, copy in the
+`.cache/ktest-agent-linux-*` that `make agent` builds elsewhere. Otherwise
+running tests needs only ssh and python3.
 
 ### Try it on a throwaway cluster
 
@@ -250,64 +250,16 @@ t.wait.node_ready(node, boot_id=boot.new_boot_id)
 ```
 
 A reboot counts only if the node's boot ID changed; ktest never assumes it
-happened. ktest asks on the terminal first unless you pass `--yes`, and reboots
-at most `guards.max_disrupted` nodes at a time (1 unless the site file says
-otherwise).
+happened. ktest asks on the terminal first unless you pass `--yes` (or the site
+file says `confirm_reboot: false`), and refuses to reboot a second node while
+another is still down (until `t.wait.node_ready` sees it back).
 
-How the reboot is done is up to the site. The default is SSH; `site.yaml` can
-use an Ansible play or your own script instead
-(`backends: {node.reboot: {exec: {command: ./my-reboot.sh}}}`). Tests don't
-change either way.
-
-### Site actions: what only your site knows how to do
-
-Some things depend entirely on the site: a cold boot goes through the BMC, a
-reprovision through your PXE or cloud API, a "reboot the OS only" through
-kexec. Write each one once, as a Python function in a file the site file lists
-under `actions:`, and call it in any test through the node:
-
-```python
-# site/actions.py                    (site.yaml: actions: [site/actions.py])
-from ktest import Node, Test, action
-
-
-@action(reboots=True)
-def cold_boot(t: Test, node: Node) -> None:
-    bmc = node.hostvars["bmc_address"]          # from the Ansible inventory
-    t.shell(f"ipmitool -I lanplus -H {bmc} -U admin -E chassis power cycle", check=True)
-
-
-@action(reboots=True, timeout="45m")
-def reprovision(t: Test, node: Node, image: str = "stable") -> None:
-    t.ansible.play("plays/reprovision.yml", limit=node, vars={"image": image})
-
-
-@action
-def firmware_version(t: Test, node: Node) -> str:
-    return node.run("cat /sys/class/dmi/id/bios_version").stdout.strip()
-```
-
-```python
-# in a test
-boot = node.reboot(via="cold_boot")          # back with a new boot ID, like node.reboot()
-t.wait.node_ready(node, boot_id=boot.new_boot_id)
-node.reboot(via="reprovision", image="canary")
-t.log(node.action("firmware_version"))
-```
-
-- An action is `fn(t, node, ...)`: anything after `node` comes from the call,
-  `node.action(name, ...)`, or the keywords of `node.reboot(via=name, ...)`. It can do whatever a test can: `t.shell` to run a command here,
-  on the machine running ktest, `node.exec`, `t.ansible.play`, `t.k8s`.
-- With `reboots=True` the action only has to *start* the reboot. ktest does
-  the rest exactly as for `node.reboot()`: the guards and the confirmation
-  before, the boot ID noted, observations carried into the next boot, and the
-  wait (up to `timeout`, default 15m) for the node to answer with a new boot
-  ID. `node.reboot(via=...)` returns that `Boot`; calling a rebooting action
-  with `node.action()` (or a plain one with `reboot(via=)`) is an error. If the action raises, the reboot is
-  called off and the error is raised in the test.
-- Calling an action the site doesn't have fails with the list of the ones it
-  does. A test that needs one can say so in its docstring; health recipes can
-  use actions too (a fix that cold-boots a hung node).
+How the reboot is done is up to the site. The default is `systemctl reboot`
+over SSH; `reboot: ./my-reboot.sh` in `site.yaml` runs your own command on the
+machine running ktest instead (a BMC power cycle, an Ansible play), with
+`KTEST_NODE`, `KTEST_NODE_ADDRESS` and `KTEST_BOOT_ID` set. It only has to
+start the reboot; ktest waits for the new boot ID. Tests don't change either
+way.
 
 ### Running Ansible plays
 

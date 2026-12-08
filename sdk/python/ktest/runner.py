@@ -43,7 +43,7 @@ def load(path: str) -> _scenario.Scenario:
 
 
 def import_site_files(prefix: str, paths: list[str]) -> None:
-    """Import the site's Python files (`actions:`, `health:`); importing registers what they define."""
+    """Import the site's health recipe files; importing registers what they define."""
     for i, path in enumerate(paths):
         sys.path.insert(0, os.path.dirname(path))
         spec = importlib.util.spec_from_file_location(f"{prefix}_{i}", path)
@@ -63,7 +63,6 @@ def main(argv: list[str]) -> int:
         return 0
     info = call_obj("run.info")
     t = Test(info)
-    import_site_files("ktest_actions", info.strs("actions"))
     import_site_files("ktest_health", info.strs("health"))
     try:
         before = health.ensure_healthy(t, "before")

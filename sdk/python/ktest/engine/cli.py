@@ -22,7 +22,7 @@ def parser() -> argparse.ArgumentParser:
     site = argparse.ArgumentParser(add_help=False)
     site.add_argument("--site", default=os.environ.get("KTEST_SITE") or "site.yaml", help="site file (default $KTEST_SITE or ./site.yaml)")
     yes = argparse.ArgumentParser(add_help=False)
-    yes.add_argument("--yes", action="store_true", help="do not ask before guarded actions (reboots)")
+    yes.add_argument("--yes", action="store_true", help="do not ask before reboots")
     p = argparse.ArgumentParser(prog="ktest")
     sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
 
@@ -328,7 +328,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
         out.write(f"sdk:      {sdk}, but {python()} not found\n")
     else:
         out.write(f"sdk:      {sdk} ({shutil.which(python())})\n")
-    out.write(f"reboot:   {env.site.backends['node.reboot'].name}\n\n")
+    out.write(f"reboot:   {env.site.reboot or 'systemctl reboot over SSH'}\n\n")
     reports: list[dict[str, Any]] = [{} for _ in env.nodes]
 
     def check(i: int) -> None:

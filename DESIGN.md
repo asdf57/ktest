@@ -63,16 +63,12 @@ ssh: { user: keiichi, identity: ~/.ssh/id_ed25519, become: sudo }   # also certi
 discover: true                         # nodes from the API (name + InternalIP); false: only those listed
 nodes:
   - { name: beelink, address: 10.1.1.28, user: root }
-guards:
-  max_disrupted: 1                     # nodes rebooting (until Ready again) at the same time
-  require_confirm: [node.reboot]       # ask on the terminal unless --yes
-backends:
-  node.reboot: ssh                     # or { ansible: { play: ..., vars: ... } } or { exec: { command: ... } }
+reboot: ./reboot.sh                    # how node.reboot() reboots $KTEST_NODE; default systemctl reboot over SSH
+confirm_reboot: true                   # ask on the terminal before a reboot unless --yes
 ansible: { inventory: /homelab/inventory/inventory.yaml, project_dir: /homelab }
 results: { dir: ./runs }
 vars: { flannel: { node: beelink } }   # free-form settings for tests: t.settings("flannel", defaults)
 health: [health.py]                    # health recipe files
-actions: [actions.py]                  # site action files
 ```
 
 Paths are relative to the site file. Unknown keys are an error. `./ktest init` writes one (from
@@ -86,9 +82,9 @@ every node.
   written to `runs/<id>/undo.jsonl` before it happens and undone newest first on every exit path.
   An undo that fails stays pending; `./ktest recover <run dir>` replays what is left. An undo must
   succeed when there is nothing to undo. Objects ktest applies carry `ktest.io/run=<id>`.
-- **Guards**: `max_disrupted` refuses a reboot while another node is still disrupted (until
-  `wait.node_ready` sees it back); `require_confirm` asks before a reboot unless `--yes`.
-- **Reboot contract**: a reboot (backend or site action with `reboots=True`) returns only when the
+- **Guards**: a reboot is refused while another node is still disrupted (until
+  `wait.node_ready` sees it back); `confirm_reboot` asks before a reboot unless `--yes`.
+- **Reboot contract**: a reboot (over SSH or the site's `reboot:` command) returns only when the
   node answers with a new boot ID, and fails otherwise. The engine never assumes a reboot happened.
 - **Verdicts come from state**: a wait that times out fails with the observed state.
 - **Health recipes** (`ktest.health`): read-only checks with an optional fix, listed in the site

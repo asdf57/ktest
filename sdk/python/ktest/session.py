@@ -49,7 +49,6 @@ class KtestConfig(TypedDict, total=False):
     sudo: node commands under sudo (default: unless ssh_user is root).
     reboot: a command that reboots a node, for node.reboot() (with KTEST_NODE, KTEST_NODE_ADDRESS
         and KTEST_BOOT_ID set); default `systemctl reboot` over SSH.
-    actions: site action files (node.<action>() calls).
     vars: free-form settings (api.vars, api.settings()).
     results: where the session's run dir goes (default ./ktest-runs).
     yes: do not ask on the terminal before reboots.
@@ -67,7 +66,6 @@ class KtestConfig(TypedDict, total=False):
     sudo: bool
     site: str
     reboot: str
-    actions: list[str]
     vars: dict[str, JSONValue]
     results: str
     yes: bool
@@ -95,8 +93,6 @@ class KtestClient(Test):
             info, self._close = _start(cfg)
             try:
                 super().__init__(info)
-                from .runner import import_site_files
-                import_site_files("ktest_actions", info.strs("actions"))
             except BaseException:
                 self.status = self._close()
                 raise
@@ -232,9 +228,7 @@ def _write_site(cfg: KtestConfig) -> str:
     if nodes:
         data["nodes"] = list(nodes.values())
     if "reboot" in cfg:
-        data["backends"] = {"node.reboot": {"exec": {"command": cfg["reboot"]}}}
-    if "actions" in cfg:
-        data["actions"] = [path(a) for a in cfg["actions"]]
+        data["reboot"] = cfg["reboot"]
     if "vars" in cfg:
         data["vars"] = cfg["vars"]
     data["results"] = {"dir": "."}

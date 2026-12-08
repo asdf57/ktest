@@ -605,8 +605,8 @@ class Run:
             "run.info": self.rpc_info, "run.error": self.rpc_error, "log": self.rpc_log, "event": self.rpc_event,
             "check": self.rpc_check, "artifact.write": self.rpc_artifact, "collect.register": self.rpc_collect,
             "nodes.list": self.rpc_nodes, "inventory.get": self.rpc_inventory, "node.exec": self.rpc_exec,
-            "node.boot_id": self.rpc_boot_id, "node.reboot": self.rpc_reboot, "node.reboot.begin": self.rpc_reboot_begin,
-            "node.reboot.end": self.rpc_reboot_end, "k8s.apply": self.rpc_apply, "k8s.get": self.rpc_get,
+            "node.boot_id": self.rpc_boot_id, "node.reboot": self.rpc_reboot,
+            "k8s.apply": self.rpc_apply, "k8s.get": self.rpc_get,
             "k8s.list": self.rpc_list, "k8s.patch": self.rpc_patch, "k8s.delete": self.rpc_delete,
             "ansible.play": self.rpc_play, "undo.run": self.rpc_undo_run, "undo.release": self.rpc_undo_release,
             "wait.node_ready": self.rpc_wait_node_ready, "wait.pods_settled": self.rpc_wait_pods_settled,
@@ -617,7 +617,7 @@ class Run:
 
     def rpc_info(self, ctx: Context, raw: dict[str, Any]) -> Any:
         return {"run_id": self.id, "run_label": self.label, "vars": self.site.vars, "health": self.site.health,
-                "actions": self.site.actions, "run_dir": self.dir, "scenario": self.meta.name, "params": self.params}
+                "run_dir": self.dir, "scenario": self.meta.name, "params": self.params}
 
     def rpc_error(self, ctx: Context, raw: dict[str, Any]) -> Any:
         p = Spec(message="str").decode(raw)
@@ -694,8 +694,8 @@ class Run:
         return {"boot_id": self.ssh.boot_id(ctx.with_timeout(30), n)}
 
     def confirm(self, capability: str, node: str) -> None:
-        """Ask on the terminal before a capability guarded by require_confirm."""
-        if self.yes or capability not in (self.site.guards.require_confirm or []):
+        """Ask on the terminal before a reboot (confirm_reboot), unless --yes."""
+        if self.yes or not self.site.confirm_reboot:
             return
         key = f"{capability}/{node}"
         with self._lock:
@@ -718,62 +718,35 @@ class Run:
     # --- reboots ---
 
     def disrupt(self, n: Node, capability: str) -> None:
-        """Mark a node disrupted (max_disrupted), until a wait.node_ready on it succeeds."""
+        """Mark a node disrupted until a wait.node_ready on it succeeds; one node at a time."""
         with self._lock:
-            if not self.disrupted.get(n.name) and len(self.disrupted) >= self.site.guards.max_disrupted:
-                raise guard_error(f"{capability} on {n.name} refused: {len(self.disrupted)} node(s) already disrupted (guards.max_disrupted={self.site.guards.max_disrupted})")
+            others = [name for name in self.disrupted if name != n.name]
+            if others:
+                raise guard_error(f"{capability} on {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
             self.disrupted[n.name] = True
 
     def rpc_reboot(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        """Reboot through the site's node.reboot backend."""
-        backend = self.site.backends["node.reboot"]
-        n, pending = self.start_reboot(ctx, raw, backend.name)
+        """Reboot with the site's reboot command, or systemctl reboot over SSH."""
+        via = "command" if self.site.reboot else "ssh"
+        n, pending = self.start_reboot(ctx, raw, via)
         try:
-            if backend.name == "ssh":
-                self.ssh.issue_reboot(ctx.with_timeout(60), n)
-            elif backend.name == "ansible":
-                assert backend.ansible is not None
-                self.ansible.play(ctx.with_deadline(pending.deadline), backend.ansible.play, n.name, backend.ansible.vars, None)
-            elif backend.name == "exec":
-                assert backend.exec_command is not None
-                res = self.local_run(ctx.with_deadline(pending.deadline), backend.exec_command,
+            if self.site.reboot:
+                res = self.local_run(ctx.with_deadline(pending.deadline), self.site.reboot,
                                      {"KTEST_NODE": n.name, "KTEST_NODE_ADDRESS": n.address, "KTEST_BOOT_ID": pending.old}, True)
                 if res["rc"] != 0:
                     raise RunError(f"rc={res['rc']}")
             else:
-                raise RunError(f'unknown node.reboot backend "{backend.name}"')
-        except (RPCError, RunError, AnsibleError, OSError, Exception) as e:
+                self.ssh.issue_reboot(ctx.with_timeout(60), n)
+        except Exception as e:
             self.abandon_reboot(ctx, n, pending, str(e))
-            raise RunError(f"reboot of {n.name} via {backend.name}: {e}") from None
+            raise RunError(f"reboot of {n.name} via {via}: {e}") from None
         return self.await_reboot(ctx, n, pending)
 
-    def rpc_reboot_begin(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        """Start a reboot that a site action issues; node.reboot.end waits for the new boot ID."""
-        n, pending = self.start_reboot(ctx, raw, "")
-        with self._lock:
-            if n.name in self.reboots:
-                raise params_error(f"a reboot of {n.name} is already in progress")
-            self.reboots[n.name] = pending
-        return {"boot_id": pending.old}
-
-    def rpc_reboot_end(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(node="str", timeout="any", via="str", error="str").decode(raw)
-        n = self.node(p["node"])
-        with self._lock:
-            pending = self.reboots.pop(n.name, None)
-        if pending is None:
-            raise params_error(f"no reboot of {n.name} was begun")
-        if p["error"]:
-            self.abandon_reboot(ctx, n, pending, p["error"])
-            return None
-        return self.await_reboot(ctx, n, pending)
-
-    def start_reboot(self, ctx: Context, raw: dict[str, Any], backend: str) -> tuple[Node, PendingReboot]:
+    def start_reboot(self, ctx: Context, raw: dict[str, Any], via: str) -> tuple[Node, PendingReboot]:
         """Check the guards, note the boot ID, pause observations of the node."""
-        p = Spec(node="str", timeout="any", via="str", error="str").decode(raw)
+        p = Spec(node="str", timeout="any").decode(raw)
         n = self.node(p["node"])
         timeout = duration_or(p["timeout"], 15 * 60)
-        via = f"action {p['via']}" if p["via"] else backend
         self.confirm("node.reboot", n.name)
         self.disrupt(n, "node.reboot")
         try:
@@ -1284,26 +1257,42 @@ def _release(j: Journal, undo_id: int) -> None:
 
 
 def agent_binary(arch: str) -> bytes:
-    """ktest-agent for a node architecture: in $KTEST_HOME/.cache, or built there with Go."""
+    """ktest-agent for a node architecture, from $KTEST_HOME/.cache. With Go installed it is
+    (re)built there when missing or older than its sources."""
     name = "ktest-agent-linux-" + arch
     home = ktest_home()
     if not home:
         raise RunError(f"no ktest checkout to find {name} in (set KTEST_HOME)")
-    try:
-        with open(os.path.join(home, ".cache", name), "rb") as f:
-            return f.read()
-    except OSError:
-        pass
-    if shutil.which("go") is None:
-        raise RunError(f"no {name} in {home}/.cache and no Go toolchain to build it")
     out = os.path.join(home, ".cache", name)
+    if shutil.which("go") is None or not _agent_stale(home, out):
+        try:
+            with open(out, "rb") as f:
+                return f.read()
+        except OSError:
+            raise RunError(f"no {name} in {home}/.cache and no Go toolchain to build it") from None
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
-    proc = subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", out, "./cmd/ktest-agent"], cwd=home, env=env,
-                          capture_output=True, check=False)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
+    proc = subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", tmp, "./cmd/ktest-agent"], cwd=home,
+                          env=env, capture_output=True, check=False)
     if proc.returncode != 0:
         raise RunError(f"building {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
+    os.replace(tmp, out)  # never a half-written binary in .cache
     with open(out, "rb") as f:
         return f.read()
+
+
+def _agent_stale(home: str, binary: str) -> bool:
+    """The binary is missing or a Go source of the agent is newer."""
+    try:
+        built = os.path.getmtime(binary)
+    except OSError:
+        return True
+    sources = [os.path.join(home, "go.mod")]
+    for top in ("cmd/ktest-agent", "internal/agent"):
+        for d, _, files in os.walk(os.path.join(home, top)):
+            sources += [os.path.join(d, f) for f in files]
+    return any(os.path.getmtime(p) > built for p in sources if os.path.exists(p))
 
 
 class RunError(Exception):

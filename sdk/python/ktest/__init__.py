@@ -1,8 +1,8 @@
 """ktest scenario SDK.
 
-Beyond `t`: ktest.health (recipes), ktest.action (site actions: node.reboot(via="cold_boot"),
-node.action(...)). On a node: run, file, has_file, pods, k8s_object, run_script. Command results:
-.json(), .lines(). On t: shell, note, settings, background, wait.until / node_ready / new_boot.
+Beyond `t`: ktest.health (recipes). On a node: run, file, has_file, pods, k8s_object, reboot.
+Command results: .json(), .lines(). On t: shell, settings, background, wait.until / node_ready /
+new_boot.
 
 A scenario is one decorated function in a Python file:
 
@@ -23,7 +23,6 @@ missing key or another type raises JSONError naming the path, unless a default i
 """
 
 from ._api import (
-    Action,
     Background,
     Boot,
     BootTimeline,
@@ -42,7 +41,6 @@ from ._api import (
     Unit,
     WaitResult,
     WaitTimeout,
-    action,
     seconds,
 )
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
@@ -59,7 +57,6 @@ __all__ = [
     "KtestClient",
     "KtestConfig",
     "MISSING",
-    "Action",
     "Background",
     "Boot",
     "BootTimeline",
@@ -83,7 +80,6 @@ __all__ = [
     "Unit",
     "WaitResult",
     "WaitTimeout",
-    "action",
     "param",
     "scenario",
     "seconds",

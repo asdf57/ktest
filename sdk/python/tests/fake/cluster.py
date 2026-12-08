@@ -61,9 +61,9 @@ class Run:
 
 
 class Cluster:
-    """Two fake nodes, a and b, in `root`. Site actions go in actions.py next to the site file."""
+    """Two fake nodes, a and b, in `root`."""
 
-    def __init__(self, root: str, actions: str = "") -> None:
+    def __init__(self, root: str) -> None:
         self.root = pathlib.Path(root)
         self.api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _API)
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
@@ -80,10 +80,11 @@ class Cluster:
             "contexts": [{"name": "fake", "context": {"cluster": "fake", "user": "fake"}}],
         }))
         site = "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
-        if actions:
-            (self.root / "actions.py").write_text(actions)
-            site += "actions: [actions.py]\n"
         (self.root / "site.yaml").write_text(site)
+
+    def reboot_command(self, command: str) -> None:
+        with (self.root / "site.yaml").open("a") as f:
+            f.write(f"reboot: {json.dumps(command)}\n")
 
     def close(self) -> None:
         self.api.shutdown()

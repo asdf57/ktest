@@ -26,7 +26,7 @@ class KtestError(Exception):
 
 
 class GuardRefused(KtestError):
-    """A guard refused the call (max_disrupted, not confirmed)."""
+    """A guard refused the call (another node still disrupted, or a reboot not confirmed)."""
 
 
 class Cancelled(BaseException):

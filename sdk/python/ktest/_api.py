@@ -296,17 +296,9 @@ class Node(Endpoint):
     def __repr__(self) -> str:
         return f"Node({self.name})"
 
-    def action(self, name: str, *args: object, **kwargs: object) -> object:
-        """Call the site action `name` (ktest.action) on this node: fn(t, node, *args, **kwargs).
-        Actions that reboot (reboots=True) go through node.reboot(via=name) instead."""
-        found = _site_action(name)
-        if found.reboots:
-            raise TypeError(f"site action {name!r} reboots the node: call node.reboot(via={name!r})")
-        return found(self._need_test(name), self, *args, **kwargs)
-
-    def _need_test(self, name: str) -> "Test":
+    def _need_test(self, what: str) -> "Test":
         if self._test is None:
-            raise RuntimeError(f"node {self.name} does not belong to a test; site action {name!r} needs one")
+            raise RuntimeError(f"node {self.name} does not belong to a test; {what}() needs one")
         return self._test
 
     # Groups and vars come from the site's Ansible inventory (site file `ansible.inventory`),
@@ -356,19 +348,10 @@ class Node(Endpoint):
         except KtestError:
             return False
 
-    def reboot(self, timeout: Duration = "15m", via: str | None = None, **action_args: object) -> Boot:
-        """Reboot through the site's node.reboot backend, or with via=<name> through a site action
-        that reboots (a cold boot through the BMC, a reprovision; its own timeout applies). Returns
-        only once the node answers with a new boot ID; raises otherwise. Running observations
-        continue in the new boot from before containerd/kubelet start. action_args go to the action:
-        node.reboot(via="reprovision", image="canary")."""
-        if via is not None:
-            found = _site_action(via)
-            if not found.reboots:
-                raise TypeError(f"site action {via!r} does not reboot (reboots=False): call node.action({via!r})")
-            return found.reboot(self._need_test(via), self, **action_args)
-        if action_args:
-            raise TypeError(f"node.reboot() got {sorted(action_args)}: arguments only go to a site action (via=...)")
+    def reboot(self, timeout: Duration = "15m") -> Boot:
+        """Reboot with the site's `reboot:` command (or systemctl reboot over SSH). Returns only
+        once the node answers with a new boot ID; raises otherwise. Running observations continue
+        in the new boot from before containerd/kubelet start."""
         return Boot.from_raw(call_obj("node.reboot", node=self.name, timeout=timeout))
 
     def file(self, path: str) -> str | None:
@@ -959,65 +942,3 @@ class Test:
             self._event("step.end", node=node, step=name, seconds=round(time.monotonic() - start, 3))
 
 
-class Action:
-    """A site action: something only the site knows how to do to a node (a cold boot through
-    the BMC, a reprovision), written once in one of the site's `actions:` files and called in
-    any test as node.<name>(...)."""
-
-    def __init__(self, fn: Callable[..., object], name: str, reboots: bool, timeout: Duration) -> None:
-        self.fn = fn
-        self.name = name
-        self.reboots = reboots
-        self.timeout = timeout
-
-    def __call__(self, t: Test, node: Node, *args: object, **kwargs: object) -> object:
-        return self.fn(t, node, *args, **kwargs)
-
-    def reboot(self, t: Test, node: Node, **kwargs: object) -> Boot:
-        # A reboot like node.reboot(): the same guards, the boot ID noted before and waited on
-        # after, observations carried over to the new boot.
-        call("node.reboot.begin", node=node.name, via=self.name, timeout=self.timeout)
-        try:
-            self.fn(t, node, **kwargs)
-        except BaseException as e:
-            with contextlib.suppress(KtestError, Cancelled):
-                call("node.reboot.end", node=node.name, error=f"{type(e).__name__}: {e}")
-            raise
-        return Boot.from_raw(call_obj("node.reboot.end", node=node.name))
-
-
-_actions: dict[str, Action] = {}
-
-
-def _site_action(name: str) -> Action:
-    found = _actions.get(name)
-    if found is None:
-        known = ", ".join(sorted(_actions)) or "none (list action files under `actions:` in the site file)"
-        raise LookupError(f"no site action {name!r}; site actions: {known}")
-    return found
-
-
-@overload
-def action[F: Callable[..., object]](fn: F, /, *, name: str | None = None, reboots: bool = False, timeout: Duration = "15m") -> F: ...
-@overload
-def action[F: Callable[..., object]](*, name: str | None = None, reboots: bool = False, timeout: Duration = "15m") -> Callable[[F], F]: ...
-def action[F: Callable[..., object]](
-    fn: F | None = None, /, *, name: str | None = None, reboots: bool = False, timeout: Duration = "15m",
-) -> F | Callable[[F], F]:
-    """Register fn(t, node, ...) as a site action, called in a test as node.<name>(...) (name
-    defaults to the function's). With reboots=True the action only issues a reboot (a power
-    cycle, a reinstall); node.<name>() then returns the Boot once the node answers with a new boot
-    ID, within `timeout`, like node.reboot()."""
-
-    def register(f: F) -> F:
-        key = name or getattr(f, "__name__", "")
-        if not key.isidentifier():
-            raise ValueError(f"site action {f!r} needs a name: action(fn, name=...)")
-        if key in _actions and _actions[key].fn is not f:
-            raise ValueError(f"site action {key!r} is defined twice")
-        _actions[key] = Action(f, key, reboots, timeout)
-        return f
-
-    if fn is not None:
-        return register(fn)
-    return register

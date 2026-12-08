@@ -15,24 +15,15 @@ def body(*lines: str) -> str:
 
 TOUCH_MARKER = 't.node("a").run("touch $KTEST_FAKE_NODE/marker", undo="rm -f $KTEST_FAKE_NODE/marker")'
 
-ACTIONS = """
-from ktest import Node, Test, action
-
-@action(reboots=True, timeout="60s")
-def power_cycle(t: Test, node: Node) -> None:
-    # What a BMC would do, from the runner: the node goes away and comes back with a new boot ID.
-    t.shell(f"cd $KTEST_FAKE_NODES/{node.name}; touch down; (sleep 1; echo boot-cold > boot_id; rm down) >/dev/null 2>&1 &", check=True)
-
-@action
-def bmc_name(t: Test, node: Node) -> str:
-    return node.name + "-bmc"
-"""
+# The site's reboot command, run on this host: what a BMC would do. The node goes away and comes
+# back with a new boot ID.
+REBOOT = "cd $KTEST_FAKE_NODES/$KTEST_NODE; touch down; (sleep 1; echo boot-cold > boot_id; rm down) >/dev/null 2>&1 &"
 
 
 class RunTest(unittest.TestCase):
     @override
     def setUp(self) -> None:
-        self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()), actions=ACTIONS)
+        self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))
         self.addCleanup(self.cluster.close)
         self.marker = self.cluster.node_file("a", "marker")
 
@@ -78,20 +69,16 @@ class RunTest(unittest.TestCase):
             '    b.reboot(timeout="60s")',
             '    t.check("a second node is refused", False)',
             "except GuardRefused as e:",
-            '    t.check("a second node is refused", "max_disrupted" in str(e))',
+            '    t.check("a second node is refused", "still disrupted" in str(e))',
         ))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
         for event in ("reboot.issued", "node.unreachable", "node.booted"):
             self.assertIn(event, run.timeline())
 
-    def test_site_actions(self) -> None:
-        run = self.cluster.run(body(
-            'a = t.node("a")',
-            't.check("an action returns its value", a.action("bmc_name") == "a-bmc")',
-            'boot = a.reboot(via="power_cycle")',
-            't.check("a reboot action waits for the new boot", boot.new_boot_id == "boot-cold")',
-        ))
+    def test_the_site_reboot_command(self) -> None:
+        self.cluster.reboot_command(REBOOT)
+        run = self.cluster.run(body('boot = t.node("a").reboot()', 't.check("waits for the new boot", boot.new_boot_id == "boot-cold")'))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
 
