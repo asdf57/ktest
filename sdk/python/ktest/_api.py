@@ -156,6 +156,41 @@ class JournalEntry:
     t: float  # seconds since boot
     unit: str
     message: str
+    wall: float = 0.0  # unix seconds
+    identifier: str = ""  # SYSLOG_IDENTIFIER
+
+
+# Wall-clock margin for since/until in seconds since boot: the clock can be stepped after boot
+# (NTP), so journalctl gets a wider window and the exact cut is on monotonic time.
+CLOCK_MARGIN = 120.0
+
+
+def journalctl_args(boot: int = 0, units: list[str] | None = None, kernel: bool = False, grep: str | None = None,
+                    since: float | str | None = None, until: float | str | None = None, priority: str | None = None,
+                    identifiers: list[str] | None = None, fields: dict[str, str] | None = None,
+                    boot_wall: float | None = None) -> list[str]:
+    """The journalctl command for node.journal(). Seconds since boot need boot_wall."""
+    cmd: list[str] = ["journalctl", "-b", str(boot), "-o", "json", "--no-pager",
+           "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"]
+    if kernel:
+        cmd.append("-k")
+    for u in units or []:
+        cmd += ["-u", u]
+    for i in identifiers or []:
+        cmd += ["-t", i]
+    if priority:
+        cmd += ["-p", priority]
+    if grep:
+        cmd += ["--case-sensitive=true", "-g", grep]
+    for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
+        if isinstance(value, str):
+            cmd.append(f"{flag}={value}")
+        elif value is not None:
+            assert boot_wall is not None
+            cmd.append(f"{flag}=@{max(0, int(boot_wall + value + margin))}")
+    for k, v in (fields or {}).items():
+        cmd.append(f"{k}={v}")
+    return cmd
 
 
 @dataclass
@@ -390,23 +425,34 @@ class Node(Endpoint):
         group: str | None = None,
         boot: int = 0,
         kernel: bool = False,
+        since: float | str | None = None,
+        until: float | str | None = None,
+        priority: str | None = None,
+        identifiers: list[str] | None = None,
+        fields: dict[str, str] | None = None,
         max_entries: int = 500,
     ) -> Journal:
-        """Journal entries of a boot (0 = current, -1 = previous) matching the
-        regexp `grep` (Python syntax), with times in seconds since that boot.
-        `group` counts matches by its first capture group."""
-        cmd = ["journalctl", "-b", str(boot), "-o", "json", "--no-pager", "--output-fields=MESSAGE,_SYSTEMD_UNIT"]
-        if kernel:
-            cmd.append("-k")
-        for u in units or []:
-            cmd += ["-u", u]
+        """Journal entries of a boot (0 = current, -1 = previous), with times in seconds since that boot.
+
+        journalctl filters on the node, so only matching entries come back:
+        units (-u), kernel (-k), identifiers (-t), priority (-p, e.g. "err" or "0..3"), fields
+        ({"_PID": "1234"}: FIELD=value matches), and grep (-g; the regexp is checked again in Python,
+        and journalctl without pattern support returns everything for Python to filter).
+        since/until: seconds since that boot (exact), or any journalctl time ("-5m",
+        "2026-12-08 10:00:00"). `group` counts matches by its first capture group; `matched` counts
+        all matches, `entries` holds the first max_entries."""
+        base = None
+        if isinstance(since, (int, float)) or isinstance(until, (int, float)):
+            base = self._boot_wall(boot)
+        cmd = journalctl_args(boot=boot, units=units, kernel=kernel, grep=grep, since=since, until=until, priority=priority,
+                              identifiers=identifiers, fields=fields, boot_wall=base)
         res = self.run(shlex.join(cmd), timeout=300, check=False)
-        pattern = None
-        if grep:
-            pattern = re.compile(grep)
-        grouping = None
-        if group:
-            grouping = re.compile(group)
+        if grep and res.rc != 0 and "pattern" in res.stderr.lower():  # journalctl built without PCRE2
+            res = self.run(shlex.join([a for a in cmd if a not in ("-g", grep, "--case-sensitive=true")]), timeout=300, check=False)
+        pattern = re.compile(grep) if grep else None
+        grouping = re.compile(group) if group else None
+        lo = since if isinstance(since, (int, float)) else None
+        hi = until if isinstance(until, (int, float)) else None
         out = Journal()
         for line in res.stdout.splitlines():
             try:
@@ -417,6 +463,8 @@ class Node(Endpoint):
             if isinstance(msg, list):
                 msg = bytes(msg).decode(errors="replace")
             t = int(e.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6
+            if (lo is not None and t < lo) or (hi is not None and t > hi):
+                continue
             if pattern and not pattern.search(msg):
                 continue
             out.matched += 1
@@ -428,8 +476,16 @@ class Node(Endpoint):
                         key = m.group(1)
                     out.groups[key] = out.groups.get(key, 0) + 1
             if len(out.entries) < max_entries:
-                out.entries.append(JournalEntry(t=round(t, 3), unit=e.get("_SYSTEMD_UNIT", ""), message=msg))
+                out.entries.append(JournalEntry(t=round(t, 3), unit=e.get("_SYSTEMD_UNIT", ""), message=msg,
+                                                wall=int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6,
+                                                identifier=e.get("SYSLOG_IDENTIFIER", "")))
         return out
+
+    def _boot_wall(self, boot: int) -> float:
+        """Wall time (unix seconds) at the start of a boot, from one of its journal entries."""
+        res = self.run(shlex.join(["journalctl", "-b", str(boot), "-n", "1", "-o", "json", "--output-fields=_BOOT_ID"]), timeout=60)
+        e = json.loads(res.stdout.splitlines()[-1])
+        return (int(e["__REALTIME_TIMESTAMP"]) - int(e["__MONOTONIC_TIMESTAMP"])) / 1e6
 
     def boot_timeline(self, units: list[str] | None = None, files: list[str] | None = None, processes: list[str] | None = None) -> BootTimeline:
         """Boot milestones from systemd (units started/active, failed units),

@@ -137,6 +137,15 @@ sandboxes = node.run("crictl pods -o json").json().objs("items")
 sandboxes[0].str("metadata", "name")
 ```
 
+`node.journal()` reads journal entries of one boot. journalctl filters them on
+the node, so only the matching entries come back:
+
+```python
+node.journal(units=["kubelet.service"], priority="0..3", since=0, until=60)  # times: seconds since boot
+node.journal(identifiers=["kernel"], grep=r"(?i)link is (up|down)", since="-10m")
+node.journal(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
+```
+
 JSON values are `Json` objects. Read them with `.str`, `.int`, `.float`,
 `.bool`, `.obj`, `.objs`, `.strs`, `.list` and `.has`. Each takes a path. A wrong
 path raises `JSONError`, which names the path.
