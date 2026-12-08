@@ -22,6 +22,11 @@ uv run ktest run scenarios/smoke.py     # a safe first test
 nodes from an Ansible inventory, add `--from-ansible-inventory <file> --group <group>`.
 The inventory names must be the Kubernetes node names.
 
+To use `ktest` without `uv run` and from any directory, run `make install`.
+This command puts `ktest` in `~/.local/bin` and adds that directory to `PATH` in
+your shell rc file. The command uses this checkout, so code changes apply at
+once. Open a new shell after the first install.
+
 `uv run` installs Python 3.12+ and PyYAML into `.venv`. The node agent is a Go
 binary. If Go is installed, ktest builds the agent when a node first needs it.
 If Go is not installed, run `make agent` on a different machine and copy

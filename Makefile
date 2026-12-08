@@ -5,7 +5,13 @@ PYTHON := uv run --python 3.12 python
 PY_SRC := sdk/python scenarios demos hack
 PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:demos
 
-.PHONY: agent test typecheck lint fmt clean kind kind-down
+.PHONY: install agent test typecheck lint fmt clean kind kind-down
+
+# The ktest command in ~/.local/bin, from this checkout (changes to the code apply at once).
+# uv tool update-shell adds ~/.local/bin to PATH in the shell's rc file, if it is not there.
+install:
+	uv tool install --force --editable .
+	uv tool update-shell
 
 # The node agent for both architectures (the engine also builds one on demand when Go is around).
 agent:
