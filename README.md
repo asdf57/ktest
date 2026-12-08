@@ -314,23 +314,9 @@ ends (passed, failed, crashed or interrupted with Ctrl-C), the journal is
 undone in reverse order. If ktest itself dies, `uv run ktest recover runs/<id>`
 finishes the job.
 
-Undo only knows about what *this test* changed. Sometimes a failure leaves the
-system broken in a way only the test understands. For that, give the test a
-recovery hook:
-
-```python
-def put_node_back(t: Test) -> None:
-    t.nodes.get("beelink").run("systemctl start kubelet")
-
-@scenario(recover=put_node_back)
-def my_test(t: Test) -> None: ...
-```
-
-It runs only when the test failed or errored. It runs after the evidence is
-collected (so the broken state is captured first), then the site's health
-recipes run, then undo. Problems that aren't
-specific to one test belong in the site's health recipes instead (see
-[Health and recovery](#health-and-recovery)).
+Undo only knows about what *this test* changed. A failure that leaves the
+system broken in other ways is for the site's health recipes, which run after
+a failed test (see [Health and recovery](#health-and-recovery)).
 
 ### Sharing code between tests
 

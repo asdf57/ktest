@@ -68,10 +68,8 @@ def _as_param(value: "Param | Value") -> Param:
 
 
 class Scenario:
-    def __init__(self, fn: Callable[..., object], name: str, params: Mapping[str, Param | Value] | None,
-                 recover: Callable[..., object] | None = None) -> None:
+    def __init__(self, fn: Callable[..., object], name: str, params: Mapping[str, Param | Value] | None) -> None:
         self.fn = fn
-        self.recover = recover
         self.name = name
         self.doc = inspect.getdoc(fn) or ""
         self.params = {key: _as_param(value) for key, value in (params or {}).items()}
@@ -96,18 +94,14 @@ def scenario[F: Callable[..., object]](fn: F, /) -> F: ...
 @overload
 def scenario[F: Callable[..., object]](
     *, name: str | None = None, params: Mapping[str, Param | Value] | None = None,
-    recover: Callable[..., object] | None = None,
 ) -> Callable[[F], F]: ...
 def scenario[F: Callable[..., object]](
     fn: F | None = None, /, *, name: str | None = None, params: Mapping[str, Param | Value] | None = None,
-    recover: Callable[..., object] | None = None,
 ) -> F | Callable[[F], F]:
-    """Mark the function that runs the test. It is called as fn(t, **params). `recover(t)`, if given,
-    runs when the test failed or errored, after the collectors and before the site's health recipes and undo:
-    for what only this test knows how to put right."""
+    """Mark the function that runs the test. It is called as fn(t, **params)."""
 
     def wrap(f: F) -> F:
-        _registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params, recover))
+        _registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params))
         return f
 
     if fn is not None:

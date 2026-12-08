@@ -339,7 +339,6 @@ class Spec:
             "bool": isinstance(value, bool),
             "optbool": isinstance(value, bool),
             "int": isinstance(value, int) and not isinstance(value, bool),
-            "optint": isinstance(value, int) and not isinstance(value, bool),
             "float": number,
             "map": isinstance(value, dict),
             "strmap": isinstance(value, dict) and all(isinstance(v, str) for v in value.values()),
@@ -383,7 +382,6 @@ class Run:
         self.results: Results | None = None
         self._lock = threading.Lock()
         self.disrupted: dict[str, bool] = {}
-        self.reboots: dict[str, PendingReboot] = {}
         self.confirmed: dict[str, bool] = {}
         self.collectors: list[Collector] = []
         self.observations: list[Observation] = []
@@ -592,9 +590,9 @@ class Run:
             "node.boot_id": self.rpc_boot_id, "node.reboot": self.rpc_reboot,
             "k8s.apply": self.rpc_apply, "k8s.get": self.rpc_get,
             "k8s.list": self.rpc_list, "k8s.patch": self.rpc_patch, "k8s.delete": self.rpc_delete,
-            "ansible.play": self.rpc_play, "undo.run": self.rpc_undo_run, "undo.release": self.rpc_undo_release,
+            "ansible.play": self.rpc_play, "undo.run": self.rpc_undo_run,
             "wait.node_ready": self.rpc_wait_node_ready, "wait.pods_settled": self.rpc_wait_pods_settled,
-            "observe.start": self.rpc_observe_start, "observe.stop": self.rpc_observe_stop, "k8s.logs": self.rpc_logs,
+            "observe.start": self.rpc_observe_start, "observe.stop": self.rpc_observe_stop,
             "metric": self.rpc_metric, "local.exec": self.rpc_local_exec, "health.report": self.rpc_health_report,
             "collect.run": self.rpc_collect_run, "run.status": self.rpc_run_status,
         }
@@ -855,10 +853,6 @@ class Run:
         p = Spec(id="int").decode(raw)
         self.j.run_one(ctx, p["id"], self.undo)
 
-    def rpc_undo_release(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(id="int").decode(raw)
-        self.j.release(p["id"])
-
     def undo(self, ctx: Context, a: UndoAction) -> None:
         """Perform one journalled undo action."""
         if a.get("k8s_delete"):
@@ -934,13 +928,8 @@ class Run:
             if e is not None:
                 raise RunError(str(e))
 
-    def rpc_logs(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(namespace="str", pod="str", container="str", previous="bool", since="any", tail="optint").decode(raw)
-        since = duration_or(p["since"], 0)
-        return {"text": self.k.logs(ctx, p["namespace"], p["pod"], p["container"], p["previous"], since, p["tail"])}
-
     def rpc_metric(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(name="str", value="float", unit="str", node="str", ts="any").decode(raw)
+        p = Spec(name="str", value="float", unit="str", node="str").decode(raw)
         if not p["name"]:
             raise params_error("metric needs a name")
         self.r.metric(p["name"], p["value"], p["unit"], p["node"])

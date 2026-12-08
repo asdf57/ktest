@@ -7,7 +7,6 @@ import concurrent.futures
 import contextlib
 import copy
 import dataclasses
-import functools
 import json
 import re
 import shlex

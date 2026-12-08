@@ -81,23 +81,21 @@ def main(argv: list[str]) -> int:
             call("run.error", message=text.strip().splitlines()[-1] + "\n" + text)
         except BaseException:
             return 1
-        _after_failure(t, scenario)
+        _after_failure(t)
         return EXIT_REPORTED
     finally:
         t.stop_background()
     status = call_obj("run.status")
     if status.int("failed_checks", default=0) or status.int("errors", default=0):
-        _after_failure(t, scenario)
+        _after_failure(t)
     return 0
 
 
-def _after_failure(t: Test, scenario: _scenario.Scenario) -> None:
-    """A failed or errored test may have left the system unusable: capture the state (collectors), let
-    the test put right what only it knows, then run the site's health recipes."""
+def _after_failure(t: Test) -> None:
+    """A failed or errored test may have left the system unusable: capture the state (collectors),
+    then run the site's health recipes."""
     try:
         call("collect.run")
-        if scenario.recover is not None:
-            scenario.recover(t)
         health.ensure_healthy(t, "after")
     except Cancelled:
         pass

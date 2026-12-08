@@ -47,9 +47,9 @@ scenario.py ──JSON-RPC, unix socket──► engine (uv run ktest)   ──S
 3. The engine opens `runs/<id>/`, starts the scenario process with the socket, and serves its
    calls.
 4. When the scenario returns, raises, times out, is interrupted or loses the socket: collectors
-   run, then the scenario's own `recover=` (after a failure), then the health recipes (after a
-   failure), then the undo journal newest first, then the verdicts are written. The exit code is
-   the status: 0 passed, 1 failed, 2 error, 3 cleanup incomplete.
+   run, then the health recipes (after a failure), then the undo journal newest first, then the
+   verdicts are written. The exit code is the status: 0 passed, 1 failed, 2 error, 3 cleanup
+   incomplete.
 
 `uv run ktest sweep` runs scenarios `--repeat` times, interleaved so drift does not bias one variant,
 and stops while the system is unhealthy or cleanup is incomplete. `uv run ktest compare` prints each

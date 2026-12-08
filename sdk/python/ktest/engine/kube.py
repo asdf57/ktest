@@ -74,13 +74,10 @@ class _Auth:
     server: str
     ca_file: str = ""
     insecure: bool = False
-    server_name: str = ""
     cert_file: str = ""
     key_file: str = ""
     token: str = ""
     token_file: str = ""
-    username: str = ""
-    password: str = ""
     exec_spec: JSON | None = None
 
 
@@ -127,7 +124,7 @@ def _load_kubeconfig(path: str) -> _Auth:
         return p
 
     tmp = tempfile.mkdtemp(prefix="ktest-kube-")
-    auth = _Auth(server=server, insecure=bool(cluster.get("insecure-skip-tls-verify")), server_name=str(cluster.get("tls-server-name") or ""))
+    auth = _Auth(server=server, insecure=bool(cluster.get("insecure-skip-tls-verify")))
     if cluster.get("certificate-authority-data"):
         auth.ca_file = _data_file(str(cluster["certificate-authority-data"]), tmp)
     else:
@@ -142,8 +139,6 @@ def _load_kubeconfig(path: str) -> _Auth:
         auth.key_file = rel(user.get("client-key"))
     auth.token = str(user.get("token") or "")
     auth.token_file = rel(user.get("tokenFile"))
-    auth.username = str(user.get("username") or "")
-    auth.password = str(user.get("password") or "")
     if isinstance(user.get("exec"), dict):
         auth.exec_spec = dict(user["exec"])
     return auth
@@ -274,8 +269,8 @@ class Client:
             return token
 
     def request(self, ctx: Context, method: str, path: str, query: dict[str, str] | None = None,
-                body: bytes | None = None, content_type: str = "application/json", raw: bool = False) -> Any:
-        """One API call; JSON in and out (raw=True: the body as text). Errors are StatusError."""
+                body: bytes | None = None, content_type: str = "application/json") -> Any:
+        """One API call; JSON in and out. Errors are StatusError."""
         ctx.raise_if_done()
         url = self._prefix + path
         if query:
@@ -286,14 +281,10 @@ class Client:
         token = self._bearer()
         if token:
             headers["Authorization"] = "Bearer " + token
-        elif self._auth.username:
-            headers["Authorization"] = "Basic " + base64.b64encode(f"{self._auth.username}:{self._auth.password}".encode()).decode()
         timeout = ctx.remaining()
         status, data = self._send(method, url, body, headers, timeout if timeout is not None else 60.0, ctx)
         if status >= 400:
             raise _status_error(status, data)
-        if raw:
-            return data.decode(errors="replace")
         if not data:
             return None
         return json.loads(data)
@@ -468,21 +459,6 @@ class Client:
             e = ctx.sleep(1)
             if e is not None:
                 raise KubeError(str(e))
-
-    def logs(self, ctx: Context, namespace: str, pod: str, container: str, previous: bool, since: float, tail: int | None) -> str:
-        query = {"timestamps": "true"}
-        if container:
-            query["container"] = container
-        if previous:
-            query["previous"] = "true"
-        if tail is not None:
-            query["tailLines"] = str(tail)
-        if since > 0:
-            query["sinceSeconds"] = str(int(since))
-        try:
-            return str(self.request(ctx, "GET", f"/api/v1/namespaces/{namespace}/pods/{urllib.parse.quote(pod, safe='')}/log", query, raw=True))
-        except KubeError as e:
-            raise KubeError(f"logs of {namespace}/{pod}: {e}") from None
 
     # --- typed reads ---
 
