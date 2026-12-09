@@ -21,7 +21,7 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, cast, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._engine import Cancelled, KtestError, call, engine
@@ -97,6 +97,19 @@ STEP_DURATION_FROM = 10.0  # seconds: a step that takes this long logs its durat
 def progress_line(what: str, elapsed: float, timeout: float, status: object = None) -> str:
     line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
     return f"{line}: {status}" if status is not None else line
+
+
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    ppid: int
+    age: float  # seconds since it started
+    comm: str
+
+
+class PreflightFailed(Exception):
+    """A preflight condition does not hold: the system is not ready for the test, and the test does
+    not run. The run ends with an error, not a failed check."""
 
 
 class Handle:
@@ -510,6 +523,17 @@ class Node(Endpoint):
         if res.rc not in (0, 1):
             raise CommandFailed(self.name, f"test -e {path}", res)
         return res.ok
+
+    def processes(self, comm: str) -> "builtins.list[Process]":
+        """The processes whose command name (comm, at most 15 characters) matches the regexp `comm`,
+        for example node.processes(r"^(iptables|ip6tables|portmap)$")."""
+        pattern = re.compile(comm)
+        found: builtins.list[Process] = []
+        for line in self.run("ps -eo pid=,ppid=,etimes=,comm=", sudo=False).lines():
+            pid, ppid, age, name = line.split(None, 3)
+            if pattern.search(name):
+                found.append(Process(int(pid), int(ppid), float(age), name))
+        return found
 
     def pods(self) -> "builtins.list[Pod]":
         """The pods the API has scheduled on this node, all namespaces."""
@@ -1189,6 +1213,32 @@ class Test:
             evidence = _as_json(evidence)
         call(engine().check, name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
         return bool(ok)
+
+    def preflight(self,
+                  name: str,
+                  condition: "bool | Callable[[], object]",
+                  timeout: Duration = 0,
+                  interval: Duration = 5,
+                  node: "Node | str | None" = None,
+                  evidence: "Evidence | Callable[[], Evidence]" = None) -> None:
+        """A condition that must hold before the test changes the system. A callable is polled until it
+        returns a truthy value or `timeout` passes. `evidence` too can be a callable; it is read at the
+        end. If the condition holds, it is recorded as a passed check "preflight: <name>". If not, the
+        run ends with an error (the test does not run), not a failure: the system was not ready, the
+        thing under test did not fail."""
+        if callable(condition):
+            value = self.wait.until(condition,
+                                    timeout=timeout,
+                                    interval=interval,
+                                    what=f"preflight: {name}",
+                                    on_timeout="return")
+        else:
+            value = condition
+        seen = cast(Evidence, evidence() if callable(evidence) else evidence)
+        if not value:
+            details = f" ({json.dumps(_as_json(seen))[:500]})" if seen is not None else ""
+            raise PreflightFailed(f"preflight failed: {name}{details}; the test does not run")
+        self.check(f"preflight: {name}", True, node=node, evidence=seen)
 
     def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
         """Run sh -c cmd on this machine (see ktest.shell)."""

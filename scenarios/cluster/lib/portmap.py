@@ -126,6 +126,8 @@ class Setup:
         self.pods = 0
 
     def run(self) -> None:
+        with self.t.step("preflight", node=self.node):
+            self.preflight()
         with self.t.step("install portmap " + self.version.tag, node=self.node):
             self.install_portmap()
         with self.t.step("add the Services", node=self.node):
@@ -134,6 +136,24 @@ class Setup:
             self.start_pods()
         with self.t.step("wait until kube-proxy programs the rules", node=self.node):
             self.wait_programmed()
+
+    def preflight(self) -> None:
+        """The node must be ready and quiet before the test, or a slow result would not show portmap."""
+        t, node = self.t, self.node
+        t.preflight("the node is Ready",
+                    lambda: t.wait.node_ready(node, timeout=0, on_timeout="return"),
+                    timeout="5m",
+                    node=node)
+        t.preflight("each pod on the node runs",
+                    lambda: t.wait.pods_settled(node, timeout=0, on_timeout="return"),
+                    timeout="10m",
+                    node=node)
+        t.preflight("no portmap or iptables process waits on the node",
+                    lambda: not node.processes(r"^(portmap|ip6?tables)"),
+                    timeout="5m",
+                    interval=2,
+                    node=node,
+                    evidence=lambda: [p.comm for p in node.processes(r"^(portmap|ip6?tables)")])
 
     def install_portmap(self) -> None:
         """Put the portmap of the version in place. The undo puts the original back."""

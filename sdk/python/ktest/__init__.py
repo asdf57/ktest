@@ -42,6 +42,8 @@ from ._api import (
     Unit,
     WaitResult,
     WaitTimeout,
+    PreflightFailed,
+    Process,
     seconds,
     shell,
 )
@@ -83,6 +85,8 @@ __all__ = [
     "Unit",
     "WaitResult",
     "WaitTimeout",
+    "PreflightFailed",
+    "Process",
     "param",
     "scenario",
     "seconds",

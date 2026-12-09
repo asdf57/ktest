@@ -166,6 +166,8 @@ node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.interfaces()                           # name, kind, vlan_id, mtu, up, addresses
 node.pods()                                 # the pods on this node
 node.k8s_object()                           # the Node object from the API
+node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
+node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; the undo restores the original
 node.cordon()                               # no new pods on the node; the undo uncordons it
 node.uncordon()
 sandboxes = node.run("crictl pods -o json").json().objs("items")
@@ -218,6 +220,7 @@ t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"demo": "yes"}}},
             undo={"metadata": {"labels": {"demo": None}}})
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")
 t.k8s.rollout_restart("Deployment", "web", "default")
+t.k8s.scale("Deployment", "web", "default", 0, undo=3)       # undo: the replicas to set at the end
 ```
 
 ktest deletes applied objects when the test ends. Use `undo=False` to keep them.
@@ -240,6 +243,27 @@ error. Two options change this:
   `pods_settled` have this option.
 
 `t.wait.until` returns the first true value that the function returns.
+
+A wait that takes longer than 60 s logs a "still waiting" line each 60 s. Give
+`t.wait.until` a `status` function to add the current state to the line:
+`status=lambda: f"{len(left)} pods left"`. A step that takes 10 s or longer
+logs its duration when it ends.
+
+### Preflight
+
+A test can require conditions before it changes the system:
+
+```python
+t.preflight("each pod on the node runs", lambda: t.wait.pods_settled(node, timeout=0, on_timeout="return"),
+            timeout="10m", node=node)
+t.preflight("no iptables process waits", lambda: not node.processes(r"^ip6?tables$"), timeout="5m",
+            evidence=lambda: [p.comm for p in node.processes(r"^ip6?tables$")])
+```
+
+ktest polls a function until it returns a true value or the time ends. If the
+condition holds, ktest records a passed check `preflight: <name>`. If not, the
+run ends with an error, not a failure: the system was not ready, and the test
+did not run.
 
 ### Checks and metrics
 
