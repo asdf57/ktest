@@ -17,12 +17,19 @@ ktest = "ktest.engine.cli:main"   # uv run ktest ...
 # Installed editable into .venv by `uv sync`, so every editor and type checker using .venv sees
 # the typed package (py.typed), not just ty with the extra-paths below.
 [build-system]
-requires = ["uv_build>=0.8,<0.14"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
 
-[tool.uv.build-backend]
-module-name = "ktest"
-module-root = "sdk/python"
+# An installed package has no checkout, so the wheel contains cmd/ and scenarios/ (ktest/_bundle).
+# `make wheel` also adds the agents; a wheel without them builds the agent on demand (needs Go).
+[tool.hatch.build.targets.wheel]
+packages = ["sdk/python/ktest"]
+artifacts = ["sdk/python/ktest/_bundle/ktest-agent-*"]
+exclude = ["__pycache__"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"cmd" = "ktest/_bundle/cmd"
+"scenarios" = "ktest/_bundle/scenarios"
 
 [dependency-groups]
 dev = [

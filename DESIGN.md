@@ -49,6 +49,9 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
 - **CLI** (`engine/cli.py`, click): the built-in commands, and one command for each file in
   `cmd/`. ktest imports a file in `cmd/` only when it needs that command. Thus an error in one file
   does not stop the other commands. A command in `cmd/` uses `KtestClient` (`ktest/cli.py`).
+  The wheel copies `cmd/` and `scenarios/` into `ktest/_bundle` (hatchling `force-include`).
+  `shipped()` gives the directory in the checkout or in the installed package. A scenario path
+  that is not in the current directory is a path in `shipped("scenarios")`.
 - **ktest-agent** (`agent/`, Go): one static binary. The engine copies it to a node over SSH. It
   runs the samplers that need intervals of less than one second (section 6).
 

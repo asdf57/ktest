@@ -1,5 +1,5 @@
-"""`ktest` on the command line: the built-in commands (run, compare, describe, doctor, health,
-recover, init) and one command for each Python file in the cmd/ directory of the checkout."""
+"""`ktest` on the command line: the built-in commands (run, ls, compare, describe, doctor, health,
+recover, init) and one command for each Python file in the cmd/ directory of ktest."""
 
 import ast
 import importlib.util
@@ -17,8 +17,8 @@ from .._engine import KtestError
 from .._scenario import Scenario
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
-from .core import (Env, Options, ParamError, Run, bundle_path, describe, health, interrupted, is_terminal, ktest_home,
-                   load_env, paint, resolve_params, run, run_scenario, sdk_path, stamp)
+from .core import (Env, Options, ParamError, Run, describe, health, interrupted, is_terminal, load_env, paint,
+                   resolve_params, run, run_scenario, sdk_path, shipped, stamp)
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, render
@@ -40,15 +40,9 @@ class Commands(click.Group):
         return found
 
 
-def _cmd_dir() -> str:
-    """cmd/ of the checkout, or the copy in the bundle of an installed package."""
-    home = ktest_home()
-    return os.path.join(home, "cmd") if home else os.path.join(bundle_path(), "cmd")
-
-
 def _cmd_files() -> list[str]:
-    d = _cmd_dir()
-    if not d or not os.path.isdir(d):
+    d = shipped("cmd")
+    if not os.path.isdir(d):
         return []
     return [f[:-3].replace("_", "-") for f in sorted(os.listdir(d)) if f.endswith(".py") and not f.startswith("_")]
 
@@ -56,7 +50,7 @@ def _cmd_files() -> list[str]:
 def _load_cmd(name: str) -> click.Command:
     """Import cmd/<name>.py. The file must define a command with the name of the file."""
     stem = name.replace("-", "_")
-    path = os.path.join(_cmd_dir(), stem + ".py")
+    path = os.path.join(shipped("cmd"), stem + ".py")
     spec = importlib.util.spec_from_file_location(f"ktest_cmd_{stem}", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -103,12 +97,50 @@ def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: 
     and shows the status of each run at the end. A sweep skips a scenario that needs a param that
     --set does not give."""
 
+    paths = tuple(scenario_path(p) for p in paths)
+
     def start(ctx: Context) -> int:
         if len(paths) == 1 and not os.path.isdir(paths[0]) and repeat == 1 and not resume:
             return run(ctx, Options(site, paths[0], list(sets), yes, sys.stdout))
         return sweep(ctx, site, scenario_files(paths), list(sets), repeat, resume, yes, sys.stdout)
 
     _finish(start)
+
+
+def scenario_path(path: str) -> str:
+    """A path that does not exist in the current directory is a path in the scenarios of ktest.
+    Thus `scenarios/portmap` and `portmap` work in any directory, also with an installed package."""
+    if os.path.exists(path):
+        return path
+    parts = os.path.normpath(path).split(os.sep)
+    if parts[0] == "scenarios":
+        parts = parts[1:]
+    found = os.path.join(shipped("scenarios"), *parts)
+    return found if os.path.exists(found) else path
+
+
+@main.command("ls")
+@click.argument("path", default="")
+def ls_cmd(path: str) -> None:
+    """List the scenarios of ktest (or the scenarios in PATH), each with the first line of its
+    docstring. `ktest run` accepts each name that this command shows."""
+
+    def show(_: Context) -> int:
+        root = shipped("scenarios")
+        files = scenario_files((scenario_path(path) if path else root, ))
+        rows = []
+        for f in files:
+            inside = os.path.commonpath([os.path.abspath(f), root]) == root
+            name = os.path.join("scenarios", os.path.relpath(f, root)) if inside else f
+            with open(f, encoding="utf-8") as text:
+                doc = ast.get_docstring(ast.parse(text.read(), f)) or ""
+            rows.append((name, doc.partition("\n")[0]))
+        width = max(len(name) for name, _ in rows)
+        for name, doc in rows:
+            click.echo(f"{name:<{width}}  {doc}".rstrip())
+        return 0
+
+    _finish(show)
 
 
 def scenario_files(paths: tuple[str, ...]) -> list[str]:
@@ -158,7 +190,8 @@ def compare_cmd(dirs: tuple[str, ...]) -> None:
 @click.argument("scenario")
 def describe_cmd(scenario: str) -> None:
     """Show the params of a scenario."""
-    _finish(lambda _: sys.stdout.write(json.dumps(describe(scenario).describe(), indent=2) + "\n") and 0)
+    path = scenario_path(scenario)
+    _finish(lambda _: sys.stdout.write(json.dumps(describe(path).describe(), indent=2) + "\n") and 0)
 
 
 @main.command("doctor")

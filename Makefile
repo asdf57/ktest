@@ -14,14 +14,13 @@ agent:
 			-o .cache/ktest-agent-linux-$$arch ./agent || exit 1; \
 	done
 
-# The release wheel in dist/: the package, the agents and cmd/. An installed package has no
-# checkout, so the build copies these files into the package (sdk/python/ktest/_bundle, not in git).
+# The release wheel in dist/: the package, cmd/, scenarios/ and the agents. The build adds cmd/
+# and scenarios/ itself (pyproject.toml). The agents go in sdk/python/ktest/_bundle (not in git).
 BUNDLE := sdk/python/ktest/_bundle
 wheel: agent
 	rm -rf $(BUNDLE) dist
-	mkdir -p $(BUNDLE)/cmd
+	mkdir -p $(BUNDLE)
 	cp .cache/ktest-agent-linux-amd64 .cache/ktest-agent-linux-arm64 $(BUNDLE)/
-	cp cmd/*.py $(BUNDLE)/cmd/
 	uv build --wheel
 	rm -rf $(BUNDLE)
 

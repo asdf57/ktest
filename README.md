@@ -36,6 +36,20 @@ ktest, so an older system Python is satisfactory.
 pip install --break-system-packages uv && uv tool install git+https://github.com/asdf57/ktest
 ```
 
+The installed package contains `cmd/` and `scenarios/`, so the commands and the
+tests work in any directory. `ktest ls` lists the tests. If a path to
+`ktest run` or `ktest describe` is not in the current directory, ktest finds it
+in its own `scenarios/`:
+
+```sh
+ktest ls                                # each test, with the question that it answers
+ktest ls portmap                        # the tests in scenarios/portmap
+ktest run scenarios/cluster --site /work/site.yaml
+```
+
+A local path has priority. Thus your own `scenarios/` directory in the current
+directory replaces the tests of ktest.
+
 ### Use a temporary cluster
 
 ```sh
@@ -110,6 +124,7 @@ wait for the result, check it, and record numbers.
 ```sh
 uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
 uv run ktest describe scenarios/examples/restart_kubelet.py     # the docstring and params
+uv run ktest ls                                                 # all tests in scenarios/
 ```
 
 `ktest run` also takes more than one file, and directories. A directory gives
@@ -521,6 +536,7 @@ def uptime(api: KtestClient, nodes: tuple[str, ...]) -> None:
 ```
 
 The function must have the name of the file. `ktest --help` lists all commands.
+An installed package contains `cmd/`, so the commands work in any directory.
 
 ## Results
 

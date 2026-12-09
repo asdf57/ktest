@@ -1,4 +1,4 @@
-# Test ktest and build the wheel on each push to main. The wheel contains the agents and cmd/.
+# Test ktest and build the wheel on each push to main. The wheel contains cmd/, scenarios/ and the agents.
 # GitHub Actions publishes the releases (.github/workflows/release.yml), not this pipeline.
 #   fly -t <target> set-pipeline -p ktest -c ci/pipeline.yml
 resources:

@@ -57,8 +57,14 @@ def ktest_home() -> str:
 
 
 def bundle_path() -> str:
-    """The files that `make wheel` adds to an installed package: the agents and cmd/."""
+    """The files that the wheel adds to an installed package: cmd/, scenarios/ and the agents."""
     return os.path.join(sdk_path(), "ktest", "_bundle")
+
+
+def shipped(name: str) -> str:
+    """A directory of ktest (cmd, scenarios): in the checkout, or the copy in an installed package."""
+    home = ktest_home()
+    return os.path.join(home or bundle_path(), name)
 
 
 def version() -> str:
