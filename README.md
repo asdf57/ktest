@@ -246,10 +246,22 @@ error. Two options change this:
 `t.wait.until` returns the first true value that the function returns.
 
 A wait that takes longer than 60 s logs a "still waiting" line each 60 s (not a
-wait in a background task). Give
-`t.wait.until` a `status` function to add the current state to the line:
-`status=lambda: f"{len(left)} pods left"`. A step that takes 10 s or longer
-logs its duration when it ends.
+wait in a background task). Give `t.wait.until` a `status` function to add the
+current state to the line. ktest calls it only when it writes the line:
+
+```python
+work = lambda: t.k8s.pods("demo", selector="app=work")
+t.k8s.scale("Deployment", "work", "demo", 0)
+t.wait.until(lambda: not work(), timeout="10m", interval=2, what="the work pods are gone",
+             status=lambda: f"{len(work())} left")
+```
+
+```
+04:59:55 still waiting: the work pods are gone (62s of 600s): 98 left
+05:00:57 still waiting: the work pods are gone (124s of 600s): 88 left
+```
+
+A step that takes 10 s or longer logs its duration when it ends.
 
 ### Checks and metrics
 
