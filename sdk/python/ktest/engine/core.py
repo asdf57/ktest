@@ -28,6 +28,7 @@ import click
 
 from . import journal as undo
 from .. import _engine, runner
+from .._scenario import Scenario, _Missing
 from .._api import seconds
 from .._engine import Cancelled, GuardRefused, KtestError
 from .ansible import AnsibleError, Runner
@@ -87,42 +88,10 @@ def truncate(s: str, n: int) -> str:
 # --- params -------------------------------------------------------------------------------------
 
 
-@dataclass
-class Meta:
-    """What a scenario declares: its name, its docstring and its params (`ktest describe`)."""
-    name: str
-    doc: str = ""
-    params: dict[str, dict[str, Any]] = field(default_factory=dict)
-
-    @classmethod
-    def from_json(cls, raw: dict[str, Any]) -> "Meta":
-        return cls(str(raw.get("name") or ""), str(raw.get("doc") or ""), dict(raw.get("params") or {}))
-
-    def to_json(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"name": self.name}
-        if self.doc:
-            out["doc"] = self.doc
-        if self.params:
-            specs: dict[str, Any] = {}
-            for k, p in self.params.items():
-                spec: dict[str, Any] = {"type": str(p.get("type") or "")}
-                if p.get("default") is not None:
-                    spec["default"] = p["default"]
-                spec["has_default"] = bool(p.get("has_default"))
-                if p.get("choices"):
-                    spec["choices"] = p["choices"]
-                if p.get("doc"):
-                    spec["doc"] = p["doc"]
-                specs[k] = spec
-            out["params"] = specs
-        return out
-
-
 class ParamError(Exception):
     pass
 
 
-PARAM_TYPES = ["str", "int", "float", "bool", "duration"]
 BOOLS = {"true": True, "yes": True, "on": True, "1": True, "false": False, "no": False, "off": False, "0": False}
 
 
@@ -145,34 +114,30 @@ def convert(typ: str, raw: str) -> Any:
     return raw
 
 
-def resolve_params(meta: Meta, sets: list[str]) -> dict[str, Any]:
-    """Fill declared defaults and convert --set key=value strings to the declared types."""
+def resolve_params(scenario: Scenario, sets: list[str]) -> dict[str, Any]:
+    """Fill in the defaults, and convert the --set key=value strings to the types of the params."""
     given: dict[str, str] = {}
     for s in sets:
         key, sep, value = s.partition("=")
         if not sep:
             raise ParamError(f'--set "{s}": want key=value')
-        if key not in meta.params:
+        if key not in scenario.params:
             raise ParamError(
-                f"--set {key}: scenario {meta.name} has no such param (has: {', '.join(sorted(meta.params))})")
+                f"--set {key}: scenario {scenario.name} has no such param (has: {', '.join(sorted(scenario.params))})")
         given[key] = value
     out: dict[str, Any] = {}
-    for name, spec in meta.params.items():
-        typ = str(spec.get("type") or "")
-        if typ not in PARAM_TYPES:
-            raise ParamError(f'param {name}: unknown type "{typ}"')
+    for name, spec in scenario.params.items():
         if name in given:
             try:
-                value = convert(typ, given[name])
+                value = convert(spec.type, given[name])
             except ParamError as e:
                 raise ParamError(f"param {name}: {e}") from None
-        elif spec.get("has_default"):
-            value = spec.get("default")
+        elif not isinstance(spec.default, _Missing):
+            value = spec.default
         else:
             raise ParamError(f"param {name} is required (--set {name}=...)")
-        choices = spec.get("choices") or []
-        if choices and value not in choices:
-            raise ParamError(f"param {name}: {value!r} is not one of {choices}")
+        if spec.choices and value not in spec.choices:
+            raise ParamError(f"param {name}: {value!r} is not one of {spec.choices}")
         out[name] = value
     return out
 
@@ -185,10 +150,10 @@ def sdk_path() -> str:
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def describe(scenario: str) -> Meta:
-    """The name, doc and params that the scenario declares."""
+def describe(path: str) -> Scenario:
+    """The scenario in a file: its name, doc and params."""
     try:
-        return Meta.from_json(runner.load(scenario).describe())
+        return runner.load(path)
     except runner.LoadError as e:
         raise ParamError(str(e)) from None
 
@@ -353,24 +318,26 @@ class Run:
 
     def __init__(self,
                  env: Env,
-                 meta: Meta,
+                 scenario: Scenario | str,
                  out: TextIO | None,
                  directory: str = "",
-                 scenario: str = "",
+                 path: str = "",
                  params: dict[str, Any] | None = None,
                  yes: bool = False) -> None:
-        self.scenario = scenario
+        """scenario: the scenario in the file at path, or only a name (a session, ktest recover)."""
+        self.path = path
+        self.name = scenario if isinstance(scenario, str) else scenario.name
+        self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
         self.site = env.site
         self.nodes = env.nodes
         self.kube = env.kube
         self.ssh = env.ssh
-        self.meta = meta
         self.params = params or {}
         self.yes = yes
         suffix = secrets.token_hex(2)
         now = stamp()
         self.label = f"{now}-{suffix}"
-        self.id = f"{now}-{meta.name}-{suffix}"
+        self.id = f"{now}-{self.name}-{suffix}"
         self.dir = directory or _new_run_dir(self.site.results.dir, self.id)
         self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
         self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
@@ -398,8 +365,8 @@ class Run:
             os.path.join(self.dir, "run.json"), {
                 "id": self.id,
                 "label": self.label,
-                "scenario": self.scenario,
-                "meta": self.meta.to_json(),
+                "scenario": self.path,
+                "meta": self.description,
                 "site": self.site.path,
                 "cluster": self.kube.host,
                 "nodes": [n.to_json() for n in self.nodes],
@@ -431,7 +398,7 @@ class Run:
             self.collect(ctx)
         left = self.j.run_all(ctx, self.undo, self.log.line)
         try:
-            verdicts = self.r.finish(self.meta.name, started, left)
+            verdicts = self.r.finish(self.name, started, left)
         except OSError as e:
             self.log.line(f"writing verdicts: {e}")
             raise
@@ -448,7 +415,7 @@ class Run:
 
     def execute(self, parent: Context) -> int:
         """Run the scenario in this process, then the collectors and undo, and write the verdicts."""
-        self.log.line(f"run {self.id}: scenario {self.meta.name} params {json.dumps(self.params)}")
+        self.log.line(f"run {self.id}: scenario {self.name} params {json.dumps(self.params)}")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
         phase, signals = "scenario", 0
@@ -474,7 +441,7 @@ class Run:
             output = _LineWriter(self.log.prefixed("scenario| "))
             try:
                 with self.connect(scenario_ctx), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                    runner.run(runner.load(self.scenario))
+                    runner.run(runner.load(self.path))  # a new import: each run of a sweep starts clean
             except Cancelled:
                 pass  # the signal came between two steps of the runner
             except runner.LoadError as e:
@@ -564,7 +531,7 @@ class Run:
             "vars": self.site.vars,
             "health": self.site.health,
             "run_dir": self.dir,
-            "scenario": self.meta.name,
+            "scenario": self.name,
             "params": self.params
         })
 
@@ -1322,10 +1289,10 @@ class _LineWriter(io.TextIOBase):
 # --- entry points -----------------------------------------------------------------------------
 
 
-def run_scenario(ctx: Context, env: Env, scenario: str, meta: Meta, params: dict[str, Any],
+def run_scenario(ctx: Context, env: Env, path: str, scenario: Scenario, params: dict[str, Any],
                  opts: Options) -> tuple[int, str]:
     """A described scenario against a loaded environment: the exit code and run dir."""
-    r = Run(env, meta, opts.out, scenario=scenario, params=params, yes=opts.yes)
+    r = Run(env, scenario, opts.out, path=path, params=params, yes=opts.yes)
     try:
         r.write_info()
         return r.execute(ctx), r.dir
@@ -1335,10 +1302,10 @@ def run_scenario(ctx: Context, env: Env, scenario: str, meta: Meta, params: dict
 
 def run(ctx: Context, opts: Options) -> int:
     scenario = os.path.abspath(opts.scenario)
-    meta = describe(scenario)
-    params = resolve_params(meta, opts.sets)
+    described = describe(scenario)
+    params = resolve_params(described, opts.sets)
     env = load_env(ctx, opts.site_path, opts.out)
-    code, _ = run_scenario(ctx, env, scenario, meta, params, opts)
+    code, _ = run_scenario(ctx, env, scenario, described, params, opts)
     return code
 
 

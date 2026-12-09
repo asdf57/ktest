@@ -13,10 +13,11 @@ from typing import Any, TextIO, override
 import click
 
 from .._engine import KtestError
+from .._scenario import Scenario
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
-from .core import (Env, Meta, Options, ParamError, Run, describe, health, interrupted, bundle_path, ktest_home,
-                   load_env, resolve_params, run, run_scenario, sdk_path, stamp)
+from .core import (Env, Options, ParamError, Run, describe, health, interrupted, bundle_path, ktest_home, load_env,
+                   resolve_params, run, run_scenario, sdk_path, stamp)
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, render
@@ -132,7 +133,7 @@ def compare_cmd(dirs: tuple[str, ...]) -> None:
 @click.argument("scenario")
 def describe_cmd(scenario: str) -> None:
     """Show the params of a scenario."""
-    _finish(lambda _: sys.stdout.write(json.dumps(describe(scenario).to_json(), indent=2) + "\n") and 0)
+    _finish(lambda _: sys.stdout.write(json.dumps(describe(scenario).describe(), indent=2) + "\n") and 0)
 
 
 @main.command("doctor")
@@ -206,28 +207,28 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
     os.makedirs(directory, exist_ok=True)
     ledger = os.path.join(directory, "trials.jsonl")
     done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
-    items: list[tuple[str, Meta, dict[str, Any]]] = []
+    items: list[tuple[str, Scenario, dict[str, Any]]] = []
     for sc in scenarios:
         path = os.path.abspath(sc)
-        meta = describe(path)
-        mine = [kv for kv in sets if kv.partition("=")[0] in meta.params]
+        found = describe(path)
+        mine = [kv for kv in sets if kv.partition("=")[0] in found.params]
         try:
-            params = resolve_params(meta, mine)
+            params = resolve_params(found, mine)
         except ParamError as e:
             raise ParamError(f"{sc}: {e}") from None
-        items.append((path, meta, params))
+        items.append((path, found, params))
     total = len(items) * repeat
     out.write(f"sweep {directory}: {len(items)} scenarios x {repeat} = {total} runs ({len(done)} already done)\n")
     out.flush()
     worst = 0
     for r in range(1, repeat + 1):
-        for i, (path, meta, params) in enumerate(items):
+        for i, (path, found, params) in enumerate(items):
             index = (r - 1) * len(items) + i
             if index in done:
                 continue
-            out.write(f"\n=== sweep {index + 1}/{total}: {meta.name} (repeat {r})\n")
+            out.write(f"\n=== sweep {index + 1}/{total}: {found.name} (repeat {r})\n")
             out.flush()
-            code, run_dir = run_scenario(ctx, env, path, meta, params, Options(site_path, path, [], yes, out))
+            code, run_dir = run_scenario(ctx, env, path, found, params, Options(site_path, path, [], yes, out))
             status = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, "")
             append_ledger(
                 ledger, {
@@ -242,14 +243,14 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
             worst = max(worst, code)
             if health_broken(run_dir):
                 out.write(
-                    f"sweep stopped: the system is unhealthy after {meta.name} (a health recipe could not fix it); "
+                    f"sweep stopped: the system is unhealthy after {found.name} (a health recipe could not fix it); "
                     f"fix it, check with `ktest health`, then resume with --resume {directory}\n")
                 return 2
             if interrupted.is_set():
-                out.write(f"sweep interrupted after {meta.name}; continue with: ktest run ... --resume {directory}\n")
+                out.write(f"sweep interrupted after {found.name}; continue with: ktest run ... --resume {directory}\n")
                 return 2
             if code == 3:
-                out.write(f"sweep stopped: {meta.name} left cleanup incomplete (ktest recover {run_dir})\n")
+                out.write(f"sweep stopped: {found.name} left cleanup incomplete (ktest recover {run_dir})\n")
                 return 3
     out.write(f"\nsweep done: {directory} (compare: ktest compare {directory})\n")
     return worst
@@ -357,7 +358,7 @@ def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
         with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
             site_path = str(json.load(f).get("site") or "")
     env = load_env(ctx, site_path, out)
-    r = Run(env, Meta(""), out, directory=run_dir)
+    r = Run(env, "recover", out, directory=run_dir)
     try:
         r.log.line(f"recover {run_dir}: {len(r.j.pending())} pending undo entries")
         left = r.j.run_all(ctx, r.undo, r.log.line)

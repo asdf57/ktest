@@ -130,7 +130,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
         ctx = background()
         warnings = io.StringIO()
         env = core.load_env(ctx, site, warnings)
-        r = core.Run(env, core.Meta("session"), cfg.get("out"), directory=state, yes=cfg.get("yes", False))
+        r = core.Run(env, "session", cfg.get("out"), directory=state, yes=cfg.get("yes", False))
     except BaseException:
         shutil.rmtree(state, ignore_errors=True)
         raise

@@ -3,12 +3,12 @@ from collections.abc import Callable
 
 from ktest import Json, param, seconds
 from ktest._scenario import Param, Scenario, Value
-from ktest.engine.core import Meta, ParamError, resolve_params
+from ktest.engine.core import ParamError, resolve_params
 
 
-def meta(fn: Callable[..., None], params: dict[str, Param | Value]) -> Meta:
-    """What the engine gets for a scenario `fn` declaring `params`."""
-    return Meta.from_json(Scenario(fn, "s", params).describe())
+def meta(fn: Callable[..., None], params: dict[str, Param | Value]) -> Scenario:
+    """The scenario `fn` with `params`."""
+    return Scenario(fn, "s", params)
 
 
 class DurationTest(unittest.TestCase):
