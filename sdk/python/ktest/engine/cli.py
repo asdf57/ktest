@@ -1,4 +1,4 @@
-"""`ktest` on the command line: the built-in commands (run, sweep, compare, describe, doctor, health,
+"""`ktest` on the command line: the built-in commands (run, compare, describe, doctor, health,
 recover, init) and one command for each Python file in the cmd/ directory of the checkout."""
 
 import importlib.util
@@ -81,30 +81,44 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
 
 
 @main.command("run")
-@click.argument("scenario")
-@click.option("--set", "sets", multiple=True, metavar="KEY=VALUE", help="A scenario param (repeatable).")
-@site_option
-@yes_option
-def run_cmd(scenario: str, sets: tuple[str, ...], site: str, yes: bool) -> None:
-    """Run a scenario."""
-    _finish(lambda ctx: run(ctx, Options(site, scenario, list(sets), yes, sys.stdout)))
-
-
-@main.command("sweep")
-@click.argument("scenarios", nargs=-1, required=True)
+@click.argument("paths", nargs=-1, required=True)
 @click.option("--set",
               "sets",
               multiple=True,
               metavar="KEY=VALUE",
-              help="A param for each scenario that declares it (repeatable).")
-@click.option("--repeat", default=1, help="The runs for each scenario.")
+              help="A scenario param (repeatable). With more than one scenario, it goes to each scenario that "
+              "has the param.")
+@click.option("--repeat", default=1, help="Run each scenario this number of times.")
 @click.option("--resume", default="", metavar="DIR", help="Continue the sweep in this directory.")
 @site_option
 @yes_option
-def sweep_cmd(scenarios: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, site: str,
-              yes: bool) -> None:
-    """Run the scenarios --repeat times, interleaved."""
-    _finish(lambda ctx: sweep(ctx, site, list(scenarios), list(sets), repeat, resume, yes, sys.stdout))
+def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, site: str, yes: bool) -> None:
+    """Run scenarios. A path is a scenario file, or a directory: then each .py file in it.
+
+    One scenario gives one run. More than one scenario, or --repeat, gives a sweep: ktest runs the
+    scenarios in alternating order (a b a b) and records the runs in runs/sweep-<id>."""
+
+    def start(ctx: Context) -> int:
+        files = scenario_files(paths)
+        if len(files) == 1 and repeat == 1 and not resume:
+            return run(ctx, Options(site, files[0], list(sets), yes, sys.stdout))
+        return sweep(ctx, site, files, list(sets), repeat, resume, yes, sys.stdout)
+
+    _finish(start)
+
+
+def scenario_files(paths: tuple[str, ...]) -> list[str]:
+    """The scenario files: each file, and the .py files in each directory (not in subdirectories)."""
+    files: list[str] = []
+    for path in paths:
+        if not os.path.isdir(path):
+            files.append(path)
+            continue
+        found = sorted(f for f in os.listdir(path) if f.endswith(".py") and not f.startswith("_"))
+        if not found:
+            raise ParamError(f"{path}: no .py files")
+        files += [os.path.join(path, f) for f in found]
+    return files
 
 
 @main.command("compare")
@@ -178,14 +192,14 @@ def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
     return 0
 
 
-# --- sweep and compare ---------------------------------------------------------------------------
+# --- sweeps and compare ---------------------------------------------------------------------------
 
 
 def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], repeat: int, resume: str, yes: bool,
           out: TextIO) -> int:
-    """Every scenario `repeat` times, interleaved (all once, then all again) so drift over hours
-    does not favour one. Finished entries of a resumed sweep are skipped; errored ones run again.
-    It stops when a run leaves cleanup incomplete."""
+    """Run each scenario `repeat` times in alternating order (all one time, then all again). Thus a
+    slow change in the system has the same effect on each scenario. A resumed sweep skips the
+    finished runs and runs the runs with errors again. A sweep stops if a cleanup is incomplete."""
     repeat = max(repeat, 1)
     env = load_env(ctx, site_path, out)
     directory = resume or os.path.join(env.site.results.dir, "sweep-" + stamp())
@@ -233,7 +247,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
                     f"fix it, check with `ktest health`, then resume with --resume {directory}\n")
                 return 2
             if interrupted.is_set():
-                out.write(f"sweep interrupted after {meta.name}; continue with: ktest sweep ... --resume {directory}\n")
+                out.write(f"sweep interrupted after {meta.name}; continue with: ktest run ... --resume {directory}\n")
                 return 2
             if code == 3:
                 out.write(f"sweep stopped: {meta.name} left cleanup incomplete (ktest recover {run_dir})\n")

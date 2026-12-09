@@ -10,6 +10,7 @@ import importlib.metadata
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -22,6 +23,8 @@ import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any, TextIO, override
+
+import click
 
 from . import journal as undo
 from .. import _engine, runner
@@ -219,11 +222,41 @@ class Logger:
     def write(self, text: str) -> None:
         with self._lock:
             for out in self._outs:
-                out.write(text)
+                out.write(paint(text) if _is_terminal(out) else text)
                 out.flush()
 
     def prefixed(self, prefix: str) -> Callable[[str], None]:
         return lambda line: self.line(prefix + line)
+
+
+# Colors for the terminal: (pattern, color, bold). Each pattern colors its first match in a line.
+_TIME = re.compile(r"^\d\d:\d\d:\d\d ")
+_COLORS = [
+    (re.compile(r"^== .*"), "", True),  # a step
+    (re.compile(r"^check pass\b|^  ok\b"), "green", False),
+    (re.compile(r"^check warn\b|^  warn\b"), "yellow", False),
+    (re.compile(r"^check fail\b|^  FAIL\b|^  ERROR\b|FAILED|NOT FIXED|^  [A-Z ]{8,}:"), "red", True),
+    (re.compile(r"^passed\b"), "green", True),  # the status of the run
+    (re.compile(r"^incomplete\b"), "yellow", True),
+    (re.compile(r"^(failed|error)\b"), "red", True),
+]
+
+
+def paint(text: str) -> str:
+    """Color the lines of text for a terminal. The time at the start of a line is grey."""
+    lines = []
+    for line in text.split("\n"):
+        time_part = _TIME.match(line)
+        body = line[time_part.end():] if time_part else line
+        for pattern, color, bold in _COLORS:
+            body = pattern.sub(lambda m, c=color, b=bold: click.style(m.group(0), fg=c or None, bold=b), body, count=1)
+        lines.append((click.style(time_part.group(0), fg="bright_black") if time_part else "") + body)
+    return "\n".join(lines)
+
+
+def _is_terminal(out: TextIO) -> bool:
+    """Colors only for a terminal, and not if NO_COLOR is set (no-color.org)."""
+    return not os.environ.get("NO_COLOR") and hasattr(out, "isatty") and out.isatty()
 
 
 # --- environment --------------------------------------------------------------------------------

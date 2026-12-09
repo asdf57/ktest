@@ -63,10 +63,10 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
 
 The exit code is the status: 0 passed, 1 failed, 2 error, 3 cleanup incomplete.
 
-`ktest sweep` runs the scenarios `--repeat` times in alternating order. Thus a slow change in the
-system has the same effect on each scenario. A sweep stops if the system is unhealthy or if the
-cleanup is incomplete. `ktest compare` prints
-each metric for each scenario over the runs of a sweep.
+With more than one scenario or with `--repeat`, `ktest run` makes a sweep. It runs the scenarios
+`--repeat` times in alternating order. Thus a slow change in the system has the same effect on each
+scenario. A sweep stops if the system is unhealthy or if the cleanup is incomplete. `ktest compare`
+prints each metric for each scenario over the runs of a sweep.
 
 ## 4. Site file
 

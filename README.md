@@ -122,6 +122,14 @@ uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set 
 uv run ktest describe scenarios/examples/restart_kubelet.py     # the docstring and params
 ```
 
+`ktest run` also takes more than one file, and directories. For a directory, it
+runs each `.py` file in it:
+
+```sh
+uv run ktest run scenarios/basics                  # each test in scenarios/basics
+uv run ktest run scenarios/basics --set node=beelink   # node goes to each test that has it
+```
+
 Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
 a temporary cluster first (`make kind`).
 
@@ -462,9 +470,9 @@ before the end of a run, this command also completes the undo.
 To run tests many times and compare the metrics:
 
 ```sh
-uv run ktest sweep scenarios/a.py scenarios/b.py --repeat 5   # order: a b a b ...
-uv run ktest sweep ... --resume runs/sweep-<id>               # continue the sweep; runs with errors run again
-uv run ktest compare runs/sweep-<id>                          # median, min and max of each metric
+uv run ktest run scenarios/a.py scenarios/b.py --repeat 5   # order: a b a b ...
+uv run ktest run ... --resume runs/sweep-<id>               # continue the sweep; runs with errors run again
+uv run ktest compare runs/sweep-<id>                        # median, min and max of each metric
 ```
 
 ## Health recipes
