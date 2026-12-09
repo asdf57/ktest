@@ -42,6 +42,7 @@ Without the hold, v0.8.6 failed once (Flannel was late by chance) and passed onc
 The reboot tests ran without the startup hold script (flannel-first), as in prod.
 """
 
+import datetime
 import hashlib
 import io
 import json
@@ -334,21 +335,22 @@ def _service(i: int, namespace: str, backends: int) -> JSON:
     }
 
 
-def watch(t: Test, setup: Setup, action: Callable[[], float | None]) -> Observation:
+def watch(t: Test, setup: Setup, action: Callable[[], None], whole_boot: bool = False) -> Observation:
     """Observe the node while `action` runs and until no portmap process has run for QUIET seconds
     (the pods can be done before their portmap work is: when kubelet stops a CNI call at its limit,
-    portmap continues without a parent). Then check the result. `action` returns the seconds it took
-    (the journal is read from then on), or None to read the journal of the whole boot."""
+    portmap continues without a parent). Then check the result. The journal is read from the start of
+    the window, or for the whole boot (whole_boot: the action reboots the node)."""
     node = setup.node
     before = setup.rules()
+    start = None if whole_boot else datetime.datetime.now(datetime.UTC)
     with t.observe(node, *SAMPLERS) as obs:
-        took = action()
+        action()
         with t.step("wait until portmap is quiet", node=node):
             quiet = _wait_quiet(t, node)
     with t.step("check", node=node):
         t.check(f"the portmap work ends: no portmap process for {QUIET:.0f}s within {QUIET_MAX}", quiet, node=node)
         check_pileup(t, node, obs)
-        check_errors(t, setup, took, before)
+        check_errors(t, setup, start, before)
     return obs
 
 
@@ -417,18 +419,16 @@ def check_pileup(t: Test, node: Node, obs: Observation) -> None:
     t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.obj("last"))
 
 
-def check_errors(t: Test, setup: Setup, took: float | None, before: dict[str, int]) -> None:
+def check_errors(t: Test, setup: Setup, since: datetime.datetime | None, before: dict[str, int]) -> None:
     """kubelet's CNI errors in this boot since the window started, and leaked chains."""
     node = setup.node
-    errors: dict[str, int] = {}
-    for unit, text in (("kubelet", "DeadlineExceeded"), ("kubelet", "failed to destroy network"),
-                       ("containerd", "failed to destroy network")):
-        since = f"--since=-{int(took or 0) + 600}s" if took is not None else ""
-        cmd = f"journalctl -b -u {unit} {since} --no-pager | grep -c {shlex.quote(text)}"
-        value = node.run(cmd, check=False, timeout=120).stdout.strip()
-        errors[f"{unit}: {text}"] = int(value) if value.isdigit() else 0
+    errors = {
+        f"{unit}: {text}": node.journal(units=[unit], grep=text, since=since).matched
+        for unit, text in (("kubelet.service", "DeadlineExceeded"), ("kubelet.service", "failed to destroy network"),
+                           ("containerd.service", "failed to destroy network"))
+    }
     t.check(f"kubelet stopped no CNI call at its {KUBELET_CNI_LIMIT:.0f}s limit (no DeadlineExceeded)",
-            errors["kubelet: DeadlineExceeded"] == 0,
+            errors["kubelet.service: DeadlineExceeded"] == 0,
             node=node,
             evidence=errors)
     after = setup.rules()
@@ -446,7 +446,7 @@ def delete_test(t: Test, version: Version) -> None:
     setup = Setup(t, version)
     setup.run()
 
-    def stop_pods() -> float | None:
+    def stop_pods() -> None:
         with t.step(f"stop the {setup.pods} work pods", node=setup.node):
             started = time.monotonic()
             t.k8s.scale("Deployment", "work", setup.namespace, 0)
@@ -463,7 +463,6 @@ def delete_test(t: Test, version: Version) -> None:
                     "median": statistics.median(times) if times else None,
                     "max": times[-1] if times else None
                 })
-        return time.monotonic() - started
 
     watch(t, setup, stop_pods)
 
@@ -499,7 +498,7 @@ def reboot_test(t: Test, version: Version) -> None:
     command = setup.settings.str("reboot_command")
     method: reboot.RebootMethod = reboot.Command(command) if command else reboot.Ssh()
 
-    def reboot_node() -> None:  # the errors of the whole new boot count
+    def reboot_node() -> None:
         node = setup.node
         if label := setup.settings.str("cni_hold_label"):
             hold(t, node, label, setup.settings.int("cni_hold"))
@@ -527,7 +526,7 @@ def reboot_test(t: Test, version: Version) -> None:
                     }
                 })
 
-    watch(t, setup, reboot_node)
+    watch(t, setup, reboot_node, whole_boot=True)
 
 
 def hold(t: Test, node: Node, label: str, delay: int) -> None:
