@@ -637,38 +637,36 @@ class Run:
         n = self.node(node)
         return {"boot_id": self.ssh.boot_id(ctx.with_timeout(30), n)}
 
-    def confirm(self, capability: str, node: str) -> None:
+    def confirm(self, node: str) -> None:
         """Ask on the terminal before a reboot (confirm_reboot), unless --yes."""
         if self.yes or not self.site.confirm_reboot:
             return
-        key = f"{capability}/{node}"
         with self._lock:
-            if self.confirmed.get(key):
+            if self.confirmed.get(node):
                 return
         try:
             tty = open("/dev/tty", "r+", encoding="utf-8")  # noqa: SIM115
         except OSError:
-            raise GuardRefused(
-                f"{capability} on {node} needs confirmation and there is no terminal: pass --yes") from None
+            raise GuardRefused(f"a reboot of {node} needs confirmation and there is no terminal: pass --yes") from None
         with tty:
-            tty.write(f"\n>>> {capability} on node {node}. Proceed? [y/N] ")
+            tty.write(f"\n>>> reboot node {node}. Proceed? [y/N] ")
             tty.flush()
             words = tty.readline().split()
         answer = words[0] if words else ""
         if answer not in ("y", "Y", "yes"):
-            raise GuardRefused(f"{capability} on {node} was not confirmed")
+            raise GuardRefused(f"the reboot of {node} was not confirmed")
         with self._lock:
-            self.confirmed[key] = True
+            self.confirmed[node] = True
 
     # --- reboots ---
 
-    def disrupt(self, n: Node, capability: str) -> None:
+    def disrupt(self, n: Node) -> None:
         """Mark a node disrupted until a wait.node_ready on it succeeds; one node at a time."""
         with self._lock:
             others = [name for name in self.disrupted if name != n.name]
             if others:
                 raise GuardRefused(
-                    f"{capability} on {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
+                    f"reboot of {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
             self.disrupted[n.name] = True
 
     def reboot_begin(self, node: str, via: str, timeout: Any = None) -> dict[str, Any]:
@@ -676,8 +674,8 @@ class Run:
         Step 2, the start of the reboot, is the reboot method in the test."""
         n = self.node(node)
         seconds_left = duration_or(timeout, 15 * 60)
-        self.confirm("node.reboot", n.name)
-        self.disrupt(n, "node.reboot")
+        self.confirm(n.name)
+        self.disrupt(n)
         try:
             old = self.ssh.boot_id(self.ctx.with_timeout(30), n)
         except Exception as e:
@@ -699,15 +697,11 @@ class Run:
             pending = self.pending_reboots.pop(n.name, None)
         if pending is None:
             raise KtestError(f"no reboot of {n.name} was started")
-        if error:
-            self.abandon_reboot(ctx, n, pending, error)
+        if error:  # the reboot did not start: observations continue in this boot
+            self.r.event("engine", "reboot.failed", n.name, {"backend": pending.via, "error": truncate(error, 300)})
+            self.after_reboot(ctx, n, pending.paused)
             raise KtestError(f"reboot of {n.name} via {pending.via}: {error}")
         return self.await_reboot(ctx, n, pending)
-
-    def abandon_reboot(self, ctx: Context, n: Node, pending: PendingReboot, reason: str) -> None:
-        """A reboot that was never issued: observations continue in this boot."""
-        self.r.event("engine", "reboot.failed", n.name, {"backend": pending.via, "error": truncate(reason, 300)})
-        self.after_reboot(ctx, n, pending.paused)
 
     def await_reboot(self, ctx: Context, n: Node, pending: PendingReboot) -> Any:
         """Succeeds only when the node answers with a different boot ID."""

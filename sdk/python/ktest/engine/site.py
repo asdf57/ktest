@@ -1,5 +1,4 @@
-"""The site file: what the nodes are, how to reach them over SSH, the kubeconfig,
-and which backend provides each capability."""
+"""The site file: the nodes, how to reach them over SSH, and the kubeconfig."""
 
 import dataclasses
 import json
