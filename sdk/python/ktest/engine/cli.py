@@ -15,9 +15,8 @@ import click
 from .._engine import KtestError
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
-from .core import (Env, Logger, Meta, Options, ParamError, Run, describe, health, interrupted, bundle_path, ktest_home,
+from .core import (Env, Meta, Options, ParamError, Run, describe, health, interrupted, bundle_path, ktest_home,
                    load_env, resolve_params, run, run_scenario, sdk_path, stamp)
-from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, render
@@ -358,24 +357,21 @@ def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
         with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
             site_path = str(json.load(f).get("site") or "")
     env = load_env(ctx, site_path, out)
-    j = Journal(os.path.join(run_dir, "undo.jsonl"))
-    with open(os.path.join(run_dir, "log.txt"), "a", encoding="utf-8") as log_file:
-        log = Logger(out, log_file)
-        r = Run(env, "", Meta(""), {}, Options(out=out))
-        r.log = log
-        r.ansible = Runner(env.site.ansible, log.prefixed(""))
-        r.journal = j
-        log.line(f"recover {run_dir}: {len(j.pending())} pending undo entries")
-        left = j.run_all(ctx, r.undo, log.line)
+    r = Run(env, Meta(""), out, directory=run_dir)
+    try:
+        r.log.line(f"recover {run_dir}: {len(r.j.pending())} pending undo entries")
+        left = r.j.run_all(ctx, r.undo, r.log.line)
         try:
             update_verdicts(os.path.join(run_dir, "verdicts.json"), left)
         except (OSError, ValueError) as e:
-            log.line(f"updating verdicts: {e}")
+            r.log.line(f"updating verdicts: {e}")
         if left > 0:
-            log.line(f"{left} undo entries still left")
+            r.log.line(f"{left} undo entries still left")
             return 3
-        log.line("cleanup complete")
+        r.log.line("cleanup complete")
         return 0
+    finally:
+        r.close()
 
 
 def update_verdicts(path: str, left: int) -> None:

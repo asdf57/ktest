@@ -118,6 +118,10 @@ class Results:
         with self._lock:
             self.errors.append(msg)
 
+    def close(self) -> None:
+        with self._lock:
+            self._timeline.close()
+
     def finish(self, scenario: str, started: str, undo_left: int) -> Record:
         """Compute the status, write verdicts.json, metrics.json and junit.xml (started: an RFC 3339 time)."""
         with self._lock:

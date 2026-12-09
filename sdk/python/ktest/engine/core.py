@@ -335,24 +335,48 @@ def duration_or(v: Any, fallback: float) -> float:
         raise KtestError(f"not a duration: {v!r}") from None
 
 
-class Run:
+def _new_run_dir(results: str, run_id: str) -> str:
+    """Make results/<run_id>, and point results/latest to it."""
+    directory = os.path.join(results, run_id)
+    os.makedirs(directory, exist_ok=True)
+    latest = os.path.join(results, "latest")
+    with contextlib.suppress(OSError):
+        os.remove(latest)
+    with contextlib.suppress(OSError):
+        os.symlink(run_id, latest)
+    return directory
 
-    def __init__(self, env: Env, scenario: str, meta: Meta, params: dict[str, Any], opts: Options) -> None:
+
+class Run:
+    """One run of a scenario, or a session. Its files go to `directory` (default: a new run
+    directory, runs/<id>, with runs/latest)."""
+
+    def __init__(self,
+                 env: Env,
+                 meta: Meta,
+                 out: TextIO | None,
+                 directory: str = "",
+                 scenario: str = "",
+                 params: dict[str, Any] | None = None,
+                 yes: bool = False) -> None:
         self.scenario = scenario
         self.site = env.site
         self.nodes = env.nodes
         self.kube = env.kube
         self.ssh = env.ssh
         self.meta = meta
-        self.params = params
-        self.yes = opts.yes
-        self.id = ""
-        self.label = ""
-        self.dir = ""
-        self.log = Logger(opts.out)
+        self.params = params or {}
+        self.yes = yes
+        suffix = secrets.token_hex(2)
+        now = stamp()
+        self.label = f"{now}-{suffix}"
+        self.id = f"{now}-{meta.name}-{suffix}"
+        self.dir = directory or _new_run_dir(self.site.results.dir, self.id)
+        self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
+        self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
         self.ansible = Runner(self.site.ansible, self.log.prefixed(""))
-        self.journal: Journal | None = None
-        self.results: Results | None = None
+        self.j = Journal(os.path.join(self.dir, "undo.jsonl"))
+        self.r = Results(self.dir)
         self._lock = threading.Lock()
         self.disrupted: dict[str, bool] = {}
         self.pending_reboots: dict[str, PendingReboot] = {}
@@ -366,38 +390,8 @@ class Run:
         self._inventory_once = threading.Lock()
         self._inventory: tuple[dict[str, Any] | None, Exception | None] | None = None
 
-    # --- setup ---
-
-    @property
-    def j(self) -> Journal:
-        assert self.journal is not None
-        return self.journal
-
-    @property
-    def r(self) -> Results:
-        assert self.results is not None
-        return self.results
-
-    def create_dir(self, directory: str = "") -> None:
-        """runs/<id>, and runs/latest pointing to it; or `directory` (a session's state dir)."""
-        suffix = secrets.token_hex(2)
-        now = stamp()
-        self.label = f"{now}-{suffix}"
-        self.id = f"{now}-{self.meta.name}-{suffix}"
-        if directory:
-            self.dir = directory
-        else:
-            self.dir = os.path.join(self.site.results.dir, self.id)
-            os.makedirs(self.dir, exist_ok=True)
-            latest = os.path.join(self.site.results.dir, "latest")
-            try:
-                os.remove(latest)
-            except OSError:
-                pass
-            try:
-                os.symlink(self.id, latest)
-            except OSError:
-                pass
+    def write_info(self) -> None:
+        """Write site.yaml, params.json and run.json to the run directory."""
         shutil.copyfile(self.site.path, os.path.join(self.dir, "site.yaml"))
         write_json(os.path.join(self.dir, "params.json"), self.params)
         write_json(
@@ -413,6 +407,37 @@ class Run:
                 "started": timestamp(fraction=False),
             })
 
+    def close(self) -> None:
+        """Close the log file and the timeline."""
+        self.r.close()
+        self._log_file.close()
+
+    def start(self, control: str) -> str:
+        """Open the SSH connections (control: a directory for their sockets) and record the start.
+        Return the start time."""
+        self.ssh.multiplex(control)
+        self.ssh.warm(self.nodes)
+        self.r.event("engine", "scenario.start", "", {"params": self.params})
+        return timestamp(fraction=False)
+
+    def end(self, ctx: Context, started: str, collect: bool) -> dict[str, Any]:
+        """Stop the observations, run the collectors (if collect) and the undo journal, and write
+        and print the verdicts."""
+        self.r.event("engine", "scenario.end", "", None)
+        self.stop_all_observations(ctx)
+        with self._lock:
+            collected = self.collected
+        if collect and not collected:
+            self.collect(ctx)
+        left = self.j.run_all(ctx, self.undo, self.log.line)
+        try:
+            verdicts = self.r.finish(self.meta.name, started, left)
+        except OSError as e:
+            self.log.line(f"writing verdicts: {e}")
+            raise
+        print_verdicts(verdicts, self.log.write, self.dir)
+        return verdicts
+
     def node(self, name: str) -> Node:
         for n in self.nodes:
             if n.name == name:
@@ -423,7 +448,6 @@ class Run:
 
     def execute(self, parent: Context) -> int:
         """Run the scenario in this process, then the collectors and undo, and write the verdicts."""
-        started = timestamp(fraction=False)
         self.log.line(f"run {self.id}: scenario {self.meta.name} params {json.dumps(self.params)}")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
@@ -446,9 +470,7 @@ class Run:
         previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
         control = tempfile.mkdtemp(prefix="ktest-")
         try:
-            self.ssh.multiplex(control)
-            self.ssh.warm(self.nodes)
-            self.r.event("engine", "scenario.start", "", {"params": self.params})
+            started = self.start(control)
             output = _LineWriter(self.log.prefixed("scenario| "))
             try:
                 with self.connect(scenario_ctx), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
@@ -462,21 +484,8 @@ class Run:
             if phase == "stopping":
                 self.r.error("interrupted: the scenario was stopped before it finished")
             phase = "cleanup"
-            self.r.event("engine", "scenario.end", "", None)
             scenario_ctx.cancel()  # background threads of the scenario stop
-            cleanup = cleanup_ctx.with_timeout(30 * 60)
-            self.stop_all_observations(cleanup)
-            with self._lock:
-                collected = self.collected
-            if not collected:
-                self.collect(cleanup)
-            left = self.j.run_all(cleanup, self.undo, self.log.line)
-            try:
-                verdicts = self.r.finish(self.meta.name, started, left)
-            except OSError as e:
-                self.log.line(f"writing verdicts: {e}")
-                raise
-            print_verdicts(verdicts, self.log.write, self.dir)
+            verdicts = self.end(cleanup_ctx.with_timeout(30 * 60), started, collect=True)
             return EXIT_CODES[str(verdicts["status"])]
         finally:
             self.ssh.close_masters(self.nodes)
@@ -1316,14 +1325,12 @@ class _LineWriter(io.TextIOBase):
 def run_scenario(ctx: Context, env: Env, scenario: str, meta: Meta, params: dict[str, Any],
                  opts: Options) -> tuple[int, str]:
     """A described scenario against a loaded environment: the exit code and run dir."""
-    r = Run(env, scenario, meta, params, opts)
-    r.create_dir()
-    with open(os.path.join(r.dir, "log.txt"), "a", encoding="utf-8") as log_file:
-        r.log = Logger(opts.out, log_file)
-        r.ansible = Runner(env.site.ansible, r.log.prefixed(""))
-        r.journal = Journal(os.path.join(r.dir, "undo.jsonl"))
-        r.results = Results(r.dir)
+    r = Run(env, meta, opts.out, scenario=scenario, params=params, yes=opts.yes)
+    try:
+        r.write_info()
         return r.execute(ctx), r.dir
+    finally:
+        r.close()
 
 
 def run(ctx: Context, opts: Options) -> int:

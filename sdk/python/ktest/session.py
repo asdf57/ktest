@@ -20,6 +20,7 @@ before closing, `ktest recover <that dir>` runs the pending undo entries."""
 
 import atexit
 import contextlib
+import io
 import os
 import shutil
 import sys
@@ -35,10 +36,7 @@ from . import _engine
 from ._api import Test
 from ._json import Json, JSONValue
 from .engine import core
-from .engine.ansible import Runner
-from .engine.journal import Journal
 from .engine.proc import background
-from .engine.results import Results, timestamp
 from .engine.site import SiteError, inventory_nodes
 
 
@@ -124,54 +122,39 @@ class KtestClient(Test):
 def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     """Load the site, open the state dir and make the run the engine of the SDK calls. Return the run info and
     the closer."""
-    # No run dir: the engine's files (undo journal, log, timeline) go to a state dir that close()
-    # removes, unless cleanup is incomplete. Nothing goes to the terminal unless `out` is given.
+    # No run dir: the files of the engine (undo journal, log, timeline) go to a state dir. close()
+    # removes it, unless the cleanup is incomplete. Nothing goes to the terminal unless `out` is given.
     state = tempfile.mkdtemp(prefix="ktest-session-")
-    log_file = open(os.path.join(state, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - closed by the closer
-    outs: list[TextIO] = [log_file]
-    if cfg.get("out"):
-        outs.append(cfg["out"])
-    log = core.Logger(*outs)
     try:
         site = cfg.get("site") or _write_site(cfg, state)
         ctx = background()
-        env = core.load_env(ctx, site, log_file)
-        r = core.Run(env, "", core.Meta("session"), {},
-                     core.Options(site_path=site, yes=cfg.get("yes", False), out=log_file))
-        if not cfg.get("site"):
-            r.cwd = os.getcwd()  # api.shell runs where Python runs
-        r.create_dir(state)
-        r.log = log
-        r.ansible = Runner(env.site.ansible, r.log.prefixed(""))
-        r.journal = Journal(os.path.join(r.dir, "undo.jsonl"))
-        r.results = Results(r.dir)
+        warnings = io.StringIO()
+        env = core.load_env(ctx, site, warnings)
+        r = core.Run(env, core.Meta("session"), cfg.get("out"), directory=state, yes=cfg.get("yes", False))
     except BaseException:
-        log_file.close()
         shutil.rmtree(state, ignore_errors=True)
         raise
-    started = timestamp(fraction=False)
+    if not cfg.get("site"):
+        r.cwd = os.getcwd()  # api.shell runs where Python runs
+    for line in warnings.getvalue().splitlines():
+        r.log.line(line)
+    r.write_info()
     control = os.path.join(state, "ssh")
     os.mkdir(control)
-    r.ssh.multiplex(control)
-    r.ssh.warm(r.nodes)
+    started = r.start(control)
     r.log.line(f"session {r.id}")
-    r.r.event("engine", "scenario.start", "", {"params": {}})
     connection = contextlib.ExitStack()
 
     def close() -> str:
         connection.close()
         left = 1
         try:
-            r.r.event("engine", "scenario.end", "", None)
-            cleanup = background().with_timeout(30 * 60)
-            r.stop_all_observations(cleanup)
-            left = r.j.run_all(cleanup, r.undo, r.log.line)
-            verdicts = r.r.finish("session", started, left)
-            core.print_verdicts(verdicts, r.log.write, r.dir)
+            verdicts = r.end(background().with_timeout(30 * 60), started, collect=False)
+            left = int(verdicts.get("undo_left", 0))
             return str(verdicts["status"])
         finally:
             r.ssh.close_masters(r.nodes)
-            log_file.close()
+            r.close()
             if left:
                 # The pending undo entries stay for `ktest recover`.
                 sys.stderr.write(f"ktest: cleanup incomplete; run `ktest recover {state}`\n")
