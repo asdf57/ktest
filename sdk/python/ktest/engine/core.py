@@ -450,6 +450,7 @@ class Run:
         def on_signal(signum: int, frame: Any) -> None:
             nonlocal phase, signals
             signals += 1
+            interrupted.set()  # a sweep stops after this run
             if phase == "scenario":
                 phase = "stopping"
                 self.log.printf("interrupted: the scenario stops, then collectors and undo run"
