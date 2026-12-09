@@ -26,6 +26,15 @@ Then the test stops the pods (delete test) or reboots the node (reboot test), an
 pile-up of portmap and iptables processes.
 
 The site file can change the defaults in `vars.portmap` (see DEFAULTS).
+
+Results on the lab node (beelink: cgroup v1, iptables-legacy, 124,852 NAT lines, 99 pods), 2026-12-09:
+  v0.8.6 delete  FAIL: 99 portmap processes at once, portmap DEL median 112 s, 102 lock waiters,
+                 DeadlineExceeded.
+  v0.8.7 delete  pass: all pods gone in 78 s.
+  v0.8.6 reboot  FAIL: 100 portmap processes, Flannel not ready for about 4 min (its iptables commands
+                 wait in the same queue), orphaned portmap, all pods run again only after about 5 min.
+  v0.8.7 reboot  pass: all pods run again about 1.5 min after the boot, 2 lock waiters at most.
+The reboot tests ran without the startup hold script (flannel-first), as in prod.
 """
 
 import base64

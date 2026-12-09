@@ -52,6 +52,7 @@ make kind-down
 | `cluster/pods.py` | pods start, run, and go away |
 | `cluster/cordon.py` | a cordoned node gets no new pods until it is uncordoned |
 | `cluster/daemonset.py` | a DaemonSet runs one pod on each node |
+| `cluster/portmap_v086_*.py`, `portmap_v087_*.py` | many pods stop (or the node reboots) without a pile-up of portmap processes on the xtables lock; v0.8.6 fails, v0.8.7 passes |
 | `examples/restart_kubelet.py` | a node and its pods recover after a kubelet restart |
 | `examples/pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path, MTU) |
 | `examples/vlan_connectivity.py` | the same VLAN connects; different VLANs stay isolated |
