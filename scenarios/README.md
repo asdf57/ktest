@@ -1,0 +1,72 @@
+# The tests
+
+This directory has the tests of this repository. For how to write and run a
+test, see the [main README](../README.md).
+
+| Directory | Tests |
+|---|---|
+| [`cluster/`](#cluster) | Kubernetes sanity tests, and the portmap tests |
+| [`examples/`](#examples) | examples of the ktest features |
+| [`flannel/`](#flannel-boot-trials) | the Flannel boot trials of the lab |
+
+## cluster
+
+The tests in `cluster/` take no params. Each test selects its nodes from the
+inventory groups (`coords`, `infra`, `workers`). Thus `ktest run scenarios/cluster`
+needs no `--set`. A unit test makes sure of this.
+
+| File | What it checks |
+|---|---|
+| `smoke.py` | each node answers through SSH, and the API accepts an object |
+| `pods.py` | pods start, run and stop |
+| `cordon.py` | a cordoned node gets no new pods until it is uncordoned |
+| `daemonset.py` | a DaemonSet runs one pod on each node |
+| `portmap/portmap_v086_*.py`, `portmap/portmap_v087_*.py` | many pods stop (or the node reboots) without a pile-up of portmap processes on the xtables lock. v0.8.6 fails, v0.8.7 passes. |
+
+### The portmap tests
+
+The four tests install a portmap version on the first node of the `workers`
+group. They add Services until the cluster has 25,000, and they start up to 100
+pods on the node. The reboot tests reboot the node. Thus these tests take
+several minutes each, and they change the cluster while they run. The undo
+removes all the changes.
+
+The site file can change the settings in `vars.portmap`. The reboot tests need
+`cni_hold_label`: the node label that the CNI DaemonSet needs. Without it, the
+result of the v0.8.6 reboot test depends on chance. `portmap/lib/portmap.py`
+describes the problem, all the settings and the results on the lab node.
+
+```sh
+uv run ktest run scenarios/cluster/portmap/portmap_v086_delete.py --site <site>
+```
+
+## examples
+
+The tests in `examples/` show the ktest features. Most of them take params
+(for example `node`, `mtu` or `dev`). Give them with `--set`. If a param is
+missing, ktest stops before the first test and names the param.
+
+| File | What it checks |
+|---|---|
+| `restart_kubelet.py` | a node and its pods recover after a kubelet restart |
+| `pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path, MTU) |
+| `vlan_connectivity.py` | the same VLAN connects, and different VLANs stay isolated |
+| `tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
+| `observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
+| `observe_reboot.py` | the node samplers continue across a reboot, from early in the new boot |
+
+## Flannel boot trials
+
+`flannel/trial.py` reboots the lab node with the conditions of one case. It
+checks that all pods on the node run again, that Flannel does not stop, and that
+the startup script leaves no files or processes.
+
+```sh
+uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
+uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 --site <lab site>
+```
+
+`lib/flannel/cases.py` lists the cases. `lib/flannel/conditions.py` sets the
+conditions with the experiment plays of the lab. `lib/flannel/__init__.py`
+describes the startup script. The lab paths come from `vars.flannel` in the
+site file.

@@ -44,22 +44,10 @@ uv run ktest run scenarios/cluster --site .cache/kind/site.yaml
 make kind-down
 ```
 
-### Example tests
+### The tests in this repository
 
-| File | What it checks |
-|---|---|
-| `cluster/smoke.py` | each node answers over SSH; the API accepts an object |
-| `cluster/pods.py` | pods start, run, and go away |
-| `cluster/cordon.py` | a cordoned node gets no new pods until it is uncordoned |
-| `cluster/daemonset.py` | a DaemonSet runs one pod on each node |
-| `cluster/portmap_v086_*.py`, `portmap_v087_*.py` | many pods stop (or the node reboots) without a pile-up of portmap processes on the xtables lock; v0.8.6 fails, v0.8.7 passes |
-| `examples/restart_kubelet.py` | a node and its pods recover after a kubelet restart |
-| `examples/pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path, MTU) |
-| `examples/vlan_connectivity.py` | the same VLAN connects; different VLANs stay isolated |
-| `examples/tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
-| `examples/observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
-
-All files are in `scenarios/`.
+[scenarios/README.md](scenarios/README.md) lists the tests in `scenarios/` and
+tells how to run them.
 
 ## Write a test
 
@@ -138,10 +126,6 @@ uv run ktest run scenarios/examples --set node=beelink   # node goes to each tes
 Before the first test starts, ktest checks the params of all tests. If a test
 needs a param that `--set` does not give, no test runs. Each test starts with a
 heading, and a summary at the end gives the status of each test.
-
-`scenarios/cluster/` has the Kubernetes sanity tests. They take no params: each
-test selects its nodes from inventory groups (`coords`, `infra`, `workers`). Thus
-`ktest run scenarios/cluster` needs no `--set`. A unit test makes sure of this.
 
 Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
 a temporary cluster first (`make kind`).
@@ -582,21 +566,6 @@ change the system.
 - A fix runs one time. Then the check runs again. The problem is fixed only if
   the check returns `None`.
 - `verdicts.json` contains the results. A sweep stops while a problem stays.
-
-## Flannel boot trials
-
-`scenarios/flannel/trial.py` reboots the lab node under the conditions of one
-case. It checks that all pods on the node run again, that Flannel does not
-stop, and that the startup script leaves no files or processes.
-
-```sh
-uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
-uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 --site <lab site>
-```
-
-`lib/flannel/cases.py` lists the cases. `lib/flannel/conditions.py` sets the
-conditions with the experiment plays of the lab. `lib/flannel/__init__.py` describes
-the startup script. The lab paths come from `vars.flannel` in the site file.
 
 ## Development
 
