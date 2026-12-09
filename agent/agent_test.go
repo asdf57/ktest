@@ -61,3 +61,24 @@ func TestTraced(t *testing.T) {
 		}
 	}
 }
+
+func TestCountProcs(t *testing.T) {
+	stats := map[int]procStat{
+		1:  {comm: "systemd", ppid: 0, start: 0},
+		10: {comm: "multus", ppid: 1, start: 5},
+		11: {comm: "portmap", ppid: 10, start: 6},
+		12: {comm: "iptables", ppid: 11, start: 8},
+		13: {comm: "portmap", ppid: 1, start: 2},
+	}
+	traced := func(comm string) bool { return comm == "portmap" || comm == "iptables" }
+	c := countProcs(stats, 10, traced)
+	if c.Count["portmap"] != 2 || c.Count["iptables"] != 1 || c.Count["multus"] != 0 {
+		t.Fatalf("count: %v", c.Count)
+	}
+	if c.Orphaned["portmap"] != 1 || c.Oldest["portmap"] != 8 {
+		t.Fatalf("orphaned %v oldest %v", c.Orphaned, c.Oldest)
+	}
+	if c.ByParent["iptables<-portmap"] != 1 || c.ByParent["portmap<-multus"] != 1 || c.ByParent["portmap<-systemd"] != 1 {
+		t.Fatalf("by parent: %v", c.ByParent)
+	}
+}

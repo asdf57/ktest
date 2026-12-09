@@ -29,7 +29,7 @@ import click
 from . import journal as undo
 from .. import _engine, runner
 from .._scenario import Scenario, _Missing
-from .._api import Boot, Handle, Result, WaitResult, seconds
+from .._api import PROGRESS_EVERY, Boot, Handle, Result, WaitResult, progress_line, seconds
 from .._engine import Cancelled, GuardRefused, KtestError
 from .ansible import AnsibleError, Runner
 from .journal import Journal, UndoAction
@@ -42,7 +42,7 @@ from .ssh import Client as SSHClient
 from .ssh import quote
 from .summary import summarize
 
-SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "xtables_lock"]
+SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "procs", "xtables_lock"]
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 # Set when a run was stopped by a signal, so a sweep stops instead of going on.
@@ -803,9 +803,10 @@ class Run:
     def wait_node_ready(self, node: str, timeout: float, boot_id: str | None = None) -> WaitResult:
         ctx = self.ctx
         n = self.node(node)
-        start = time.monotonic()
+        start = reported = time.monotonic()
         last: Any = None
         while True:
+            status = "the API does not answer"
             try:
                 st = self.kube.node_status(ctx, n.name)
             except KubeError as e:
@@ -817,6 +818,10 @@ class Run:
                         self.disrupted.pop(n.name, None)
                     self.r.event("engine", "node.ready", n.name, {"boot_id": st.boot_id})
                     return WaitResult(True, time.monotonic() - start, last)
+                status = "Ready, old boot" if st.ready else "not Ready"
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                self.log.line(progress_line(f"{n.name} Ready", reported - start, timeout, status))
             if time.monotonic() - start > timeout:
                 return WaitResult(False, time.monotonic() - start, last)
             e = ctx.sleep(2)
@@ -826,7 +831,7 @@ class Run:
     def wait_pods_settled(self, node: str, timeout: float, interval: float, namespace: str | None = None) -> WaitResult:
         ctx = self.ctx
         n = self.node(node)
-        start = time.monotonic()
+        start = reported = time.monotonic()
         while True:
             state: dict[str, Any] = {}
             settled = False
@@ -845,6 +850,10 @@ class Run:
             if settled:
                 self.r.event("engine", "pods.settled", n.name, {"pods": state["pods"]})
                 return WaitResult(True, time.monotonic() - start, state)
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                status = state.get("summary") or state.get("error")
+                self.log.line(progress_line(f"pods settled on {n.name}", reported - start, timeout, status))
             if time.monotonic() - start > timeout:
                 return WaitResult(False, time.monotonic() - start, state)
             e = ctx.sleep(interval)

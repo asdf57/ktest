@@ -48,5 +48,68 @@ class ExecSummary(unittest.TestCase):
         self.assertEqual(out["max_concurrent"], 3)
 
 
+class ProcsSummary(unittest.TestCase):
+
+    def test_maxima_last_and_peaks(self) -> None:
+        data = lines(
+            {
+                "t": 100.0,
+                "count": {
+                    "portmap": 2
+                },
+                "orphaned": {},
+                "oldest": {
+                    "portmap": 1.0
+                },
+                "by_parent": {}
+            },
+            {
+                "t": 103.0,
+                "count": {
+                    "portmap": 5,
+                    "iptables": 5
+                },
+                "orphaned": {
+                    "portmap": 1
+                },
+                "oldest": {
+                    "portmap": 4.0
+                },
+                "by_parent": {
+                    "iptables<-portmap": 5
+                }
+            },
+            {
+                "t": 107.0,
+                "count": {
+                    "portmap": 1
+                },
+                "orphaned": {},
+                "oldest": {
+                    "portmap": 8.0
+                },
+                "by_parent": {}
+            },
+        )
+        out = summarize("procs", data)
+        self.assertEqual(out["max_count"], {"portmap": 5, "iptables": 5})
+        self.assertEqual(out["max_orphaned"], {"portmap": 1})
+        self.assertEqual(out["oldest"], {"portmap": 8.0})
+        self.assertEqual(out["max_by_parent"], {"iptables<-portmap": 5})
+        self.assertEqual(out["last"], {"portmap": 1})
+        self.assertEqual(out["peaks"], [{
+            "t": 0.0,
+            "count": {
+                "portmap": 5,
+                "iptables": 5
+            }
+        }, {
+            "t": 5.0,
+            "count": {
+                "portmap": 1
+            }
+        }])
+
+
 if __name__ == "__main__":
     unittest.main()

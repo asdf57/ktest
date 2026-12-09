@@ -18,6 +18,8 @@ def summarize(sampler: str, data: bytes) -> dict[str, Any]:
         return _pressure(records)
     if sampler == "kube_proxy":
         return _kube_proxy(records)
+    if sampler == "procs":
+        return _procs(records)
     return {"records": len(records)}
 
 
@@ -235,3 +237,42 @@ def _kube_proxy(records: list[Record]) -> dict[str, Any]:
     out["restore_failures"] = _num(last, "restore_failures") - _num(first, "restore_failures")
     out["last"] = last
     return out
+
+
+PEAK_EVERY = 5.0  # seconds: the procs summary has the highest counts of each such span
+
+
+def _procs(records: list[Record]) -> dict[str, Any]:
+    """The highest process counts by program, overall and in each PEAK_EVERY seconds, so a pile-up and its
+    trend show without the raw series. "last" is the count in the last record (left at the end)."""
+    maxima: dict[str, dict[str, float]] = {"count": {}, "orphaned": {}, "oldest": {}, "by_parent": {}}
+    peaks: dict[int, dict[str, float]] = {}
+    first = _num(records[0], "t") if records else 0.0
+    for r in records:
+        for field, highest in maxima.items():
+            values = r.get(field)
+            if not isinstance(values, dict):
+                continue
+            for key, value in values.items():
+                if _is_num(value) and value > highest.get(key, 0):
+                    highest[key] = value
+        counts = r.get("count")
+        if isinstance(counts, dict):
+            span = peaks.setdefault(int((_num(r, "t") - first) // PEAK_EVERY), {})
+            for key, value in counts.items():
+                if _is_num(value) and value > span.get(key, 0):
+                    span[key] = value
+    last = records[-1].get("count") if records else None
+    return {
+        "records": len(records),
+        "window": _window(records),
+        "max_count": maxima["count"],
+        "max_orphaned": maxima["orphaned"],
+        "oldest": maxima["oldest"],
+        "max_by_parent": maxima["by_parent"],
+        "last": last if isinstance(last, dict) else {},
+        "peaks": [{
+            "t": n * PEAK_EVERY,
+            "count": counts
+        } for n, counts in sorted(peaks.items())],
+    }

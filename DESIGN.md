@@ -119,6 +119,7 @@ samplers on the node during the block:
 |---|---|
 | `xtables_lock` | holders and waiters of `/run/xtables.lock` from `/proc/locks`, each 100 ms |
 | `cni_exec` | each CNI plugin and iptables/nft process: start, end, argv. The source is the proc connector. If the kernel refuses the connector (as in kind), the source is `/proc`. |
+| `procs` | the number of the same processes as `cni_exec` (by program and by parent), the orphaned ones (parent 1) and the age of the oldest, each 100 ms. The summary has the peaks of each 5 s, so a pile-up and its trend show. |
 | `pressure` | PSI cpu/memory/io and load, each second |
 | `kube_proxy` | kube-proxy metrics (`:10249`), each 5 s |
 

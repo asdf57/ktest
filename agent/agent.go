@@ -47,6 +47,7 @@ var samplers = map[string]sampler{
 	"cni_exec":     sampleExec,
 	"pressure":     samplePressure,
 	"kube_proxy":   sampleKubeProxy,
+	"procs":        sampleProcs,
 }
 
 // Writer appends JSON lines to one file; every record gets "t" (seconds since

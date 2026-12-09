@@ -3,14 +3,17 @@ plain commands over SSH); the engine does the work, journals undo for every
 change, and cleans up on any exit, so scenarios never write cleanup code."""
 
 import abc
+import base64
 import builtins
 import concurrent.futures
 import contextlib
 import copy
 import dataclasses
+import hashlib
 import datetime
 import json
 import math
+import os
 import re
 import shlex
 import threading
@@ -85,6 +88,15 @@ class WaitTimeout(TimeoutError):
         super().__init__(
             f"{what} not reached after {result.elapsed:.0f}s; last state: {json.dumps(result.state)[:1000]}")
         self.result = result
+
+
+PROGRESS_EVERY = 60.0  # seconds between the "still waiting" lines of a wait
+STEP_DURATION_FROM = 10.0  # seconds: a step that takes this long logs its duration at the end
+
+
+def progress_line(what: str, elapsed: float, timeout: float, status: object = None) -> str:
+    line = f"still waiting: {what} ({elapsed:.0f}s of {timeout:.0f}s)"
+    return f"{line}: {status}" if status is not None else line
 
 
 class Handle:
@@ -458,6 +470,27 @@ class Node(Endpoint):
                 call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
             raise
         return call(engine().reboot_end, node=self.name)
+
+    def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
+        """Replace the file at `path` with `content` and restore the original at cleanup. The new file
+        is written next to it and renamed over it, so a running program is not changed ("Text file busy")
+        and no reader sees a partial file. The original stays as a hard link until the undo renames it
+        back. Refuses if a file is mounted over `path` or a copy from an earlier run is left."""
+        q = shlex.quote(path)
+        d, base = os.path.split(path)
+        new = shlex.quote(os.path.join(d, f".{base}.ktest-new"))
+        orig = shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
+        self.run(
+            f"if grep -q ' {path} ' /proc/self/mountinfo; then echo 'a file is mounted over {path}' >&2; exit 3; fi\n"
+            f"if [ -e {orig} ]; then echo '{orig} exists: an earlier run did not restore {path}' >&2; exit 3; fi")
+        sha = hashlib.sha256(content).hexdigest()
+        upload = self.run(
+            f"set -e\nbase64 -d > {new}\nchmod {mode} {new}\necho '{sha}  {new}' | sha256sum -c >/dev/null",
+            stdin=base64.b64encode(content).decode(),
+            timeout=300,
+            undo=f"rm -f {new}")
+        swap = self.run(f"set -e\nln {q} {orig}\nmv -f {new} {q}", undo=f"if [ -e {orig} ]; then mv -f {orig} {q}; fi")
+        return Handle(upload.handle.undo_ids + swap.handle.undo_ids)
 
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
@@ -866,6 +899,19 @@ class K8s:
              namespace=namespace,
              wait=seconds(wait))
 
+    def scale(self, kind: str, name: str, namespace: str, replicas: int, undo: int | None = None) -> Handle:
+        """Set the replicas of a Deployment, StatefulSet or ReplicaSet. `undo` is the count to set at
+        cleanup (None: no undo, for example for objects the run deletes anyway)."""
+        return self.patch("apps/v1",
+                          kind,
+                          name, {"spec": {
+                              "replicas": replicas
+                          }},
+                          undo=False if undo is None else {"spec": {
+                              "replicas": undo
+                          }},
+                          namespace=namespace)
+
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
         """What `kubectl rollout restart` does: stamp the pod template so the controller rolls every pod."""
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -1029,7 +1075,8 @@ class Wait:
               interval: Duration = 5,
               what: str = "condition",
               on_timeout: Literal["raise"] = "raise",
-              stopping: None = None) -> T:
+              stopping: None = None,
+              status: Callable[[], object] | None = None) -> T:
         ...
 
     @overload
@@ -1039,7 +1086,8 @@ class Wait:
               interval: Duration = 5,
               what: str = "condition",
               on_timeout: OnTimeout = "raise",
-              stopping: threading.Event | None = None) -> T | None:
+              stopping: threading.Event | None = None,
+              status: Callable[[], object] | None = None) -> T | None:
         ...
 
     def until(self,
@@ -1048,17 +1096,23 @@ class Wait:
               interval: Duration = 5,
               what: str = "condition",
               on_timeout: OnTimeout = "raise",
-              stopping: threading.Event | None = None) -> T | None:
+              stopping: threading.Event | None = None,
+              status: Callable[[], object] | None = None) -> T | None:
         """Poll fn() every `interval` until it returns a truthy value, and return that value. After
         `timeout`: raise WaitTimeout, or with on_timeout="return" return None. If `stopping` is set
-        first, return None."""
+        first, return None. Each PROGRESS_EVERY seconds the log shows that the wait continues, with
+        status() if given (for example "40 of 99 pods run")."""
         started = time.monotonic()
+        reported = started
         stop = stopping or threading.Event()
         while not stop.is_set():
             value = fn()
             if value:
                 return value
             elapsed = time.monotonic() - started
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                self._t.log(progress_line(what, elapsed, seconds(timeout), status() if status else None))
             if elapsed > seconds(timeout):
                 if on_timeout == "raise":
                     raise WaitTimeout(what, WaitResult(ok=False, elapsed=elapsed, state=None))
@@ -1168,7 +1222,7 @@ class Test:
         *samplers: str,
         max_duration: Duration = "6h",
     ) -> Generator[Observation]:
-        """Run node samplers (xtables_lock, cni_exec, pressure, kube_proxy) for
+        """Run node samplers (xtables_lock, cni_exec, procs, pressure, kube_proxy) for
         the block. A reboot of an observed node continues the observation in the
         new boot from before containerd/kubelet start; each boot is a segment."""
         if isinstance(nodes, list):
@@ -1191,4 +1245,7 @@ class Test:
         try:
             yield
         finally:
-            self._event("step.end", node=node, step=name, seconds=round(time.monotonic() - start, 3))
+            took = time.monotonic() - start
+            if took >= STEP_DURATION_FROM:
+                self.log(f"[{name}] took {took:.0f}s")
+            self._event("step.end", node=node, step=name, seconds=round(took, 3))
