@@ -152,20 +152,12 @@ class Setup:
     def preflight(self) -> None:
         """The node must be ready and quiet before the test, or a slow result would not show portmap."""
         t, node = self.t, self.node
-        t.preflight("the node is Ready",
-                    lambda: t.wait.node_ready(node, timeout=0, on_timeout="return"),
-                    timeout="5m",
-                    node=node)
-        t.preflight("each pod on the node runs",
-                    lambda: t.wait.pods_settled(node, timeout=0, on_timeout="return"),
-                    timeout="10m",
-                    node=node)
-        t.preflight("no portmap or iptables process waits on the node",
-                    lambda: not node.processes(r"^(portmap|ip6?tables)"),
-                    timeout="5m",
-                    interval=2,
-                    node=node,
-                    evidence=lambda: [p.comm for p in node.processes(r"^(portmap|ip6?tables)")])
+        t.wait.node_ready(node, timeout="5m")
+        t.wait.pods_settled(node, timeout="10m")
+        t.wait.until(lambda: not node.processes(r"^(portmap|ip6?tables)$"),
+                     timeout="5m",
+                     interval=2,
+                     what="no portmap or iptables process runs on the node")
 
     def install_portmap(self) -> None:
         """Put the portmap of the version in place. The undo puts the original back."""

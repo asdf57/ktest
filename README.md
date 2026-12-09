@@ -168,6 +168,7 @@ node.pods()                                 # the pods on this node
 node.k8s_object()                           # the Node object from the API
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
 node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; the undo restores the original
+node.replace_file("/etc/motd", b"hi\n", undo=False)           # the change stays
 node.cordon()                               # no new pods on the node; the undo uncordons it
 node.uncordon()
 sandboxes = node.run("crictl pods -o json").json().objs("items")
@@ -249,22 +250,6 @@ wait in a background task). Give
 `t.wait.until` a `status` function to add the current state to the line:
 `status=lambda: f"{len(left)} pods left"`. A step that takes 10 s or longer
 logs its duration when it ends.
-
-### Preflight
-
-A test can require conditions before it changes the system:
-
-```python
-t.preflight("each pod on the node runs", lambda: t.wait.pods_settled(node, timeout=0, on_timeout="return"),
-            timeout="10m", node=node)
-t.preflight("no iptables process waits", lambda: not node.processes(r"^ip6?tables$"), timeout="5m",
-            evidence=lambda: [p.comm for p in node.processes(r"^ip6?tables$")])
-```
-
-ktest polls a function until it returns a true value or the time ends. If the
-condition holds, ktest records a passed check `preflight: <name>`. If not, the
-run ends with an error, not a failure: the system was not ready, and the test
-did not run.
 
 ### Checks and metrics
 

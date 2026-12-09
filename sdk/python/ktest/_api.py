@@ -21,7 +21,7 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, cast, overload, override
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._engine import Cancelled, KtestError, call, engine
@@ -105,11 +105,6 @@ class Process:
     ppid: int
     age: float  # seconds since it started
     comm: str
-
-
-class PreflightFailed(Exception):
-    """A preflight condition does not hold: the system is not ready for the test, and the test does
-    not run. The run ends with an error, not a failed check."""
 
 
 class Handle:
@@ -484,24 +479,29 @@ class Node(Endpoint):
             raise
         return call(engine().reboot_end, node=self.name)
 
-    def replace_file(self, path: str, content: bytes, mode: str = "0644") -> Handle:
-        """Replace the file at `path` with `content` and restore the original at cleanup. The new file
-        is written next to it and renamed over it, so a running program is not changed ("Text file busy")
-        and no reader sees a partial file. The original stays as a hard link until the undo renames it
-        back. Refuses if a file is mounted over `path` or a copy from an earlier run is left."""
+    def replace_file(self, path: str, content: bytes, mode: str = "0644", undo: bool = True) -> Handle:
+        """Replace the file at `path` with `content`. The new file is written next to it and renamed over
+        it, so a running program is not changed ("Text file busy") and no reader sees a partial file.
+        With undo (the default), the original stays as a hard link and cleanup renames it back; ktest
+        refuses if a file is mounted over `path` or a copy from an earlier run is left. With
+        undo=False, the change stays."""
         q = shlex.quote(path)
         d, base = os.path.split(path)
         new = shlex.quote(os.path.join(d, f".{base}.ktest-new"))
         orig = shlex.quote(os.path.join(d, f".{base}.ktest-orig"))
-        self.run(
-            f"if grep -q ' {path} ' /proc/self/mountinfo; then echo 'a file is mounted over {path}' >&2; exit 3; fi\n"
-            f"if [ -e {orig} ]; then echo '{orig} exists: an earlier run did not restore {path}' >&2; exit 3; fi")
+        if undo:
+            self.run(f"if grep -q ' {path} ' /proc/self/mountinfo; then echo 'a file is mounted over {path}' >&2;"
+                     f" exit 3; fi\nif [ -e {orig} ]; then echo '{orig} exists: an earlier run did not restore"
+                     f" {path}' >&2; exit 3; fi")
         sha = hashlib.sha256(content).hexdigest()
         upload = self.run(
             f"set -e\nbase64 -d > {new}\nchmod {mode} {new}\necho '{sha}  {new}' | sha256sum -c >/dev/null",
             stdin=base64.b64encode(content).decode(),
             timeout=300,
-            undo=f"rm -f {new}")
+            undo=f"rm -f {new}" if undo else None)
+        if not undo:
+            self.run(f"mv -f {new} {q}")
+            return Handle([])
         swap = self.run(f"set -e\nln {q} {orig}\nmv -f {new} {q}", undo=f"if [ -e {orig} ]; then mv -f {orig} {q}; fi")
         return Handle(upload.handle.undo_ids + swap.handle.undo_ids)
 
@@ -1214,32 +1214,6 @@ class Test:
             evidence = _as_json(evidence)
         call(engine().check, name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
         return bool(ok)
-
-    def preflight(self,
-                  name: str,
-                  condition: "bool | Callable[[], object]",
-                  timeout: Duration = 0,
-                  interval: Duration = 5,
-                  node: "Node | str | None" = None,
-                  evidence: "Evidence | Callable[[], Evidence]" = None) -> None:
-        """A condition that must hold before the test changes the system. A callable is polled until it
-        returns a truthy value or `timeout` passes. `evidence` too can be a callable; it is read at the
-        end. If the condition holds, it is recorded as a passed check "preflight: <name>". If not, the
-        run ends with an error (the test does not run), not a failure: the system was not ready, the
-        thing under test did not fail."""
-        if callable(condition):
-            value = self.wait.until(condition,
-                                    timeout=timeout,
-                                    interval=interval,
-                                    what=f"preflight: {name}",
-                                    on_timeout="return")
-        else:
-            value = condition
-        seen = cast(Evidence, evidence() if callable(evidence) else evidence)
-        if not value:
-            details = f" ({json.dumps(_as_json(seen))[:500]})" if seen is not None else ""
-            raise PreflightFailed(f"preflight failed: {name}{details}; the test does not run")
-        self.check(f"preflight: {name}", True, node=node, evidence=seen)
 
     def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
         """Run sh -c cmd on this machine (see ktest.shell)."""

@@ -50,16 +50,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 1, run.output)
         self.assertEqual(run.checks(), {"one is two": "fail", "fine": "pass"})
 
-    def test_a_failed_preflight_is_an_error_and_the_test_does_not_run(self) -> None:
-        run = self.cluster.run(
-            body('t.preflight("the node is quiet", True)', 't.preflight("no queue", lambda: False, evidence={"n": 3})',
-                 't.check("not reached", False)'))
-        self.assertEqual(run.code, 2, run.output)
-        self.assertEqual(run.verdicts().str("status"), "error")
-        self.assertEqual(run.checks(), {"preflight: the node is quiet": "pass"})
-        self.assertIn('preflight failed: no queue ({"n": 3}); the test does not run', run.output)
-        self.assertNotIn("Traceback", run.output)
-
     def test_an_undo_that_fails_leaves_cleanup_incomplete(self) -> None:
         run = self.cluster.run(body('t.node("a").run("true", undo="exit 1")'))
         self.assertEqual(run.code, 3, run.output)

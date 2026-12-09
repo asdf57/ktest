@@ -7,7 +7,7 @@ import sys
 import traceback
 
 from . import _scenario, health
-from ._api import PreflightFailed, Test
+from ._api import Test
 from ._engine import Cancelled, call, engine
 from ._json import Json
 
@@ -56,9 +56,6 @@ def run(scenario: _scenario.Scenario) -> None:
             return
         scenario.fn(t, **info.obj("params"))
     except Cancelled:
-        return
-    except PreflightFailed as e:
-        call(engine().error, message=str(e))
         return
     except BaseException:  # pylint: disable=broad-exception-caught  # the run records every error
         _report(traceback.format_exc())
