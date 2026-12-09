@@ -24,9 +24,9 @@ with KtestClient(config(), yes="--yes" in sys.argv) as api:
 
     boot = node.reboot(via=reboot_method(), timeout="20m")
     print(f"{node.name}: boot ID after the reboot:  {boot.new_boot_id}")
-    print(f"  reboot started: {boot.raw.str('issued_at')}")
-    print(f"  node went down: {boot.raw.get('down_at') or 'not seen'}")  # null if ktest did not see it
-    print(f"  node came back: {boot.raw.str('up_at')}")
+    print(f"  reboot started: {boot.issued_at}")
+    print(f"  node went down: {boot.down_at or 'not seen'}")  # None if ktest did not see it
+    print(f"  node came back: {boot.up_at}")
 
     ready = api.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="10m")
     print(f"  node Ready in the API {ready.elapsed:.0f}s after it came back")

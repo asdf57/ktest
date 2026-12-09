@@ -63,8 +63,8 @@ def run(scenario: _scenario.Scenario) -> None:
         return
     finally:
         t.stop_background()
-    status = Json(call(engine().run_status))
-    if status.int("failed_checks", default=0) or status.int("errors", default=0):
+    failed_checks, errors = call(engine().run_status)
+    if failed_checks or errors:
         _after_failure(t)
 
 

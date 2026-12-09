@@ -10,9 +10,10 @@ from unittest import mock
 
 from _fake import SDKTestCase
 
+from ktest.engine.site import Node as SiteNode
 from ktest.ext.osb import Osb
 
-NODES = [{"name": "w1", "address": "10.0.0.1", "in_cluster": True}]
+NODES = [SiteNode("w1", "10.0.0.1", in_cluster=True)]
 
 
 class _OSB(http.server.BaseHTTPRequestHandler):

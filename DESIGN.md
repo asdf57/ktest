@@ -32,8 +32,10 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
 - **SDK** (`sdk/python/ktest/`): the API that tests import (`Test`, `Node`, `Pod`, `Json`,
   `KtestClient`). Each SDK call is a method call on the current run (`Run` in
   `engine/core.py`), through `call(engine().exec, node=..., cmd=...)` in `ktest/_engine.py`. The
-  method has typed parameters and returns plain dicts. There is no JSON layer between the SDK and
-  the engine. `Run.connect` sets the current run. If there is no current run, `engine()` raises an
+  method has typed parameters and a typed result (`Result`, `Boot`, `WaitResult`, or a plain
+  value). Durations are in seconds: the SDK converts "10m" before the call. Only data that is JSON
+  (Kubernetes objects, the inventory, sampler data) stays a dict. There is no JSON layer between
+  the SDK and the engine. `Run.connect` sets the current run. If there is no current run, `engine()` raises an
   error.
 - **Errors:** the engine raises `KtestError` or `GuardRefused`. `call` raises `Cancelled` if the
   run stops. Other exceptions from the engine become `KtestError`.

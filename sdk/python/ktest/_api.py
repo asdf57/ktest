@@ -20,12 +20,14 @@ from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
 
-from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_int, get_list, loads, plain
+from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
 from ._engine import Cancelled, KtestError, call, engine
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
+
+    from .engine.site import Node as SiteNode
 
 T = TypeVar("T")
 
@@ -103,17 +105,7 @@ class Result:
     stdout: str
     stderr: str
     duration: float
-    handle: Handle
-
-    @classmethod
-    def from_raw(cls, raw: Json) -> "Result":
-        return cls(
-            rc=raw.int("rc", default=0),
-            stdout=raw.str("stdout", default=""),
-            stderr=raw.str("stderr", default=""),
-            duration=raw.float("duration", default=0.0),
-            handle=Handle([raw.int("undo_id", default=0)]),
-        )
+    handle: Handle = dataclasses.field(default_factory=lambda: Handle([]))
 
     @property
     def ok(self) -> bool:
@@ -135,17 +127,15 @@ class Result:
 
 @dataclass
 class Boot:
-    """A completed reboot: the boot ID changed (the engine guarantees it)."""
+    """A completed reboot: the boot ID changed (the engine makes sure of it). The times are UTC
+    (RFC 3339)."""
 
-    raw: Json
-    node: str | None
-    old_boot_id: str | None
-    new_boot_id: str | None
-
-    @classmethod
-    def from_raw(cls, raw: Json) -> "Boot":
-        return cls(raw, raw.str("node", default=None), raw.str("old_boot_id", default=None),
-                   raw.str("new_boot_id", default=None))
+    node: str
+    old_boot_id: str
+    new_boot_id: str
+    issued_at: str  # the reboot method returned
+    down_at: str | None  # ktest saw the node go down (None: it did not see it)
+    up_at: str  # the node answered with the new boot ID
 
 
 @dataclass
@@ -330,15 +320,13 @@ class Pod(Endpoint):
         """Run a command in the pod's network namespace, on its node. check=True raises CommandFailed unless
         it exits 0; undo=<cmd> runs in the namespace at cleanup."""
         undo_cmd = pod_netns_command(self.uid, undo) if undo is not None else None
-        raw = Json(
-            call(engine().exec,
-                 node=self.host,
-                 cmd=pod_netns_command(self.uid, cmd),
-                 sudo=sudo,
-                 timeout=timeout,
-                 stdin=stdin,
-                 undo_cmd=undo_cmd))
-        res = Result.from_raw(raw)
+        res = call(engine().exec,
+                   node=self.host,
+                   cmd=pod_netns_command(self.uid, cmd),
+                   sudo=sudo,
+                   timeout=seconds(timeout),
+                   stdin=stdin,
+                   undo_cmd=undo_cmd)
         if check and not res.ok:
             raise CommandFailed(self.label, cmd, res)
         return res
@@ -352,8 +340,7 @@ class Pod(Endpoint):
 def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
     """Run sh -c cmd on this machine, in the site file's directory. The output also goes to the run
     log. check=True raises CommandFailed if the exit code is not 0."""
-    res = Result.from_raw(
-        Json(call(engine().local_exec, cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True)))
+    res = call(engine().local_exec, cmd=cmd, timeout=seconds(timeout), env=dict(env) if env else None, stream=True)
     if check and not res.ok:
         raise CommandFailed("local", cmd, res)
     return res
@@ -385,11 +372,11 @@ class Ssh(RebootMethod):
 class Node(Endpoint):
     """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
 
-    def __init__(self, raw: Json, inventory: Callable[[], Json], test: "Test") -> None:
-        self.name: str = raw.str("name")
-        self.address: str = raw.str("address")
-        self.user: str | None = raw.str("user", default=None)
-        self.in_cluster: bool = raw.bool("in_cluster")
+    def __init__(self, spec: "SiteNode", inventory: Callable[[], Json], test: "Test") -> None:
+        self.name: str = spec.name
+        self.address: str = spec.address
+        self.user: str | None = spec.user or None
+        self.in_cluster: bool = spec.in_cluster
         self._inventory = inventory
         self._test = test
 
@@ -434,14 +421,19 @@ class Node(Endpoint):
             undo: str | None = None) -> Result:
         """Run a command on the node over SSH. check=True raises CommandFailed unless it exits 0 (check=False
         to look at .rc yourself). undo=<cmd> is journalled before the command runs and runs at cleanup."""
-        res = Result.from_raw(
-            Json(call(engine().exec, node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo_cmd=undo)))
+        res = call(engine().exec,
+                   node=self.name,
+                   cmd=cmd,
+                   sudo=sudo,
+                   timeout=seconds(timeout),
+                   stdin=stdin,
+                   undo_cmd=undo)
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
 
     def boot_id(self) -> str:
-        return Json(call(engine().boot_id, node=self.name)).str("boot_id")
+        return call(engine().boot_id, node=self.name)
 
     def reachable(self, timeout: Duration = 30) -> bool:
         """Whether the node answers over SSH now (False while it is down or rebooting)."""
@@ -458,14 +450,14 @@ class Node(Endpoint):
         Returns when the node answers with a new boot ID. Raises an exception if it does not.
         Running observations continue in the new boot, from before containerd and kubelet start."""
         method = via or Ssh()
-        call(engine().reboot_begin, node=self.name, timeout=timeout, via=method.name)
+        call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
         try:
             method.start(self)
         except BaseException as e:
             with contextlib.suppress(KtestError):  # the engine records the failed reboot; e is the cause
                 call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
             raise
-        return Boot.from_raw(Json(call(engine().reboot_end, node=self.name)))
+        return call(engine().reboot_end, node=self.name)
 
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
@@ -713,7 +705,7 @@ class Nodes:
 
     def _load(self) -> list[Node]:
         if self._nodes is None:
-            self._nodes = [Node(Json(get_dict(raw)), self._inventory, self._test) for raw in call(engine().node_list)]
+            self._nodes = [Node(spec, self._inventory, self._test) for spec in call(engine().node_list)]
         return self._nodes
 
     def _inventory(self) -> Json:
@@ -767,12 +759,11 @@ class K8s:
             text = manifest
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
-        raw = Json(call(engine().k8s_apply, manifest=text, with_undo=undo))
-        return Handle([get_int(i) for i in raw.list("undo_ids", default=[])])
+        return Handle(call(engine().k8s_apply, manifest=text, with_undo=undo))
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
-        found = Json(call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace))
-        return found.obj("object") if found.get("object") is not None else None
+        found = call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace)
+        return Json(found) if found is not None else None
 
     def list(
         self,
@@ -783,15 +774,14 @@ class K8s:
         label_selector: str | None = None,
         field_selector: str | None = None,
     ) -> builtins.list[Json]:
-        raw = Json(
-            call(engine().k8s_list,
-                 api_version=api_version,
-                 kind=kind,
-                 namespace=namespace,
-                 all_namespaces=all_namespaces,
-                 label_selector=label_selector,
-                 field_selector=field_selector))
-        return raw.objs("items")
+        items = call(engine().k8s_list,
+                     api_version=api_version,
+                     kind=kind,
+                     namespace=namespace,
+                     all_namespaces=all_namespaces,
+                     label_selector=label_selector,
+                     field_selector=field_selector)
+        return [Json(get_dict(i)) for i in items]
 
     def pods(self,
              namespace: str | None = None,
@@ -826,19 +816,23 @@ class K8s:
         """Patch an object. `undo` is the patch (same type) that reverts it, applied at cleanup; undo=False
         keeps the change on purpose (there is no automatic undo for a patch)."""
         undo_patch = None if undo is False else undo
-        raw = Json(
-            call(engine().k8s_patch,
-                 api_version=api_version,
-                 kind=kind,
-                 name=name,
-                 namespace=namespace,
-                 type=type,
-                 patch=plain(patch),
-                 undo_patch=None if undo_patch is None else plain(undo_patch)))
-        return Handle([raw.int("undo_id", default=0)])
+        undo_id = call(engine().k8s_patch,
+                       api_version=api_version,
+                       kind=kind,
+                       name=name,
+                       namespace=namespace,
+                       type=type,
+                       patch=plain(patch),
+                       undo_patch=None if undo_patch is None else plain(undo_patch))
+        return Handle([undo_id])
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
-        call(engine().k8s_delete, api_version=api_version, kind=kind, name=name, namespace=namespace, wait=wait)
+        call(engine().k8s_delete,
+             api_version=api_version,
+             kind=kind,
+             name=name,
+             namespace=namespace,
+             wait=seconds(wait))
 
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
         """What `kubectl rollout restart` does: stamp the pod template so the controller rolls every pod."""
@@ -867,16 +861,15 @@ class Ansible:
         """Run an Ansible play (path relative to the site's ansible.project_dir).
         With undo_vars and/or undo_play, the undo play is journalled first and
         runs at cleanup, e.g. vars={"mode": "install"}, undo_vars={"mode": "uninstall"}."""
-        raw = Json(
-            call(engine().play,
-                 play=play,
-                 limit=_optional_name(limit),
-                 vars=_plain_map(vars),
-                 undo_vars=_plain_map(undo_vars),
-                 undo_play=undo_play,
-                 undo_limit=undo_limit,
-                 env=dict(env) if env else None))
-        return Handle([raw.int("undo_id", default=0)])
+        undo_id = call(engine().play,
+                       play=play,
+                       limit=_optional_name(limit),
+                       vars=_plain_map(vars),
+                       undo_vars=_plain_map(undo_vars),
+                       undo_play=undo_play,
+                       undo_limit=undo_limit,
+                       env=dict(env) if env else None)
+        return Handle([undo_id])
 
 
 @dataclass
@@ -906,7 +899,7 @@ class Observation:
         if self.stopped:
             return
         self.stopped = True
-        nodes = Json(call(engine().observe_stop, observation_id=self.id)).obj("nodes")
+        nodes = Json(call(engine().observe_stop, observation_id=self.id))
         for node in nodes:
             self.segments[node] = [
                 Segment(
@@ -936,9 +929,8 @@ class Wait:
     def __init__(self, test: "Test") -> None:
         self._t = test
 
-    def _finish(self, what: str, raw: Json, on_timeout: OnTimeout, record: str | None,
+    def _finish(self, what: str, result: WaitResult, on_timeout: OnTimeout, record: str | None,
                 node: "Node | str | None") -> WaitResult:
-        result = WaitResult(ok=raw.bool("ok"), elapsed=raw.float("elapsed"), state=raw.get("state"))
         if record:
             self._t.check(record, result.ok, node=node, evidence={"elapsed": result.elapsed, "state": result.state})
         if not result.ok and on_timeout == "raise":
@@ -953,8 +945,8 @@ class Wait:
                    record: str | None = None) -> WaitResult:
         """Node Ready in the API (and reporting boot_id, if given). on_timeout="return" gives a falsy
         WaitResult instead of raising; record=<name> records the outcome as a check."""
-        raw = Json(call(engine().wait_node_ready, node=_name(node), boot_id=boot_id, timeout=timeout))
-        return self._finish(f"{_name(node)} Ready", raw, on_timeout, record, node)
+        result = call(engine().wait_node_ready, node=_name(node), boot_id=boot_id, timeout=seconds(timeout))
+        return self._finish(f"{_name(node)} Ready", result, on_timeout, record, node)
 
     def pods_settled(
         self,
@@ -968,9 +960,12 @@ class Wait:
         """Every pod on the node Running+Ready or finished, none Terminating.
         on_timeout="return" gives a falsy WaitResult instead of raising; record=<name>
         records the outcome as a check."""
-        raw = Json(
-            call(engine().wait_pods_settled, node=_name(node), namespace=namespace, timeout=timeout, interval=interval))
-        return self._finish(f"pods settled on {_name(node)}", raw, on_timeout, record, node)
+        result = call(engine().wait_pods_settled,
+                      node=_name(node),
+                      namespace=namespace,
+                      timeout=seconds(timeout),
+                      interval=seconds(interval))
+        return self._finish(f"pods settled on {_name(node)}", result, on_timeout, record, node)
 
     def new_boot(self,
                  node: "Node | str",
@@ -1121,7 +1116,7 @@ class Test:
         """Save text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run dir."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
-        return Json(call(engine().write_artifact, name=name, content=text)).str("path")
+        return call(engine().write_artifact, name=name, content=text)
 
     def background(self, name: str, fn: Callable[[threading.Event], object]) -> Background:
         """Run fn(stopping) in a thread named `name`; `stopping` is set when the scenario ends (or on
@@ -1148,8 +1143,8 @@ class Test:
             names = [_name(n) for n in nodes]
         else:
             names = [_name(nodes)]
-        raw = Json(call(engine().observe_start, nodes=list(names), samplers=list(samplers), max_duration=max_duration))
-        obs = Observation(raw.int("id"), list(samplers))
+        obs_id = call(engine().observe_start, nodes=names, samplers=list(samplers), max_duration=seconds(max_duration))
+        obs = Observation(obs_id, list(samplers))
         try:
             yield obs
         finally:

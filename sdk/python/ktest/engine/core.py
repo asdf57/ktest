@@ -29,7 +29,7 @@ import click
 from . import journal as undo
 from .. import _engine, runner
 from .._scenario import Scenario, _Missing
-from .._api import seconds
+from .._api import Boot, Handle, Result, WaitResult, seconds
 from .._engine import Cancelled, GuardRefused, KtestError
 from .ansible import AnsibleError, Runner
 from .journal import Journal, UndoAction
@@ -287,19 +287,6 @@ class Options:
     out: TextIO = sys.stdout
 
 
-def duration_or(v: Any, fallback: float) -> float:
-    """A duration param (a number of seconds or "90s", "5m", "1h30m") in seconds, or the fallback
-    when it was not given."""
-    if v is None:
-        return fallback
-    try:
-        if isinstance(v, bool) or not isinstance(v, (str, int, float)):
-            raise ValueError
-        return seconds(v)
-    except ValueError:
-        raise KtestError(f"not a duration: {v!r}") from None
-
-
 def _new_run_dir(results: str, run_id: str) -> str:
     """Make results/<run_id>, and point results/latest to it."""
     directory = os.path.join(results, run_id)
@@ -544,20 +531,14 @@ class Run:
     def event(self, name: str, node: str | None = None, attrs: dict[str, Any] | None = None) -> None:
         self.r.event("scenario", name, (node or ""), attrs)
 
-    def check(self,
-              name: str,
-              ok: bool,
-              severity: str = "fail",
-              node: str | None = None,
-              evidence: Any = None) -> dict[str, Any]:
+    def check(self, name: str, ok: bool, severity: str = "fail", node: str | None = None, evidence: Any = None) -> None:
         severity = severity or "fail"
         if severity not in ("fail", "warn"):
             raise KtestError("severity must be fail or warn")
         verdict = self.r.check(name, ok, severity, (node or ""), evidence)
         self.log.line(f"check {verdict}: {name}")
-        return {"verdict": verdict}
 
-    def write_artifact(self, name: str, content: str) -> dict[str, Any]:
+    def write_artifact(self, name: str, content: str) -> str:
         if not is_local(name):
             raise KtestError("artifact name must be a relative path inside the run dir")
         path = os.path.join(self.dir, "artifacts", os.path.normpath(name))
@@ -567,7 +548,7 @@ class Run:
                 f.write(content)
         except OSError as e:
             raise KtestError(f"writing {path}: {e.strerror or e}") from None
-        return {"path": path}
+        return path
 
     def register_collector(self, node: str, name: str, cmd: str, sudo: bool = True) -> None:
         self.node(node)
@@ -576,8 +557,8 @@ class Run:
         with self._lock:
             self.collectors.append(Collector(name, node, cmd, sudo))
 
-    def node_list(self) -> list[dict[str, Any]]:
-        return [n.to_json() for n in self.nodes]
+    def node_list(self) -> list[Node]:
+        return list(self.nodes)
 
     def inventory(self) -> Any:
         """The node groups and vars from the Ansible inventory of the site, read on first use."""
@@ -596,21 +577,19 @@ class Run:
              node: str,
              cmd: str,
              sudo: bool = True,
-             timeout: Any = None,
+             timeout: float = 60,
              stdin: str | None = None,
-             undo_cmd: str | None = None) -> dict[str, Any]:
+             undo_cmd: str | None = None) -> Result:
         """Run cmd on the node. With undo_cmd, the undo is in the journal before cmd runs."""
         n = self.node(node)
         undo_id = 0
         if undo_cmd:
             undo_id = self.j.push(f"exec on {n.name}: {truncate(undo_cmd, 200)}", undo.exec_(n.name, undo_cmd, sudo))
-        res = self.ssh.run(self.ctx.with_timeout(duration_or(timeout, 60)), n, cmd, sudo, stdin or "")
-        return {"rc": res.rc, "stdout": res.stdout, "stderr": res.stderr, "duration": res.duration, "undo_id": undo_id}
+        res = self.ssh.run(self.ctx.with_timeout(timeout), n, cmd, sudo, stdin or "")
+        return Result(res.rc, res.stdout, res.stderr, res.duration, Handle([undo_id]))
 
-    def boot_id(self, node: str) -> dict[str, Any]:
-        ctx = self.ctx
-        n = self.node(node)
-        return {"boot_id": self.ssh.boot_id(ctx.with_timeout(30), n)}
+    def boot_id(self, node: str) -> str:
+        return self.ssh.boot_id(self.ctx.with_timeout(30), self.node(node))
 
     def confirm(self, node: str) -> None:
         """Ask on the terminal before a reboot (confirm_reboot), unless --yes."""
@@ -644,11 +623,11 @@ class Run:
                     f"reboot of {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
             self.disrupted[n.name] = True
 
-    def reboot_begin(self, node: str, via: str, timeout: Any = None) -> dict[str, Any]:
+    def reboot_begin(self, node: str, via: str, timeout: float) -> None:
         """Step 1 of node.reboot(): check the guards, read the boot ID, prepare the observations.
         Step 2, the start of the reboot, is the reboot method in the test."""
         n = self.node(node)
-        seconds_left = duration_or(timeout, 15 * 60)
+        seconds_left = timeout
         self.confirm(n.name)
         self.disrupt(n)
         try:
@@ -661,9 +640,8 @@ class Run:
         pending.paused = self.before_reboot(self.ctx, n)
         with self._lock:
             self.pending_reboots[n.name] = pending
-        return {"old_boot_id": old}
 
-    def reboot_end(self, node: str, error: str = "") -> dict[str, Any]:
+    def reboot_end(self, node: str, error: str = "") -> Boot:
         """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not
         start: observations continue in this boot."""
         ctx = self.ctx
@@ -678,7 +656,7 @@ class Run:
             raise KtestError(f"reboot of {n.name} via {pending.via}: {error}")
         return self.await_reboot(ctx, n, pending)
 
-    def await_reboot(self, ctx: Context, n: Node, pending: PendingReboot) -> Any:
+    def await_reboot(self, ctx: Context, n: Node, pending: PendingReboot) -> Boot:
         """Succeeds only when the node answers with a different boot ID."""
         issued = timestamp()
         self.r.event("engine", "reboot.issued", n.name, None)
@@ -708,24 +686,17 @@ class Run:
                 self.log.line(f"{n.name} is back with boot_id {bid},"
                               f" {time.time() - pending.requested:.0f}s after the reboot was requested")
                 self.after_reboot(ctx, n, pending.paused)
-                return {
-                    "node": n.name,
-                    "old_boot_id": pending.old,
-                    "new_boot_id": bid,
-                    "issued_at": issued,
-                    "down_at": down,
-                    "up_at": up
-                }
+                return Boot(n.name, pending.old, bid, issued, down, up)
 
     # --- cluster ---
 
-    def k8s_apply(self, manifest: str, with_undo: bool = True) -> dict[str, Any]:
+    def k8s_apply(self, manifest: str, with_undo: bool = True) -> list[int]:
+        """Apply the objects in the manifest. Return the undo IDs."""
         ctx = self.ctx
         try:
             objs = decode(manifest)
         except KubeError as e:
             raise KtestError(str(e)) from None
-        refs: list[dict[str, Any]] = []
         undo_ids: list[int] = []
         for obj in objs:
             ref = self.kube.ref_of(ctx, obj)
@@ -738,12 +709,10 @@ class Run:
             if with_undo:
                 undo_ids.append(self.j.push(f"delete {ref}", undo.k8s_delete(ref.to_json())))
             self.kube.apply(ctx, obj, self.label if with_undo else "")
-            refs.append(ref.to_json())
-        return {"refs": refs, "undo_ids": undo_ids}
+        return undo_ids
 
-    def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any]:
-        ctx = self.ctx
-        return {"object": self.kube.get(ctx, Ref(api_version, kind, name, namespace or ""))}
+    def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any] | None:
+        return self.kube.get(self.ctx, Ref(api_version, kind, name, namespace or ""))
 
     def k8s_list(self,
                  api_version: str,
@@ -751,15 +720,10 @@ class Run:
                  namespace: str | None = None,
                  all_namespaces: bool = False,
                  label_selector: str | None = None,
-                 field_selector: str | None = None) -> dict[str, Any]:
-        ctx = self.ctx
-        return {
-            "items":
-            self.kube.list(
-                ctx,
-                ListOptions(api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector
-                            or ""))
-        }
+                 field_selector: str | None = None) -> list[dict[str, Any]]:
+        opts = ListOptions(api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector
+                           or "")
+        return self.kube.list(self.ctx, opts)
 
     def k8s_patch(self,
                   api_version: str,
@@ -768,7 +732,8 @@ class Run:
                   patch: Any,
                   namespace: str | None = None,
                   type: str = "merge",
-                  undo_patch: Any = None) -> dict[str, Any]:
+                  undo_patch: Any = None) -> int:
+        """Patch the object. Return the undo ID (0: no undo)."""
         ctx = self.ctx
         ref = Ref(api_version, kind, name, namespace or "")
         self.r.event("engine", "k8s.patch", "", {"ref": str(ref), "patch": patch})
@@ -776,13 +741,13 @@ class Run:
         if undo_patch is not None:
             undo_id = self.j.push(f"patch {ref} back", undo.k8s_patch(ref.to_json(), type, undo_patch))
         self.kube.patch(ctx, ref, type, patch)
-        return {"undo_id": undo_id}
+        return undo_id
 
-    def k8s_delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Any = 0) -> None:
+    def k8s_delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: float = 0) -> None:
         ctx = self.ctx
         ref = Ref(api_version, kind, name, namespace or "")
         self.r.event("engine", "k8s.delete", "", {"ref": str(ref)})
-        self.kube.delete(ctx, ref, duration_or(wait, 0))
+        self.kube.delete(ctx, ref, wait)
 
     def play(self,
              play: str,
@@ -791,7 +756,8 @@ class Run:
              undo_play: str | None = None,
              undo_limit: str | None = None,
              undo_vars: dict[str, Any] | None = None,
-             env: dict[str, str] | None = None) -> dict[str, Any]:
+             env: dict[str, str] | None = None) -> int:
+        """Run the play. Return the undo ID (0: no undo)."""
         ctx = self.ctx
         self.ansible.available()
         path = self.ansible.resolve(play)
@@ -805,7 +771,7 @@ class Run:
             undo_id = self.j.push(f"play {back} limit={back_limit} vars={json.dumps(undo_vars)}",
                                   undo.ansible(back, back_limit, undo_vars, env))
         self.ansible.play(ctx, play, limit or "", vars, env)
-        return {"undo_id": undo_id}
+        return undo_id
 
     def undo_run(self, undo_id: int) -> None:
         ctx = self.ctx
@@ -833,10 +799,9 @@ class Run:
 
     # --- waits ---
 
-    def wait_node_ready(self, node: str, boot_id: str | None = None, timeout: Any = None) -> dict[str, Any]:
+    def wait_node_ready(self, node: str, timeout: float, boot_id: str | None = None) -> WaitResult:
         ctx = self.ctx
         n = self.node(node)
-        timeout = duration_or(timeout, 600)
         start = time.monotonic()
         last: Any = None
         while True:
@@ -850,22 +815,16 @@ class Run:
                     with self._lock:
                         self.disrupted.pop(n.name, None)
                     self.r.event("engine", "node.ready", n.name, {"boot_id": st.boot_id})
-                    return {"ok": True, "elapsed": time.monotonic() - start, "state": last}
+                    return WaitResult(True, time.monotonic() - start, last)
             if time.monotonic() - start > timeout:
-                return {"ok": False, "elapsed": time.monotonic() - start, "state": last}
+                return WaitResult(False, time.monotonic() - start, last)
             e = ctx.sleep(2)
             if e is not None:
                 raise KtestError(str(e))
 
-    def wait_pods_settled(self,
-                          node: str,
-                          namespace: str | None = None,
-                          timeout: Any = None,
-                          interval: Any = None) -> dict[str, Any]:
+    def wait_pods_settled(self, node: str, timeout: float, interval: float, namespace: str | None = None) -> WaitResult:
         ctx = self.ctx
         n = self.node(node)
-        timeout = duration_or(timeout, 600)
-        interval = duration_or(interval, 5)
         start = time.monotonic()
         while True:
             state: dict[str, Any] = {}
@@ -884,9 +843,9 @@ class Run:
                 state["pods"] = len(states)
             if settled:
                 self.r.event("engine", "pods.settled", n.name, {"pods": state["pods"]})
-                return {"ok": True, "elapsed": time.monotonic() - start, "state": state}
+                return WaitResult(True, time.monotonic() - start, state)
             if time.monotonic() - start > timeout:
-                return {"ok": False, "elapsed": time.monotonic() - start, "state": state}
+                return WaitResult(False, time.monotonic() - start, state)
             e = ctx.sleep(interval)
             if e is not None:
                 raise KtestError(str(e))
@@ -900,24 +859,19 @@ class Run:
 
     def local_exec(self,
                    cmd: str,
-                   timeout: Any = None,
+                   timeout: float = 60,
                    env: dict[str, str] | None = None,
-                   stream: bool = False) -> dict[str, Any]:
+                   stream: bool = False) -> Result:
         """sh -c cmd on this machine, in the site file's directory. With stream, each output line
         also goes to the run log."""
         ctx = self.ctx
-        timeout = duration_or(timeout, 60)
         self.r.event("engine", "local.exec", "", {"cmd": truncate(cmd, 300)})
         environ = dict(os.environ)
         environ.update(env or {})
         on_line = self.log.prefixed("local| ") if stream else None
         done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ, on_line=on_line)
-        return {
-            "rc": done.rc if done.rc >= 0 else -1,
-            "stdout": done.stdout.decode(errors="replace"),
-            "stderr": done.stderr.decode(errors="replace"),
-            "duration": done.duration
-        }
+        return Result(done.rc if done.rc >= 0 else -1, done.stdout.decode(errors="replace"),
+                      done.stderr.decode(errors="replace"), done.duration)
 
     def health_report(self, phase: str, findings: list[dict[str, Any]]) -> None:
         """Record the health findings of a phase. Empty texts are left out."""
@@ -932,13 +886,14 @@ class Run:
         if not already:
             self.collect(ctx)
 
-    def run_status(self) -> dict[str, Any]:
-        failed, errors = self.r.counts()
-        return {"failed_checks": failed, "errors": errors}
+    def run_status(self) -> tuple[int, int]:
+        """The number of failed checks and of errors."""
+        return self.r.counts()
 
     # --- observations ---
 
-    def observe_start(self, nodes: list[str], samplers: list[str], max_duration: Any = None) -> dict[str, Any]:
+    def observe_start(self, nodes: list[str], samplers: list[str], max_duration: float) -> int:
+        """Start the samplers on the nodes. Return the observation ID."""
         ctx = self.ctx
         samplers = list(samplers or [])
         nodes = list(nodes or [])
@@ -947,7 +902,7 @@ class Run:
                 raise KtestError(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
         if not samplers or not nodes:
             raise KtestError("observe needs nodes and samplers")
-        max_age = duration_or(max_duration, 6 * 3600)
+        max_age = max_duration
         with self._lock:
             obs = Observation(len(self.observations) + 1, nodes, samplers, max_age)
             self.observations.append(obs)
@@ -958,9 +913,10 @@ class Run:
             except Exception as e:
                 raise KtestError(f"observe on {name}: {e}") from None
         self.r.event("engine", "observe.start", "", {"id": obs.id, "samplers": samplers, "nodes": nodes})
-        return {"id": obs.id}
+        return obs.id
 
     def observe_stop(self, observation_id: int) -> dict[str, Any]:
+        """Stop an observation. Return the segments of each node."""
         ctx = self.ctx
         with self._lock:
             obs = self.observations[observation_id - 1] if 1 <= observation_id <= len(self.observations) else None
@@ -968,7 +924,7 @@ class Run:
             raise KtestError(f"no observation {observation_id}")
         self.stop_observation(ctx, obs)
         self.r.event("engine", "observe.stop", "", {"id": obs.id})
-        return {"nodes": copy.deepcopy(obs.results)}
+        return copy.deepcopy(obs.results)
 
     def stop_observation(self, ctx: Context, obs: Observation) -> None:
         for name in obs.nodes:
