@@ -12,7 +12,7 @@ from ktest import Json, KtestClient
 
 with KtestClient(config()) as api:
     namespace = "ktest-demo-" + api.run_id[-4:]
-    api.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+    api.k8s.namespace(namespace)
     api.k8s.apply({
         "apiVersion": "v1",
         "kind": "Pod",

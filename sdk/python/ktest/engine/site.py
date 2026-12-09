@@ -83,7 +83,6 @@ class Site:
     confirm_reboot: bool = True  # ask on the terminal before a reboot unless --yes
     ansible: AnsibleCfg = field(default_factory=AnsibleCfg)
     results: Results = field(default_factory=Results)
-    vars: dict[str, Any] = field(default_factory=dict)
     health: list[str] = field(default_factory=list)
     path: str = field(default="", init=False)  # the file itself, not a key in it
 

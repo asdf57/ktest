@@ -7,7 +7,7 @@ script_dir). After a reboot, the script holds back kube-proxy (with the cgroup f
 /run/flannel/subnet.env. Thus the iptables commands of Flannel do not wait behind the other
 commands on the global xtables lock. cases.py has the cases; trial.py runs one case.
 
-The lab paths come from `vars.flannel` in the site file. conditions.Lab has the defaults.
+conditions.Lab has the lab node and the lab paths.
 """
 
 from .cases import CASES, Case

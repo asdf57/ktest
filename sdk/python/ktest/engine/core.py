@@ -516,7 +516,6 @@ class Run:
         return copy.deepcopy({
             "run_id": self.id,
             "run_label": self.label,
-            "vars": self.site.vars,
             "health": self.site.health,
             "run_dir": self.dir,
             "scenario": self.name,

@@ -8,7 +8,7 @@ PAUSE = "registry.k8s.io/pause:3.10"
 @scenario
 def daemonset(t: Test) -> None:
     namespace = "ktest-ds-" + t.run_id[-4:]
-    t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+    t.k8s.namespace(namespace)
 
     with t.step("start a DaemonSet"):
         t.k8s.apply({

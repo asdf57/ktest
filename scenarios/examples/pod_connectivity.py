@@ -44,7 +44,7 @@ def pod_connectivity(t: Test, mtu: int) -> None:
     namespace = "ktest-net-" + t.run_id[-4:]
 
     with t.step("start one pod on each node"):
-        t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+        t.k8s.namespace(namespace)
         for node in nodes:
             t.k8s.apply(pause_pod(namespace, f"pod-{node.name}", node.name))
         t.wait.until(lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes),

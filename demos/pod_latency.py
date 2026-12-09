@@ -40,7 +40,7 @@ def ping(source: Pod, destination: Pod) -> float:
 
 with KtestClient(config()) as api:
     namespace = "ktest-demo-" + api.run_id[-4:]
-    api.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+    api.k8s.namespace(namespace)
     for name in ("a", "b"):
         api.k8s.apply(pause_pod(namespace, name, NODE))
     api.wait.until(lambda: len(api.k8s.running_pods(namespace)) == 2, timeout="3m", what="both pods running")

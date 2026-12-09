@@ -19,7 +19,7 @@ import shlex
 import threading
 import time
 import traceback
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence, Sized
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
 
@@ -893,6 +893,48 @@ class K8s:
         """The pods() that run: phase Running, each container ready, and not being deleted."""
         return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
+    def namespace(self, name: str, labels: Mapping[str, str] | None = None, undo: bool = True) -> str:
+        """Create the namespace `name` and return the name. At cleanup, ktest deletes the namespace and
+        all objects in it (undo=False: the namespace stays)."""
+        metadata: dict[str, JSONInput] = {"name": name}
+        if labels:
+            metadata["labels"] = dict(labels)
+        self.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": metadata}, undo=undo)
+        return name
+
+    def label(self,
+              api_version: str,
+              kind: str,
+              name: str,
+              labels: Mapping[str, str | None],
+              namespace: str | None = None,
+              undo: bool = True) -> Handle:
+        """Set labels on an object. None removes a label. At cleanup, ktest sets the old values again
+        (undo=False: the change stays). For example: t.k8s.label("v1", "Node", "beelink", {"lab/flannel": None})."""
+        return self._metadata("labels", api_version, kind, name, labels, namespace, undo)
+
+    def annotate(self,
+                 api_version: str,
+                 kind: str,
+                 name: str,
+                 annotations: Mapping[str, str | None],
+                 namespace: str | None = None,
+                 undo: bool = True) -> Handle:
+        """Set annotations on an object, as label() sets labels."""
+        return self._metadata("annotations", api_version, kind, name, annotations, namespace, undo)
+
+    def _metadata(self, part: str, api_version: str, kind: str, name: str, values: Mapping[str, str | None],
+                  namespace: str | None, undo: bool) -> Handle:
+        patch: JSONInput = {"metadata": {part: dict(values)}}
+        if not undo:
+            return self.patch(api_version, kind, name, patch, undo=False, namespace=namespace)
+        current = self.get(api_version, kind, name, namespace=namespace)
+        if current is None:
+            raise KtestError(f"{kind} {name} does not exist")
+        old = current.obj("metadata", part) if current.has("metadata", part) else Json({})
+        restore: JSONInput = {"metadata": {part: {k: old.str(k) if old.has(k) else None for k in values}}}
+        return self.patch(api_version, kind, name, patch, undo=restore, namespace=namespace)
+
     def patch(self,
               api_version: str,
               kind: str,
@@ -1179,7 +1221,6 @@ class Test:
         self.run_label: str = info.str("run_label")  # value of the ktest.io/run label on objects this run created
         self.run_dir: str = info.str("run_dir")
         self.params: Json = info.obj("params")
-        self.vars: Json = info.obj("vars")  # the site file's free-form `vars:`
         self.nodes = Nodes(self)
         self.k8s = K8s()
         self.ansible = Ansible()
@@ -1188,10 +1229,6 @@ class Test:
 
     def node(self, name: str) -> Node:
         return self.nodes.get(name)
-
-    def settings(self, section: str, defaults: Mapping[str, JSONInput]) -> Json:
-        """The site's `vars.<section>` merged over defaults (site values win)."""
-        return Json({**get_dict(plain(defaults)), **self.vars.obj(section)})
 
     def log(self, message: object) -> None:
         call(engine().log_line, message=str(message))
@@ -1243,6 +1280,19 @@ class Test:
                 action()
 
         return self.background(name, run)
+
+    def progress(self, items: Iterable[T], what: str) -> Iterator[T]:
+        """Give the items of `items` one by one. Each PROGRESS_EVERY seconds, log how many items are
+        done: "in progress: add the Services (61s): 2 of 25". Use it for a long loop:
+        for batch in t.progress(batches, what="add the Services")."""
+        total = len(items) if isinstance(items, Sized) else None
+        started = reported = time.monotonic()
+        for done, item in enumerate(items):
+            if time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                count = f"{done} of {total}" if total is not None else f"{done} done"
+                self.log(f"in progress: {what} ({reported - started:.0f}s): {count}")
+            yield item
 
     def background(self, name: str, fn: Callable[[threading.Event], object]) -> Background:
         """Run fn(stopping) in a thread named `name`; `stopping` is set when the scenario ends (or on

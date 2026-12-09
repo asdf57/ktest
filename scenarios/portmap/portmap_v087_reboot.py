@@ -8,9 +8,16 @@ details, see lib/portmap.py.
 
 from portmap import V087, reboot_test
 
-from ktest import Test, scenario
+from ktest import Test, param, scenario
+
+PARAMS = {
+    "reboot_command": param(str, default="", doc="a command that reboots the node (reboot.Command); empty: SSH"),
+    "cni_hold_label": param(str,
+                            default="",
+                            doc="the node label key=value that the CNI DaemonSet needs; empty: no hold"),
+}
 
 
-@scenario()
-def portmap_v087_reboot(t: Test) -> None:
-    reboot_test(t, V087)
+@scenario(params=PARAMS)
+def portmap_v087_reboot(t: Test, reboot_command: str, cni_hold_label: str) -> None:
+    reboot_test(t, V087, reboot_command, cni_hold_label)

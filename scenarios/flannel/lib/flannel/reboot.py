@@ -4,7 +4,7 @@ the recovery, and check the result."""
 import threading
 import time
 
-from ktest import JSON, Json, Observation, Test, reboot
+from ktest import Json, Observation, Test, reboot
 
 from .cases import Case
 from .conditions import SETTLE_MAX, SUBNET_ENV, TRIAL_MAX, Lab, apply
@@ -23,15 +23,14 @@ KUBE_PROXY_FROZEN = (
     " 2>/dev/null")
 
 # The Flannel DaemonSet runs only on nodes with the label lab/flannel=yes.
-FLANNEL_ON: JSON = {"metadata": {"labels": {"lab/flannel": "yes"}}}
-FLANNEL_OFF: JSON = {"metadata": {"labels": {"lab/flannel": None}}}
+FLANNEL_LABEL = "lab/flannel"
 
 
 class Trial:
 
     def __init__(self, t: Test, case: Case, script: str) -> None:
         self.t, self.case, self.script = t, case, script
-        self.lab = Lab.from_site(t)
+        self.lab = Lab.from_test(t)
         self.node = self.lab.node
 
     def run(self) -> None:
@@ -152,10 +151,10 @@ class Trial:
         t, node, conditions = self.t, self.node, self.case.conditions
         if delay := conditions.flannel_delay:
             # The undo puts the label back if the run stops.
-            t.k8s.patch("v1", "Node", node.name, FLANNEL_OFF, undo=FLANNEL_ON)
+            t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: None})
             t.after_new_boot("keep-flannel-off", node, self._allow_flannel, delay=delay)
         else:
-            t.k8s.patch("v1", "Node", node.name, FLANNEL_ON, undo=False)
+            t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: "yes"}, undo=False)
         if conditions.delete_kube_proxy_while_held:
             t.after_new_boot("delete-kube-proxy", node, self._delete_kube_proxy)
         if conditions.delete_pods_before_flannel:
@@ -164,7 +163,7 @@ class Trial:
             t.background("churn", lambda stop: churn(t, every, stop))
 
     def _allow_flannel(self) -> None:
-        self.t.k8s.patch("v1", "Node", self.node.name, FLANNEL_ON, undo=False)
+        self.t.k8s.label("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"}, undo=False)
         self.t.log(f"Flannel can run on {self.node.name} again")
 
     def _delete_kube_proxy(self) -> None:

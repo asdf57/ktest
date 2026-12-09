@@ -197,12 +197,15 @@ test fails.
 ### The cluster
 
 ```python
-t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "default"}})
-configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="default")   # None if it does not exist
+t.k8s.namespace("ktest-demo")                                 # cleanup deletes it and all objects in it
+t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "ktest-demo"}})
+configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="ktest-demo")  # None if it does not exist
 pods = t.k8s.pods(node=node)
 running = t.k8s.running_pods("default", selector="app=web")   # the same filters as pods()
-t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"demo": "yes"}}},
-            undo={"metadata": {"labels": {"demo": None}}})
+t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; cleanup sets the old values
+t.k8s.annotate("v1", "Node", node.name, {"demo/note": "x"})
+t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}},
+            undo={"spec": {"unschedulable": False}})          # any other change: give the undo patch
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")
 t.k8s.rollout_restart("Deployment", "web", "default")
 t.k8s.scale("Deployment", "web", "default", 0, undo=3)       # undo: the replicas to set at the end
@@ -243,6 +246,18 @@ t.wait.until(lambda: not work(), timeout="10m", interval=2, what="the work pods 
 ```
 04:59:55 still waiting: the work pods are gone (62s of 600s): 98 left
 05:00:57 still waiting: the work pods are gone (124s of 600s): 88 left
+```
+
+A long loop can show its progress the same way. `t.progress` gives the items
+one by one, and logs the count each 60 s:
+
+```python
+for first in t.progress(range(0, 25000, 1000), what="add the Services"):
+    t.k8s.apply([service(i) for i in range(first, first + 1000)])
+```
+
+```
+08:21:01 in progress: add the Services (61s): 2 of 25
 ```
 
 A step that takes 10 s or longer logs its duration when it ends.
@@ -421,8 +436,6 @@ Put shared code in a `lib/` directory next to the test or in a parent
 directory. ktest adds the nearest `lib/` to the import path. For an example, see
 `scenarios/flannel/lib/flannel`.
 
-`t.settings(section, defaults)` reads values from `vars:` in the site file.
-
 ### Checklist
 
 1. The docstring states the question in one sentence.
@@ -479,6 +492,7 @@ A `KtestClient` session is different from a test run in three ways:
 | `reboot_methods.py` | reboot methods: a custom one, and a failed one |
 | `reboot_timeline.py` | a reboot with samplers, and the recovery times |
 | `extension.py` | a node extension |
+| `k8s_objects.py` | a namespace, labels, annotations and scale, with the undo |
 
 `demos/lab.py` has the settings. Set `KTEST_SITE` and `KTEST_NODE` to use a
 different cluster.

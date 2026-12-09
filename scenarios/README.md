@@ -38,14 +38,15 @@ cluster has 25,000, and they start up to 100 pods on the node. The reboot tests
 reboot the node. Thus these tests take several minutes each, and they change
 the cluster while they run. The undo removes all the changes.
 
-The site file can change the settings in `vars.portmap`. The reboot tests need
-`cni_hold_label`: the node label that the CNI DaemonSet needs. Without it, the
-result of the v0.8.6 reboot test depends on chance. `lib/portmap.py` describes
-the problem, all the settings and the results on the lab node.
+The reboot tests take two params. `reboot_command` is a command that reboots the
+node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
+label that the CNI DaemonSet needs, for example `lab/flannel=yes`. Without it,
+the result of the v0.8.6 reboot test depends on chance. `lib/portmap.py`
+describes the problem and the results on the lab node.
 
 ```sh
-uv run ktest run scenarios/portmap --site <site>                           # all four
-uv run ktest run scenarios/portmap/portmap_v086_delete.py --site <site>    # one test
+uv run ktest run scenarios/portmap --site <site> --set cni_hold_label=lab/flannel=yes   # all four
+uv run ktest run scenarios/portmap/portmap_v086_delete.py --site <site>                # one test
 ```
 
 ## examples
@@ -76,5 +77,5 @@ uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set sc
 
 `lib/flannel/cases.py` lists the cases. `lib/flannel/conditions.py` sets the
 conditions with the experiment plays of the lab. `lib/flannel/__init__.py`
-describes the startup script. The lab paths come from `vars.flannel` in the
-site file.
+describes the startup script. `conditions.Lab` has the lab node and the lab
+paths.

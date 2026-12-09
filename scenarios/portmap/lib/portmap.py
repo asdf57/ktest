@@ -24,7 +24,7 @@ use the upstream release archives. They also examine the sha256 of portmap.
 The setup:
   1. Install the portmap version on the first node of the `workers` group. The undo installs the
      original portmap again.
-  2. Add Services until the cluster has `services` Services (default: 25,000). Each Service has one
+  2. Add Services until the cluster has SERVICES Services (25,000). Each Service has one
      endpoint: a pause pod on a node that is not the target node.
   3. Start the work pods on the target node. These are pause pods without hostPorts.
   4. Wait until kube-proxy has written the rules.
@@ -34,10 +34,16 @@ pile-up of portmap and iptables processes.
 The reboot test:
 After a reboot, the pile-up comes from DEL commands. When the CNI is not ready, the sandbox ADD of a
 pod fails, and kubelet runs a DEL for the failed sandbox. If the CNI is ready before the pods start,
-no DEL runs, and v0.8.6 passes. For this reason, the reboot test holds the CNI for `cni_hold`
-seconds after the boot (see `cni_hold_label`).
+no DEL runs, and v0.8.6 passes. For this reason, the reboot test holds the CNI for CNI_HOLD
+seconds after the boot (see the param cni_hold_label).
 
-The site file can change the defaults in `vars.portmap` (see DEFAULTS).
+The reboot tests take two params:
+  - reboot_command: a command for reboot.Command. Empty: systemctl reboot through SSH.
+  - cni_hold_label: a node label "key=value" that the CNI DaemonSet needs, for example
+    lab/flannel=yes. The test removes the label before the reboot. It sets the label again
+    CNI_HOLD seconds after the new boot. While the label is removed, the CNI is not ready and each
+    sandbox ADD fails. Then kubelet runs a DEL for each failed sandbox. These DEL commands cause the
+    pile-up. Empty: no hold. Then the result depends on whether the CNI is late by chance.
 
 Results on the lab node, 2026-12-09 (beelink: cgroup v1, iptables-legacy, 124,852 NAT lines, 99 pods):
   v0.8.6 delete  FAIL: 99 portmap processes at the same time. The median portmap DEL takes 112 s.
@@ -66,21 +72,14 @@ from dataclasses import dataclass
 
 from ktest import JSON, Json, Node, Observation, Test, reboot
 
-DEFAULTS: JSON = {
-    "services": 25000,  # the number of Services in the cluster after the setup
-    "backends": 8,  # the number of endpoint pods for the Services (on the other nodes)
-    "pods": 100,  # the number of work pods on the target node (fewer if the node has no room)
-    "cni_bin_dir": "/opt/cni/bin",
-    "cni_conf_dir": "/etc/cni/net.d",
-    "reboot_command": "",  # the command for reboot.Command. Empty: systemctl reboot through SSH.
-    # A node label "key=value" that the CNI DaemonSet needs, for example lab/flannel=yes. The reboot
-    # test removes the label before the reboot. It sets the label again cni_hold seconds after the
-    # new boot. While the label is removed, the CNI is not ready and each sandbox ADD fails. Then
-    # kubelet runs a DEL for each failed sandbox. These DEL commands cause the pile-up.
-    # Empty: no hold. Then the result depends on whether the CNI is late by chance.
-    "cni_hold_label": "",
-    "cni_hold": 120,
-}
+CNI_BIN_DIR = "/opt/cni/bin"
+CNI_CONF_DIR = "/etc/cni/net.d"
+
+# The load.
+SERVICES = 25000  # the number of Services in the cluster after the setup
+BACKENDS = 8  # the number of endpoint pods for the Services (on the other nodes)
+PODS = 100  # the number of work pods on the target node (fewer if the node has no room)
+CNI_HOLD = 120  # seconds after the new boot until the reboot test lets the CNI start
 
 PAUSE = "registry.k8s.io/pause:3.10"
 MIN_PODS = 30  # the lab showed the pile-up with 30 pods
@@ -142,7 +141,6 @@ class Setup:
     def __init__(self, t: Test, version: Version) -> None:
         self.t = t
         self.version = version
-        self.settings = t.settings("portmap", DEFAULTS)
         self.node: Node = t.nodes.group("workers")[0]
         self.namespace = "ktest-portmap-" + t.run_id[-4:]
         self.pods = 0
@@ -175,13 +173,13 @@ class Setup:
         node = self.node
         if node.run("uname -m").stdout.strip() != "x86_64":
             raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
-        conf_dir = shlex.quote(self.settings.str("cni_conf_dir"))
+        conf_dir = shlex.quote(CNI_CONF_DIR)
         first = node.run(f"ls {conf_dir}/*.conf {conf_dir}/*.conflist 2>/dev/null | sort | head -n 1").stdout.strip()
         wanted = json.loads(node.file(first) or "{}").get("cniVersion", "")
         if wanted not in self.version.cni_versions:
             raise RuntimeError(f"{first} has cniVersion {wanted!r}; portmap {self.version.tag} supports"
                                f" {', '.join(self.version.cni_versions)}")
-        node.replace_file(self.settings.str("cni_bin_dir") + "/portmap", portmap_binary(self.version), mode="0755")
+        node.replace_file(CNI_BIN_DIR + "/portmap", portmap_binary(self.version), mode="0755")
         self.t.log(f"{node.name}: portmap {self.version.tag} is installed ({first}: cniVersion {wanted})")
 
     def add_services(self) -> None:
@@ -189,13 +187,13 @@ class Setup:
         one backend pod. As a result, kube-proxy writes the rules for one endpoint for each Service.
         At cleanup, ktest deletes the namespace. This also deletes the Services and the pods."""
         t = self.t
-        t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": self.namespace}})
+        t.k8s.namespace(self.namespace)
         have = len(t.k8s.list("v1", "Service", all_namespaces=True))
-        add = max(0, self.settings.int("services") - have)
+        add = max(0, SERVICES - have)
         t.log(f"the cluster has {have} Services. The test adds {add}.")
         if not add:
             return
-        backends = self.settings.int("backends")
+        backends = BACKENDS
         # Pause pods on the other nodes, also on control-plane nodes. The Services select them by pod name.
         spec: JSON = {
             "affinity":
@@ -210,18 +208,17 @@ class Setup:
         t.wait.until(lambda: len(t.k8s.running_pods(self.namespace, selector="app=backend")) == backends,
                      timeout="10m",
                      what=f"{backends} backend pods run")
-        for first in range(0, add, 1000):
+        for first in t.progress(range(0, add, 1000), what=f"add {add} Services in batches of 1000"):
             t.k8s.apply([_service(i, self.namespace, backends) for i in range(first, min(first + 1000, add))],
                         undo=False)
-            t.log(f"{min(first + 1000, add)} of {add} Services are added")
 
     def start_pods(self) -> None:
-        """Start the work pods on the target node. The number is `pods`, or less if the node has less
+        """Start the work pods on the target node. The number is PODS, or less if the node has less
         room."""
         t, node = self.t, self.node
         allocatable = int((node.k8s_object() or Json()).str("status", "allocatable", "pods"))
         room = allocatable - len(t.k8s.pods(node=node)) - 2
-        self.pods = min(self.settings.int("pods"), room)
+        self.pods = min(PODS, room)
         if self.pods < MIN_PODS:
             raise RuntimeError(f"{node.name} has room for {room} pods ({allocatable} allocatable); the test needs"
                                f" {MIN_PODS} or more. Remove pods from the node, then run the test again")
@@ -499,18 +496,17 @@ def _watch_pods_go(t: Test, setup: Setup, started: float) -> dict[str, float]:
     return gone
 
 
-def reboot_test(t: Test, version: Version) -> None:
+def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: str) -> None:
     """Reboot the node that has the work pods. Look for the pile-up while the pods start again. The
     samplers record from early in the boot, before containerd starts."""
     setup = Setup(t, version)
     setup.run()
-    command = setup.settings.str("reboot_command")
-    method: reboot.RebootMethod = reboot.Command(command) if command else reboot.Ssh()
+    method: reboot.RebootMethod = reboot.Command(reboot_command) if reboot_command else reboot.Ssh()
 
     def reboot_node() -> None:
         node = setup.node
-        if label := setup.settings.str("cni_hold_label"):
-            hold(t, node, label, setup.settings.int("cni_hold"))
+        if cni_hold_label:
+            hold(t, node, cni_hold_label, CNI_HOLD)
         with t.step("reboot the node", node=node):
             boot = node.reboot(via=method, timeout="20m")
             returned = time.monotonic()
@@ -541,11 +537,10 @@ def reboot_test(t: Test, version: Version) -> None:
 def hold(t: Test, node: Node, label: str, delay: int) -> None:
     """Remove the label now. Set it again `delay` seconds after the new boot."""
     key, _, value = label.partition("=")
-    on: JSON = {"metadata": {"labels": {key: value}}}
-    t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {key: None}}}, undo=on)
+    t.k8s.label("v1", "Node", node.name, {key: None})  # the undo sets the label again
 
     def release() -> None:
-        t.k8s.patch("v1", "Node", node.name, on, undo=False)
+        t.k8s.label("v1", "Node", node.name, {key: value}, undo=False)
         t.log(f"{node.name}: the label {label} is set again. The CNI can start.")
 
     t.after_new_boot("release-the-cni", node, release, delay=delay)

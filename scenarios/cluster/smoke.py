@@ -22,7 +22,7 @@ def smoke(t: Test) -> None:
 
     with t.step("the API accepts an object and returns it"):
         namespace = "ktest-smoke-" + t.run_id[-4:]
-        t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+        t.k8s.namespace(namespace)
         t.k8s.apply({
             "apiVersion": "v1",
             "kind": "ConfigMap",

@@ -81,11 +81,12 @@ nodes:
 confirm_reboot: true                   # ask on the terminal before a reboot, unless --yes
 ansible: { inventory: /homelab/inventory/inventory.yaml, project_dir: /homelab }
 results: { dir: ./runs }
-vars: { flannel: { node: beelink } }   # free-form values for tests: t.settings("flannel", defaults)
 health: [health.py]                    # health recipe files
 ```
 
-Paths are relative to the site file. An unknown key is an error. `ktest init` writes a site file
+Paths are relative to the site file. An unknown key is an error. The site file configures ktest
+itself. It has no settings for tests: a test gets its values from constants in its code or from
+params (`--set`). `ktest init` writes a site file
 from its flags, the API, or an Ansible inventory. `ktest doctor` checks SSH, sudo, clocks and tools
 on each node.
 
@@ -158,8 +159,13 @@ runs/<UTC time>-<scenario>-<id>/
   Thus a test can record numbers without checks.
 - Put the methods that a site adds to a node in an extension (`ktest/ext/`). An extension is a
   class that wraps the node. Put reboot methods there or next to the tests that use them.
-- Put tests with no params in `scenarios/cluster/`. They select their nodes from inventory groups
-  (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no `--set`.
+- Put the quick sanity tests with no params in `scenarios/cluster/`. They select their nodes from
+  inventory groups (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no
+  `--set`. Put slow or disruptive test families in their own directory (`scenarios/portmap/`).
+- The site file configures ktest only. Put the values of a test in its code as constants, or make
+  them params.
+- Give wrappers only for core API operations (`t.k8s.namespace`, `t.k8s.label`). The general
+  call (`t.k8s.apply` with a full manifest) always works.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
 - All Python code passes ty (types), pylint (lint) and yapf (format). `make test` runs all three,

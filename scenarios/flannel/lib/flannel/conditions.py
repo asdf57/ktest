@@ -16,35 +16,20 @@ SUBNET_ENV = "/run/flannel/subnet.env"  # Flannel is ready when it writes this f
 
 @dataclass(frozen=True)
 class Lab:
-    """The lab node and the lab paths, from `vars.flannel` in the site file."""
+    """The lab node and the lab paths."""
 
     node: Node
-    script_dir: str  # private copies of the startup script (guard-vN), not in git
-    lab_dir: str  # lab copies of some experiment plays
-    experiments: str
-    kubectl: str  # the kubectl that the localhost plays use
-    api_host: str  # the API server address for Flannel and Multus, with api_endpoint_direct
-    refresh_credentials: str  # refreshes the SSH certificate of the runner (24 h)
+    script_dir: str = "/work/private"  # private copies of the startup script (guard-vN), not in git
+    lab_dir: str = "/work"  # lab copies of some experiment plays
+    experiments: str = "/homelab/ansible-roles/experiments"
+    kubectl: str = "/tmp/k123-kubectl"  # the kubectl that the localhost plays use
+    api_host: str = "10.1.1.28"  # the API server address for Flannel and Multus, with api_endpoint_direct
+    refresh_credentials: str = "python3 /homelab/ansible-roles/operators/runner_credentials.py"  # the SSH
+    # certificate of the runner (24 h)
 
     @classmethod
-    def from_site(cls, t: Test) -> "Lab":
-        settings = t.settings(
-            "flannel", {
-                "node": "beelink",
-                "script_dir": "/work/private",
-                "lab_dir": "/work",
-                "experiments": "/homelab/ansible-roles/experiments",
-                "kubectl": "/tmp/k123-kubectl",
-                "api_host": "10.1.1.28",
-                "refresh_credentials": "python3 /homelab/ansible-roles/operators/runner_credentials.py",
-            })
-        return cls(node=t.node(settings.str("node")),
-                   script_dir=settings.str("script_dir"),
-                   lab_dir=settings.str("lab_dir"),
-                   experiments=settings.str("experiments"),
-                   kubectl=settings.str("kubectl"),
-                   api_host=settings.str("api_host"),
-                   refresh_credentials=settings.str("refresh_credentials"))
+    def from_test(cls, t: Test) -> "Lab":
+        return cls(node=t.node("beelink"))
 
     def flannel_ready(self) -> bool:
         return bool(self.node.file(SUBNET_ENV))

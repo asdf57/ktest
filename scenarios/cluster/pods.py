@@ -33,7 +33,7 @@ def pause_pod(namespace: str, name: str) -> JSON:
 @scenario(params=PARAMS)
 def pods(t: Test, count: int) -> None:
     namespace = "ktest-pods-" + t.run_id[-4:]
-    t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+    t.k8s.namespace(namespace)
 
     with t.step("start the pods"):
         started = time.monotonic()

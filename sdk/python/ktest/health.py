@@ -6,7 +6,7 @@ platform claim is stuck, a label is missing).
     from ktest.health import recipe
 
     def restore_label(t: Test, problem: str) -> None:
-        t.k8s.patch("v1", "Node", "beelink", {"metadata": {"labels": {"lab/flannel": "yes"}}}, undo=False)
+        t.k8s.label("v1", "Node", "beelink", {"lab/flannel": "yes"}, undo=False)
 
     @recipe("lab/flannel label on beelink", fix=restore_label)
     def flannel_label(t: Test) -> str | None:

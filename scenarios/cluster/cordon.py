@@ -16,7 +16,7 @@ PAUSE = "registry.k8s.io/pause:3.10"
 def cordon(t: Test) -> None:
     target = t.nodes.group("workers")[0]
     namespace = "ktest-cordon-" + t.run_id[-4:]
-    t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+    t.k8s.namespace(namespace)
 
     with t.step("cordon the node", node=target):
         target.cordon()
