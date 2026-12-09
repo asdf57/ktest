@@ -253,7 +253,7 @@ def _is_terminal(out: TextIO) -> bool:
 @dataclass
 class Env:
     site: Site
-    kube: KubeClient | None
+    kube: KubeClient
     ssh: SSHClient
     nodes: list[Node]
 
@@ -378,12 +378,6 @@ class Run:
         assert self.results is not None
         return self.results
 
-    @property
-    def k(self) -> KubeClient:
-        if self.kube is None:
-            raise KtestError("no cluster connection")
-        return self.kube
-
     def create_dir(self, directory: str = "") -> None:
         """runs/<id>, and runs/latest pointing to it; or `directory` (a session's state dir)."""
         suffix = secrets.token_hex(2)
@@ -413,7 +407,7 @@ class Run:
                 "scenario": self.scenario,
                 "meta": self.meta.to_json(),
                 "site": self.site.path,
-                "cluster": self.kube.host if self.kube is not None else "",
+                "cluster": self.kube.host,
                 "nodes": [n.to_json() for n in self.nodes],
                 "version": version(),
                 "started": timestamp(fraction=False),
@@ -507,19 +501,18 @@ class Run:
         directory = os.path.join(self.dir, "collect")
         cluster = os.path.join(directory, "cluster")
         os.makedirs(cluster, exist_ok=True)
-        if self.kube is not None:
-            for name, opts in (("nodes.json", ListOptions("v1", "Node")),
-                               ("pods.json", ListOptions("v1", "Pod",
-                                                         all_namespaces=True)), ("events.json",
-                                                                                 ListOptions("v1",
-                                                                                             "Event",
-                                                                                             all_namespaces=True))):
-                try:
-                    items = self.kube.list(ctx, opts)
-                except KubeError as e:
-                    self.log.line(f"collector {name} failed: {e}")
-                    continue
-                write_json(os.path.join(cluster, name), items)
+        cluster_lists = {
+            "nodes.json": ListOptions("v1", "Node"),
+            "pods.json": ListOptions("v1", "Pod", all_namespaces=True),
+            "events.json": ListOptions("v1", "Event", all_namespaces=True),
+        }
+        for name, opts in cluster_lists.items():
+            try:
+                items = self.kube.list(ctx, opts)
+            except KubeError as e:
+                self.log.line(f"collector {name} failed: {e}")
+                continue
+            write_json(os.path.join(cluster, name), items)
         with self._lock:
             collectors = list(self.collectors)
         slots: dict[str, threading.Semaphore] = {}  # at most 4 collectors at a time per node
@@ -766,22 +759,22 @@ class Run:
         refs: list[dict[str, Any]] = []
         undo_ids: list[int] = []
         for obj in objs:
-            ref = self.k.ref_of(ctx, obj)
+            ref = self.kube.ref_of(ctx, obj)
             if with_undo:
-                owner, exists = self.k.owner(ctx, ref)
+                owner, exists = self.kube.owner(ctx, ref)
                 if exists and owner != self.label:
                     raise GuardRefused(f"{ref} already exists and was not created by this run; undo would delete it."
                                        " Pass undo=False to change it without undo")
             self.r.event("engine", "k8s.apply", "", {"ref": str(ref)})
             if with_undo:
                 undo_ids.append(self.j.push(f"delete {ref}", undo.k8s_delete(ref.to_json())))
-            self.k.apply(ctx, obj, self.label if with_undo else "")
+            self.kube.apply(ctx, obj, self.label if with_undo else "")
             refs.append(ref.to_json())
         return {"refs": refs, "undo_ids": undo_ids}
 
     def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any]:
         ctx = self.ctx
-        return {"object": self.k.get(ctx, Ref(api_version, kind, name, namespace or ""))}
+        return {"object": self.kube.get(ctx, Ref(api_version, kind, name, namespace or ""))}
 
     def k8s_list(self,
                  api_version: str,
@@ -793,7 +786,7 @@ class Run:
         ctx = self.ctx
         return {
             "items":
-            self.k.list(
+            self.kube.list(
                 ctx,
                 ListOptions(api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector
                             or ""))
@@ -813,14 +806,14 @@ class Run:
         undo_id = 0
         if undo_patch is not None:
             undo_id = self.j.push(f"patch {ref} back", undo.k8s_patch(ref.to_json(), type, undo_patch))
-        self.k.patch(ctx, ref, type, patch)
+        self.kube.patch(ctx, ref, type, patch)
         return {"undo_id": undo_id}
 
     def k8s_delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Any = 0) -> None:
         ctx = self.ctx
         ref = Ref(api_version, kind, name, namespace or "")
         self.r.event("engine", "k8s.delete", "", {"ref": str(ref)})
-        self.k.delete(ctx, ref, duration_or(wait, 0))
+        self.kube.delete(ctx, ref, duration_or(wait, 0))
 
     def play(self,
              play: str,
@@ -852,10 +845,10 @@ class Run:
     def undo(self, ctx: Context, a: UndoAction) -> None:
         """Perform one journalled undo action."""
         if a.get("k8s_delete"):
-            self.k.delete(ctx, Ref.from_json(a["k8s_delete"]), 300)
+            self.kube.delete(ctx, Ref.from_json(a["k8s_delete"]), 300)
         elif a.get("k8s_patch"):
             body = a["k8s_patch"]
-            self.k.patch(ctx, Ref.from_json(body.get("ref") or {}), str(body.get("type") or ""), body.get("patch"))
+            self.kube.patch(ctx, Ref.from_json(body.get("ref") or {}), str(body.get("type") or ""), body.get("patch"))
         elif a.get("ansible"):
             body = a["ansible"]
             self.ansible.play(ctx, str(body.get("play") or ""), str(body.get("limit") or ""), body.get("vars"),
@@ -879,7 +872,7 @@ class Run:
         last: Any = None
         while True:
             try:
-                st = self.k.node_status(ctx, n.name)
+                st = self.kube.node_status(ctx, n.name)
             except KubeError as e:
                 last = str(e)
             else:
@@ -909,7 +902,7 @@ class Run:
             state: dict[str, Any] = {}
             settled = False
             try:
-                states = self.k.pods_on_node(ctx, n.name, (namespace or ""))
+                states = self.kube.pods_on_node(ctx, n.name, (namespace or ""))
             except KubeError as e:
                 state["error"] = str(e)
             else:

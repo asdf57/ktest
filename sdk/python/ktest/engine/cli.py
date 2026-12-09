@@ -414,7 +414,6 @@ NODE_TOOLS = [
 def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     """API, every node over SSH, sudo, clocks, tools. 1 when any node is unusable."""
     env = load_env(ctx, site_path, out)
-    assert env.kube is not None
     try:
         server = env.kube.server_version(ctx)
     except Exception as e:
