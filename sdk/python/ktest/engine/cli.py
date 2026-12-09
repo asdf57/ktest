@@ -15,7 +15,7 @@ import click
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
 from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted,
-                   ktest_home, load_env, resolve_params, run, run_scenario, sdk_path, stamp)
+                   bundle_path, ktest_home, load_env, resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
@@ -39,8 +39,9 @@ class Commands(click.Group):
 
 
 def _cmd_dir() -> str:
+    """cmd/ of the checkout, or the copy in the bundle of an installed package."""
     home = ktest_home()
-    return os.path.join(home, "cmd") if home else ""
+    return os.path.join(home, "cmd") if home else os.path.join(bundle_path(), "cmd")
 
 
 def _cmd_files() -> list[str]:

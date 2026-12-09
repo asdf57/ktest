@@ -6,6 +6,7 @@ import contextlib
 import copy
 import datetime
 import hashlib
+import importlib.metadata
 import io
 import json
 import os
@@ -56,15 +57,19 @@ interrupted = threading.Event()
 def ktest_home() -> str:
     """The ktest checkout this engine is in (empty if it was installed some other way)."""
     here = os.path.dirname(os.path.dirname(sdk_path()))
-    return here if os.path.exists(os.path.join(here, "VERSION")) else ""
+    return here if os.path.exists(os.path.join(here, "pyproject.toml")) else ""
+
+
+def bundle_path() -> str:
+    """The files that `make wheel` adds to an installed package: the agents and cmd/."""
+    return os.path.join(sdk_path(), "ktest", "_bundle")
 
 
 def version() -> str:
-    """The VERSION file of the checkout (recorded in run.json)."""
+    """The version of the ktest package (in run.json). A checkout has it too: uv sync installs it."""
     try:
-        with open(os.path.join(ktest_home(), "VERSION"), encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
+        return importlib.metadata.version("ktest")
+    except importlib.metadata.PackageNotFoundError:
         return "unknown"
 
 
@@ -1217,12 +1222,17 @@ def _release(j: Journal, undo_id: int) -> None:
 
 
 def agent_binary(arch: str) -> bytes:
-    """ktest-agent for a node architecture, from the checkout's .cache. With Go installed it is
-    (re)built there when missing or older than its sources."""
+    """ktest-agent for a node architecture. In a checkout, it is in .cache: with Go installed, ktest
+    builds it there if it is missing or older than its sources. In an installed package, it is in
+    the bundle."""
     name = "ktest-agent-linux-" + arch
     home = ktest_home()
     if not home:
-        raise RunError(f"ktest is not running from a checkout: no .cache to find {name} in")
+        try:
+            with open(os.path.join(bundle_path(), name), "rb") as f:
+                return f.read()
+        except OSError:
+            raise RunError(f"no {name} in the package: install a release wheel (make wheel)") from None
     out = os.path.join(home, ".cache", name)
     if shutil.which("go") is None or not _agent_stale(home, out):
         try:

@@ -7,3 +7,4 @@ __pycache__/
 ktest-runs/
 demo-runs/
 .claude/
+/sdk/python/ktest/_bundle/

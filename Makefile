@@ -5,13 +5,24 @@ PYTHON := uv run --python 3.12 python
 PY_SRC := sdk/python scenarios demos hack cmd
 PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:demos
 
-.PHONY: agent test typecheck lint fmt clean kind kind-down
+.PHONY: agent wheel test typecheck lint fmt clean kind kind-down
 
 # The node agent for both architectures (the engine also builds one on demand when Go is around).
 agent:
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o .cache/ktest-agent-linux-$$arch ./agent; \
 	done
+
+# The release wheel in dist/: the package, the agents and cmd/. An installed package has no
+# checkout, so the build copies these files into the package (sdk/python/ktest/_bundle, not in git).
+BUNDLE := sdk/python/ktest/_bundle
+wheel: agent
+	rm -rf $(BUNDLE) dist
+	mkdir -p $(BUNDLE)/cmd
+	cp .cache/ktest-agent-linux-amd64 .cache/ktest-agent-linux-arm64 $(BUNDLE)/
+	cp cmd/*.py $(BUNDLE)/cmd/
+	uv build --wheel
+	rm -rf $(BUNDLE)
 
 test: typecheck lint
 	go vet ./...
