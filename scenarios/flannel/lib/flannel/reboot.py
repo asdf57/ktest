@@ -102,15 +102,15 @@ class Trial:
     def _watch(self, returned: float) -> tuple[float | None, bool]:
         """Watch until the node settles (return the seconds since the reboot returned), until
         TRIAL_MAX seconds pass, or until Flannel stalls."""
-        end = time.monotonic() + TRIAL_MAX
-        while time.monotonic() <= end:
-            if self.settled():
-                return time.monotonic() - returned, False
-            if self.stalled():
-                self.t.log(f"STALL: Flannel is not ready {STALL_AFTER // 60} min after the boot; the trial ends early")
-                return None, True
-            time.sleep(5)
-        return None, False
+        end = self.t.wait.until(lambda: "settled" if self.settled() else "stalled" if self.stalled() else None,
+                                timeout=TRIAL_MAX,
+                                interval=5,
+                                what="the node settles",
+                                on_timeout="return")
+        if end == "stalled":
+            self.t.log(f"STALL: Flannel is not ready {STALL_AFTER // 60} min after the boot; the trial ends early")
+            return None, True
+        return (time.monotonic() - returned if end else None), False
 
     def _check(self, recovered: float | None, stalled: bool) -> None:
         t, node = self.t, self.node
