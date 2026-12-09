@@ -71,8 +71,8 @@ class NodesTest(SDKTestCase):
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.answer("nodes.list", NODES)
-        self.answer("inventory.get", INVENTORY)
+        self.answer("node_list", NODES)
+        self.answer("inventory", INVENTORY)
 
     def test_nodes_in_site_order(self) -> None:
         self.assertEqual([n.name for n in self.t.nodes], ["cp1", "w1", "cp2", "extra"])
@@ -92,7 +92,7 @@ class NodesTest(SDKTestCase):
         cp2 = self.t.node("cp2")
         cp2.hostvars["etcd_member"] = False
         self.assertTrue(cp2.hostvars.bool("etcd_member"))
-        self.assertEqual(self.methods().count("inventory.get"), 1)
+        self.assertEqual(self.methods().count("inventory"), 1)
 
     def test_node_missing_from_the_inventory(self) -> None:
         extra = self.t.node("extra")
@@ -130,13 +130,13 @@ class NodeCommandTest(SDKTestCase):
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.answer("nodes.list", NODES)
+        self.answer("node_list", NODES)
 
         def run(cmd: str, **_: object) -> dict[str, object]:
             done = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, check=False)
             return {"rc": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
 
-        self.answer("node.exec", run)
+        self.answer("exec", run)
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         pathlib.Path(self.dir, "hostname").write_text("w1\n", encoding="utf-8")
         pathlib.Path(self.dir, "empty").touch()
@@ -154,7 +154,7 @@ class NodeCommandTest(SDKTestCase):
 
     def test_run_sends_its_undo(self) -> None:
         self.node.run("true", undo="rm -f /run/x")
-        self.assertEqual(self.calls[-1][1]["undo"], "rm -f /run/x")
+        self.assertEqual(self.calls[-1][1]["undo_cmd"], "rm -f /run/x")
 
     def test_run_raises_when_the_command_fails_unless_check_is_off(self) -> None:
         self.assertEqual(self.node.run("exit 4", check=False).rc, 4)
@@ -165,9 +165,9 @@ class NodeCommandTest(SDKTestCase):
         self.assertTrue(self.node.reachable())
 
         def down(**_: object) -> None:
-            raise KtestError(1, "ssh: connect to host w1: Connection refused", None)
+            raise KtestError("ssh: connect to host w1: Connection refused")
 
-        self.answer("node.exec", down)
+        self.answer("exec", down)
         self.assertFalse(self.node.reachable())
 
 

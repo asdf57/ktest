@@ -1,5 +1,5 @@
-"""One scenario run: start the Python test as a child process, serve its SDK calls over
-JSON-RPC, and on every exit path run collectors and the undo journal, then write the
+"""One scenario run: run the Python test in this process, answer its SDK calls (the public
+methods of Run), and on every exit path run collectors and the undo journal, then write the
 verdicts."""
 
 import contextlib
@@ -17,15 +17,14 @@ import tarfile
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
-from typing import Any, TextIO, TypeAlias, override
+from typing import Any, TextIO, override
 
 from . import journal as undo
-from .. import _rpc, runner
+from .. import _engine, runner
 from .._api import seconds
-from .._json import plain
-from .._rpc import Cancelled
+from .._engine import Cancelled, GuardRefused, KtestError
 from .ansible import AnsibleError, Runner
 from .journal import Journal, UndoAction
 from .kube import Client as KubeClient
@@ -37,31 +36,16 @@ from .ssh import Client as SSHClient
 from .ssh import quote
 from .summary import summarize
 
-# Error codes beyond the JSON-RPC reserved range.
-CODE_METHOD = -32601
-CODE_PARAMS = -32602
-CODE_FAILED = 1
-CODE_GUARD = 2
-CODE_CANCELLED = 3
-
 SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "xtables_lock"]
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
-class RPCError(Exception):
-
-    def __init__(self, code: int, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
+def guard_error(message: str) -> GuardRefused:
+    return GuardRefused(message)
 
 
-def guard_error(message: str) -> RPCError:
-    return RPCError(CODE_GUARD, message)
-
-
-def params_error(message: str) -> RPCError:
-    return RPCError(CODE_PARAMS, message)
+def params_error(message: str) -> KtestError:
+    return KtestError(message)
 
 
 # Set when a run was stopped by a signal, so a sweep stops instead of going on.
@@ -311,52 +295,6 @@ class Options:
     out: TextIO = sys.stdout
 
 
-Handler: TypeAlias = Callable[[Context, dict[str, Any]], Any]
-
-
-class Spec:
-    """Decode RPC params: unknown fields and values of the wrong type are errors; missing ones are
-    empty ("", False, 0) or None for the other kinds."""
-
-    def __init__(self, **fields: str) -> None:
-        self.fields = fields
-
-    def decode(self, raw: Any) -> dict[str, Any]:
-        if raw is None:
-            raw = {}
-        if not isinstance(raw, dict):
-            raise params_error(f"bad params: want an object, got {raw!r}")
-        out: dict[str, Any] = {}
-        for key, value in raw.items():
-            if key not in self.fields:
-                raise params_error(f'bad params: unknown field "{key}"')
-            out[key] = self._check(key, self.fields[key], value)
-        for name, kind in self.fields.items():
-            if out.get(name) is None:
-                out[name] = {"str": "", "bool": False, "int": 0, "float": 0.0}.get(kind)
-        return out
-
-    @staticmethod
-    def _check(name: str, kind: str, value: Any) -> Any:
-        if value is None or kind == "any":
-            return value
-        number = isinstance(value, (int, float)) and not isinstance(value, bool)
-        ok = {
-            "str": isinstance(value, str),
-            "bool": isinstance(value, bool),
-            "optbool": isinstance(value, bool),
-            "int": isinstance(value, int) and not isinstance(value, bool),
-            "float": number,
-            "map": isinstance(value, dict),
-            "strmap": isinstance(value, dict) and all(isinstance(v, str) for v in value.values()),
-            "strlist": isinstance(value, list) and all(isinstance(v, str) for v in value),
-            "list": isinstance(value, list),
-        }[kind]
-        if not ok:
-            raise params_error(f"bad params: {name}: want {kind}, got {value!r}")
-        return float(value) if kind == "float" else value
-
-
 def duration_or(v: Any, fallback: float) -> float:
     """A duration param (a number of seconds or "90s", "5m", "1h30m") in seconds, or the fallback
     when it was not given."""
@@ -391,6 +329,7 @@ class Run:
         self._lock = threading.Lock()
         self.disrupted: dict[str, bool] = {}
         self.pending_reboots: dict[str, PendingReboot] = {}
+        self.ctx = background()  # the context of the SDK calls (connect)
         self.confirmed: dict[str, bool] = {}
         self.collectors: list[Collector] = []
         self.observations: list[Observation] = []
@@ -415,7 +354,7 @@ class Run:
     @property
     def k(self) -> KubeClient:
         if self.kube is None:
-            raise RPCError(CODE_FAILED, "no cluster connection")
+            raise KtestError("no cluster connection")
         return self.kube
 
     def create_dir(self, directory: str = "") -> None:
@@ -525,21 +464,14 @@ class Run:
 
     @contextlib.contextmanager
     def connect(self, ctx: Context) -> Generator[None]:
-        """Route the SDK calls of this process to this run's handlers, while the block runs."""
-        methods = self.methods()
-
-        def direct(method: str, params: Mapping[str, Any]) -> Any:
-            # A JSON round trip: the SDK gets plain JSON values, as the engine sends them.
-            result, error = dispatch(ctx, methods, method, json.loads(json.dumps(plain(params))))
-            if error is not None:
-                return {"error": {"code": error.code, "message": error.message}}
-            return {"result": json.loads(json.dumps(result))}
-
-        _rpc.direct = direct
+        """Make this run the engine of the SDK calls in this process, while the block runs. The SDK
+        calls use ctx: when ctx ends, the calls raise Cancelled."""
+        self.ctx = ctx
+        _engine.attach(self)
         try:
             yield
         finally:
-            _rpc.direct = None
+            _engine.attach(None)
 
     def collect(self, ctx: Context) -> None:
         """The registered and default collectors; failures are logged, never fatal."""
@@ -571,7 +503,7 @@ class Run:
                 with slot:
                     try:
                         n = self.node(c.node)
-                    except RPCError as e:
+                    except KtestError as e:
                         self.log.printf(f"collector {c.node}/{c.name}: {e}")
                         return
                     path = os.path.join(directory, c.node, c.name)
@@ -592,42 +524,9 @@ class Run:
         for th in threads:
             th.join()
 
-    # --- RPC methods ---
+    # --- the methods that the SDK calls ---
 
-    def methods(self) -> dict[str, Handler]:
-        return {
-            "run.info": self.rpc_info,
-            "run.error": self.rpc_error,
-            "log": self.rpc_log,
-            "event": self.rpc_event,
-            "check": self.rpc_check,
-            "artifact.write": self.rpc_artifact,
-            "collect.register": self.rpc_collect,
-            "nodes.list": self.rpc_nodes,
-            "inventory.get": self.rpc_inventory,
-            "node.exec": self.rpc_exec,
-            "node.boot_id": self.rpc_boot_id,
-            "node.reboot.begin": self.rpc_reboot_begin,
-            "node.reboot.end": self.rpc_reboot_end,
-            "k8s.apply": self.rpc_apply,
-            "k8s.get": self.rpc_get,
-            "k8s.list": self.rpc_list,
-            "k8s.patch": self.rpc_patch,
-            "k8s.delete": self.rpc_delete,
-            "ansible.play": self.rpc_play,
-            "undo.run": self.rpc_undo_run,
-            "wait.node_ready": self.rpc_wait_node_ready,
-            "wait.pods_settled": self.rpc_wait_pods_settled,
-            "observe.start": self.rpc_observe_start,
-            "observe.stop": self.rpc_observe_stop,
-            "metric": self.rpc_metric,
-            "local.exec": self.rpc_local_exec,
-            "health.report": self.rpc_health_report,
-            "collect.run": self.rpc_collect_run,
-            "run.status": self.rpc_run_status,
-        }
-
-    def rpc_info(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def info(self) -> dict[str, Any]:
         return {
             "run_id": self.id,
             "run_label": self.label,
@@ -638,53 +537,53 @@ class Run:
             "params": self.params
         }
 
-    def rpc_error(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(message="str").decode(raw)
-        self.r.error(p["message"])
+    def error(self, message: str) -> None:
+        self.r.error(message)
 
-    def rpc_log(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(message="str").decode(raw)
-        self.log.printf(p["message"])
+    def log_line(self, message: str) -> None:
+        self.log.printf(message)
 
-    def rpc_event(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(name="str", node="str", attrs="map").decode(raw)
-        self.r.event("scenario", p["name"], p["node"], p["attrs"])
+    def event(self, name: str, node: str | None = None, attrs: dict[str, Any] | None = None) -> None:
+        self.r.event("scenario", name, (node or ""), attrs)
 
-    def rpc_check(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(name="str", ok="bool", severity="str", node="str", evidence="any").decode(raw)
-        severity = p["severity"] or "fail"
+    def check(self,
+              name: str,
+              ok: bool,
+              severity: str = "fail",
+              node: str | None = None,
+              evidence: Any = None) -> dict[str, Any]:
+        severity = severity or "fail"
         if severity not in ("fail", "warn"):
             raise params_error("severity must be fail or warn")
-        verdict = self.r.check(p["name"], p["ok"], severity, p["node"], p["evidence"])
-        self.log.printf(f"check {verdict}: {p['name']}")
+        verdict = self.r.check(name, ok, severity, (node or ""), evidence)
+        self.log.printf(f"check {verdict}: {name}")
         return {"verdict": verdict}
 
-    def rpc_artifact(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(name="str", content="str").decode(raw)
-        if not is_local(p["name"]):
+    def write_artifact(self, name: str, content: str) -> dict[str, Any]:
+        if not is_local(name):
             raise params_error("artifact name must be a relative path inside the run dir")
-        path = os.path.join(self.dir, "artifacts", os.path.normpath(p["name"]))
+        path = os.path.join(self.dir, "artifacts", os.path.normpath(name))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             with open(path, "w", encoding="utf-8") as f:
-                f.write(p["content"])
+                f.write(content)
         except OSError as e:
-            raise RPCError(CODE_FAILED, f"writing {path}: {e.strerror or e}") from None
+            raise KtestError(f"writing {path}: {e.strerror or e}") from None
         return {"path": path}
 
-    def rpc_collect(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(name="str", node="str", cmd="str", sudo="bool").decode(raw)
-        self.node(p["node"])
-        if not is_local(p["name"]):
+    def register_collector(self, node: str, name: str, cmd: str, sudo: bool = True) -> None:
+        self.node(node)
+        if not is_local(name):
             raise params_error("collector name must be a relative path")
         with self._lock:
-            self.collectors.append(Collector(p["name"], p["node"], p["cmd"], p["sudo"]))
+            self.collectors.append(Collector(name, node, cmd, sudo))
 
-    def rpc_nodes(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def node_list(self) -> list[dict[str, Any]]:
         return [n.to_json() for n in self.nodes]
 
-    def rpc_inventory(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def inventory(self) -> Any:
         """Node groups and vars from the site's Ansible inventory, read on first use."""
+        ctx = self.ctx
         with self._inventory_once:
             if self._inventory is None:
                 try:
@@ -696,20 +595,24 @@ class Run:
             raise err
         return value
 
-    def rpc_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(node="str", cmd="str", sudo="optbool", timeout="any", stdin="str", undo="str").decode(raw)
-        n = self.node(p["node"])
-        sudo = p["sudo"] is None or p["sudo"]
-        timeout = duration_or(p["timeout"], 60)
+    def exec(self,
+             node: str,
+             cmd: str,
+             sudo: bool = True,
+             timeout: Any = None,
+             stdin: str | None = None,
+             undo_cmd: str | None = None) -> dict[str, Any]:
+        """Run cmd on the node. With undo_cmd, the undo is in the journal before cmd runs."""
+        n = self.node(node)
         undo_id = 0
-        if p["undo"]:
-            undo_id = self.j.push(f"exec on {n.name}: {truncate(p['undo'], 200)}", undo.exec_(n.name, p["undo"], sudo))
-        res = self.ssh.run(ctx.with_timeout(timeout), n, p["cmd"], sudo, p["stdin"])
+        if undo_cmd:
+            undo_id = self.j.push(f"exec on {n.name}: {truncate(undo_cmd, 200)}", undo.exec_(n.name, undo_cmd, sudo))
+        res = self.ssh.run(self.ctx.with_timeout(duration_or(timeout, 60)), n, cmd, sudo, stdin or "")
         return {"rc": res.rc, "stdout": res.stdout, "stderr": res.stderr, "duration": res.duration, "undo_id": undo_id}
 
-    def rpc_boot_id(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(node="str").decode(raw)
-        n = self.node(p["node"])
+    def boot_id(self, node: str) -> dict[str, Any]:
+        ctx = self.ctx
+        n = self.node(node)
         return {"boot_id": self.ssh.boot_id(ctx.with_timeout(30), n)}
 
     def confirm(self, capability: str, node: str) -> None:
@@ -746,45 +649,38 @@ class Run:
                     f"{capability} on {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
             self.disrupted[n.name] = True
 
-    def rpc_reboot_begin(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def reboot_begin(self, node: str, via: str, timeout: Any = None) -> dict[str, Any]:
         """Step 1 of node.reboot(): check the guards, read the boot ID, prepare the observations.
         Step 2, the start of the reboot, is the reboot method in the test."""
-        p = Spec(node="str", timeout="any", via="str").decode(raw)
-        n, pending = self.start_reboot(ctx, p)
+        n = self.node(node)
+        seconds_left = duration_or(timeout, 15 * 60)
+        self.confirm("node.reboot", n.name)
+        self.disrupt(n, "node.reboot")
+        try:
+            old = self.ssh.boot_id(self.ctx.with_timeout(30), n)
+        except Exception as e:
+            raise RunError(f"reading boot ID before the reboot: {e}") from None
+        pending = PendingReboot(via, old, time.time(), time.monotonic() + seconds_left, seconds_left, [])
+        self.log.printf(f"rebooting {n.name} via {via} (boot_id {old})")
+        self.r.event("engine", "reboot.requested", n.name, {"backend": via, "boot_id": old})
+        pending.paused = self.before_reboot(self.ctx, n)
         with self._lock:
             self.pending_reboots[n.name] = pending
-        return {"old_boot_id": pending.old}
+        return {"old_boot_id": old}
 
-    def rpc_reboot_end(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def reboot_end(self, node: str, error: str = "") -> dict[str, Any]:
         """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not
         start: observations continue in this boot."""
-        p = Spec(node="str", error="str").decode(raw)
-        n = self.node(p["node"])
+        ctx = self.ctx
+        n = self.node(node)
         with self._lock:
             pending = self.pending_reboots.pop(n.name, None)
         if pending is None:
             raise params_error(f"no reboot of {n.name} was started")
-        if p["error"]:
-            self.abandon_reboot(ctx, n, pending, p["error"])
-            raise RunError(f"reboot of {n.name} via {pending.via}: {p['error']}")
+        if error:
+            self.abandon_reboot(ctx, n, pending, error)
+            raise RunError(f"reboot of {n.name} via {pending.via}: {error}")
         return self.await_reboot(ctx, n, pending)
-
-    def start_reboot(self, ctx: Context, p: dict[str, Any]) -> tuple[Node, PendingReboot]:
-        """Check the guards, note the boot ID, pause observations of the node."""
-        n = self.node(p["node"])
-        via = p["via"]
-        timeout = duration_or(p["timeout"], 15 * 60)
-        self.confirm("node.reboot", n.name)
-        self.disrupt(n, "node.reboot")
-        try:
-            old = self.ssh.boot_id(ctx.with_timeout(30), n)
-        except Exception as e:
-            raise RunError(f"reading boot ID before the reboot: {e}") from None
-        pending = PendingReboot(via, old, time.time(), time.monotonic() + timeout, timeout, [])
-        self.log.printf(f"rebooting {n.name} via {via} (boot_id {old})")
-        self.r.event("engine", "reboot.requested", n.name, {"backend": via, "boot_id": old})
-        pending.paused = self.before_reboot(ctx, n)
-        return n, pending
 
     def abandon_reboot(self, ctx: Context, n: Node, pending: PendingReboot, reason: str) -> None:
         """A reboot that was never issued: observations continue in this boot."""
@@ -832,11 +728,10 @@ class Run:
 
     # --- cluster ---
 
-    def rpc_apply(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(manifest="str", undo="optbool").decode(raw)
-        with_undo = p["undo"] is None or p["undo"]
+    def k8s_apply(self, manifest: str, with_undo: bool = True) -> dict[str, Any]:
+        ctx = self.ctx
         try:
-            objs = decode(p["manifest"])
+            objs = decode(manifest)
         except KubeError as e:
             raise params_error(str(e)) from None
         refs: list[dict[str, Any]] = []
@@ -855,67 +750,75 @@ class Run:
             refs.append(ref.to_json())
         return {"refs": refs, "undo_ids": undo_ids}
 
-    def rpc_get(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(api_version="str", kind="str", namespace="str", name="str").decode(raw)
-        return {"object": self.k.get(ctx, Ref(p["api_version"], p["kind"], p["name"], p["namespace"]))}
+    def k8s_get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> dict[str, Any]:
+        ctx = self.ctx
+        return {"object": self.k.get(ctx, Ref(api_version, kind, name, namespace or ""))}
 
-    def rpc_list(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(api_version="str",
-                 kind="str",
-                 namespace="str",
-                 all_namespaces="bool",
-                 label_selector="str",
-                 field_selector="str").decode(raw)
+    def k8s_list(self,
+                 api_version: str,
+                 kind: str,
+                 namespace: str | None = None,
+                 all_namespaces: bool = False,
+                 label_selector: str | None = None,
+                 field_selector: str | None = None) -> dict[str, Any]:
+        ctx = self.ctx
         return {
             "items":
             self.k.list(
                 ctx,
-                ListOptions(p["api_version"], p["kind"], p["namespace"], p["all_namespaces"], p["label_selector"],
-                            p["field_selector"]))
+                ListOptions(api_version, kind, namespace or "", all_namespaces, label_selector or "", field_selector
+                            or ""))
         }
 
-    def _ref(self, raw: Any) -> Ref:
-        p = Spec(api_version="str", kind="str", namespace="str", name="str").decode(raw)
-        return Ref(p["api_version"], p["kind"], p["name"], p["namespace"])
-
-    def rpc_patch(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(ref="map", type="str", patch="any", undo_patch="any").decode(raw)
-        ref = self._ref(p["ref"])
-        patch_type = p["type"] or "merge"
-        self.r.event("engine", "k8s.patch", "", {"ref": str(ref), "patch": p["patch"]})
+    def k8s_patch(self,
+                  api_version: str,
+                  kind: str,
+                  name: str,
+                  patch: Any,
+                  namespace: str | None = None,
+                  type: str = "merge",
+                  undo_patch: Any = None) -> dict[str, Any]:
+        ctx = self.ctx
+        ref = Ref(api_version, kind, name, namespace or "")
+        self.r.event("engine", "k8s.patch", "", {"ref": str(ref), "patch": patch})
         undo_id = 0
-        if p["undo_patch"] is not None:
-            undo_id = self.j.push(f"patch {ref} back", undo.k8s_patch(ref.to_json(), patch_type, p["undo_patch"]))
-        self.k.patch(ctx, ref, patch_type, p["patch"])
+        if undo_patch is not None:
+            undo_id = self.j.push(f"patch {ref} back", undo.k8s_patch(ref.to_json(), type, undo_patch))
+        self.k.patch(ctx, ref, type, patch)
         return {"undo_id": undo_id}
 
-    def rpc_delete(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(ref="map", wait="any").decode(raw)
-        ref = self._ref(p["ref"])
-        wait = duration_or(p["wait"], 0)
+    def k8s_delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Any = 0) -> None:
+        ctx = self.ctx
+        ref = Ref(api_version, kind, name, namespace or "")
         self.r.event("engine", "k8s.delete", "", {"ref": str(ref)})
-        self.k.delete(ctx, ref, wait)
+        self.k.delete(ctx, ref, duration_or(wait, 0))
 
-    def rpc_play(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(play="str", limit="str", vars="map", undo_play="str", undo_limit="str", undo_vars="map",
-                 env="strmap").decode(raw)
+    def play(self,
+             play: str,
+             limit: str | None = None,
+             vars: dict[str, Any] | None = None,
+             undo_play: str | None = None,
+             undo_limit: str | None = None,
+             undo_vars: dict[str, Any] | None = None,
+             env: dict[str, str] | None = None) -> dict[str, Any]:
+        ctx = self.ctx
         self.ansible.available()
-        path = self.ansible.resolve(p["play"])
+        path = self.ansible.resolve(play)
         if not os.path.exists(path):
-            raise params_error(f"play {p['play']}: {path} does not exist")
-        self.r.event("engine", "ansible.play", p["limit"], {"play": p["play"], "vars": p["vars"]})
+            raise params_error(f"play {play}: {path} does not exist")
+        self.r.event("engine", "ansible.play", limit or "", {"play": play, "vars": vars})
         undo_id = 0
-        if p["undo_play"] or p["undo_vars"] is not None:
-            play = p["undo_play"] or p["play"]
-            limit = p["undo_limit"] or p["limit"]
-            undo_id = self.j.push(f"play {play} limit={limit} vars={json.dumps(p['undo_vars'])}",
-                                  undo.ansible(play, limit, p["undo_vars"], p["env"]))
-        self.ansible.play(ctx, p["play"], p["limit"], p["vars"], p["env"])
+        if undo_play or undo_vars is not None:
+            back = undo_play or play
+            back_limit = undo_limit or limit or ""
+            undo_id = self.j.push(f"play {back} limit={back_limit} vars={json.dumps(undo_vars)}",
+                                  undo.ansible(back, back_limit, undo_vars, env))
+        self.ansible.play(ctx, play, limit or "", vars, env)
         return {"undo_id": undo_id}
 
-    def rpc_undo_run(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(id="int").decode(raw)
-        self.j.run_one(ctx, p["id"], self.undo)
+    def undo_run(self, undo_id: int) -> None:
+        ctx = self.ctx
+        self.j.run_one(ctx, undo_id, self.undo)
 
     def undo(self, ctx: Context, a: UndoAction) -> None:
         """Perform one journalled undo action."""
@@ -939,10 +842,10 @@ class Run:
 
     # --- waits ---
 
-    def rpc_wait_node_ready(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(node="str", boot_id="str", timeout="any").decode(raw)
-        n = self.node(p["node"])
-        timeout = duration_or(p["timeout"], 600)
+    def wait_node_ready(self, node: str, boot_id: str | None = None, timeout: Any = None) -> dict[str, Any]:
+        ctx = self.ctx
+        n = self.node(node)
+        timeout = duration_or(timeout, 600)
         start = time.monotonic()
         last: Any = None
         while True:
@@ -952,7 +855,7 @@ class Run:
                 last = str(e)
             else:
                 last = st.to_json()
-                if st.ready and (not p["boot_id"] or st.boot_id == p["boot_id"]):
+                if st.ready and (not boot_id or st.boot_id == boot_id):
                     with self._lock:
                         self.disrupted.pop(n.name, None)
                     self.r.event("engine", "node.ready", n.name, {"boot_id": st.boot_id})
@@ -963,17 +866,21 @@ class Run:
             if e is not None:
                 raise RunError(str(e))
 
-    def rpc_wait_pods_settled(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(node="str", namespace="str", timeout="any", interval="any").decode(raw)
-        n = self.node(p["node"])
-        timeout = duration_or(p["timeout"], 600)
-        interval = duration_or(p["interval"], 5)
+    def wait_pods_settled(self,
+                          node: str,
+                          namespace: str | None = None,
+                          timeout: Any = None,
+                          interval: Any = None) -> dict[str, Any]:
+        ctx = self.ctx
+        n = self.node(node)
+        timeout = duration_or(timeout, 600)
+        interval = duration_or(interval, 5)
         start = time.monotonic()
         while True:
             state: dict[str, Any] = {}
             settled = False
             try:
-                states = self.k.pods_on_node(ctx, n.name, p["namespace"])
+                states = self.k.pods_on_node(ctx, n.name, (namespace or ""))
             except KubeError as e:
                 state["error"] = str(e)
             else:
@@ -993,27 +900,27 @@ class Run:
             if e is not None:
                 raise RunError(str(e))
 
-    def rpc_metric(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(name="str", value="float", unit="str", node="str").decode(raw)
-        if not p["name"]:
+    def metric(self, name: str, value: float, unit: str | None = None, node: str | None = None) -> None:
+        if not name:
             raise params_error("metric needs a name")
-        self.r.metric(p["name"], p["value"], p["unit"], p["node"])
+        self.r.metric(name, value, (unit or ""), (node or ""))
 
     # --- local commands ---
 
-    def rpc_local_exec(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def local_exec(self,
+                   cmd: str,
+                   timeout: Any = None,
+                   env: dict[str, str] | None = None,
+                   stream: bool = False) -> dict[str, Any]:
         """sh -c cmd on this machine, in the site file's directory. With stream, each output line
         also goes to the run log."""
-        p = Spec(cmd="str", timeout="any", env="strmap", stream="bool").decode(raw)
-        timeout = duration_or(p["timeout"], 60)
-        self.r.event("engine", "local.exec", "", {"cmd": truncate(p["cmd"], 300)})
+        ctx = self.ctx
+        timeout = duration_or(timeout, 60)
+        self.r.event("engine", "local.exec", "", {"cmd": truncate(cmd, 300)})
         environ = dict(os.environ)
-        environ.update(p["env"] or {})
-        on_line = self.log.prefixed("local| ") if p["stream"] else None
-        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", p["cmd"]],
-                           cwd=self.cwd,
-                           env=environ,
-                           on_line=on_line)
+        environ.update(env or {})
+        on_line = self.log.prefixed("local| ") if stream else None
+        done = run_command(ctx.with_timeout(timeout), ["sh", "-c", cmd], cwd=self.cwd, env=environ, on_line=on_line)
         return {
             "rc": done.rc if done.rc >= 0 else -1,
             "stdout": done.stdout.decode(errors="replace"),
@@ -1021,34 +928,34 @@ class Run:
             "duration": done.duration
         }
 
-    def rpc_health_report(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(phase="str", findings="list").decode(raw)
-        self.r.health([health_finding(f, p["phase"]) for f in p["findings"] or []])
+    def health_report(self, phase: str, findings: list[dict[str, Any]]) -> None:
+        self.r.health([health_finding(f, phase) for f in findings or []])
 
-    def rpc_collect_run(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def collect_run(self) -> None:
         """Run the collectors now (before recovery changes the state they should capture)."""
+        ctx = self.ctx
         with self._lock:
             already = self.collected
             self.collected = True
         if not already:
             self.collect(ctx)
 
-    def rpc_run_status(self, ctx: Context, raw: dict[str, Any]) -> Any:
+    def run_status(self) -> dict[str, Any]:
         failed, errors = self.r.counts()
         return {"failed_checks": failed, "errors": errors}
 
     # --- observations ---
 
-    def rpc_observe_start(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(nodes="strlist", samplers="strlist", max_duration="any").decode(raw)
-        samplers = list(p["samplers"] or [])
-        nodes = list(p["nodes"] or [])
+    def observe_start(self, nodes: list[str], samplers: list[str], max_duration: Any = None) -> dict[str, Any]:
+        ctx = self.ctx
+        samplers = list(samplers or [])
+        nodes = list(nodes or [])
         for s in samplers:
             if s not in SAMPLERS:
                 raise params_error(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
         if not samplers or not nodes:
             raise params_error("observe needs nodes and samplers")
-        max_age = duration_or(p["max_duration"], 6 * 3600)
+        max_age = duration_or(max_duration, 6 * 3600)
         with self._lock:
             obs = Observation(len(self.observations) + 1, nodes, samplers, max_age)
             self.observations.append(obs)
@@ -1061,12 +968,12 @@ class Run:
         self.r.event("engine", "observe.start", "", {"id": obs.id, "samplers": samplers, "nodes": nodes})
         return {"id": obs.id}
 
-    def rpc_observe_stop(self, ctx: Context, raw: dict[str, Any]) -> Any:
-        p = Spec(id="int").decode(raw)
+    def observe_stop(self, observation_id: int) -> dict[str, Any]:
+        ctx = self.ctx
         with self._lock:
-            obs = self.observations[p["id"] - 1] if 1 <= p["id"] <= len(self.observations) else None
+            obs = self.observations[observation_id - 1] if 1 <= observation_id <= len(self.observations) else None
         if obs is None:
-            raise params_error(f"no observation {p['id']}")
+            raise params_error(f"no observation {observation_id}")
         self.stop_observation(ctx, obs)
         self.r.event("engine", "observe.stop", "", {"id": obs.id})
         return {"nodes": obs.results}
@@ -1077,7 +984,7 @@ class Run:
                 continue
             try:
                 n = self.node(name)
-            except RPCError:
+            except KtestError:
                 continue
             self.stop_segment(ctx, obs, n)
 
@@ -1384,26 +1291,6 @@ class _LineWriter(io.TextIOBase):
             rest, self._partial = self._partial, ""
         if rest:
             self._out(rest)
-
-
-def dispatch(ctx: Context, methods: dict[str, Handler], method: str, params: Any) -> tuple[Any, RPCError | None]:
-    """One engine call: its result, or the error to answer with."""
-    h = methods.get(method)
-    if h is None:
-        return None, RPCError(CODE_METHOD, "unknown method " + method)
-    if ctx.err() is not None:
-        return None, RPCError(CODE_CANCELLED, "the run is being stopped")
-    try:
-        result = h(ctx, params or {})
-    except RPCError as e:
-        return None, e
-    except Exception as e:
-        if ctx.err() is not None:
-            return None, RPCError(CODE_CANCELLED, f"the run is being stopped: {e}")
-        return None, RPCError(CODE_FAILED, str(e))
-    if result is None:
-        result = {}
-    return result, None
 
 
 # --- entry points -----------------------------------------------------------------------------

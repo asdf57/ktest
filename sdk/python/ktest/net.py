@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ._json import JSON, Json, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._rpc import call
+from ._engine import call, engine
 
 if TYPE_CHECKING:
     from ._api import Duration, Result
@@ -38,7 +38,7 @@ REPLY_WAIT = 2
 
 
 def _record(name: str, ok: object, node: str | None, evidence: JSONInput) -> bool:
-    call("check", name=name, ok=bool(ok), severity="fail", node=node, evidence=evidence)
+    call(engine().check, name=name, ok=bool(ok), severity="fail", node=node, evidence=evidence)
     return bool(ok)
 
 

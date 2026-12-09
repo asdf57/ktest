@@ -24,12 +24,16 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
                                   └──REST──► kube API
 ```
 
-- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the handlers, the undo
+- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the undo
   journal, SSH, a small kube REST client, Ansible plays, and results. SSH uses the system OpenSSH
   client, so `~/.ssh/config`, agents, certificates and jump hosts apply.
 - **SDK** (`sdk/python/ktest/`): the API that tests import (`Test`, `Node`, `Pod`, `Json`,
-  `KtestClient`). Each SDK call goes to one engine handler, with JSON values for the params and
-  the result. The SDK uses only the standard library.
+  `KtestClient`). Each SDK call is a method call on the current run (`Run` in
+  `engine/core.py`), through `call(engine().exec, node=..., cmd=...)` in `ktest/_engine.py`. The
+  method has typed parameters and returns plain dicts. There is no JSON layer between the SDK and
+  the engine. `Run.connect` sets the current run; without one, `engine()` raises an error.
+- **Errors:** the engine raises `KtestError` or `GuardRefused`. `call` raises `Cancelled` if the
+  run stops. Other exceptions from the engine become `KtestError`.
 - **One process:** the scenario and the engine run in the same Python process. An interrupt
   (SIGINT, SIGTERM) raises `Cancelled` in the scenario code, at the point where it is. Then the
   engine runs the collectors and the undo journal. Each command and each wait has a timeout, so a

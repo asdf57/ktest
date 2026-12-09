@@ -46,7 +46,7 @@ from ._api import (
     shell,
 )
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
-from ._rpc import Cancelled, GuardRefused, KtestError
+from ._engine import Cancelled, GuardRefused, KtestError
 from ._scenario import MISSING, Param, Scenario, param, scenario
 from .session import KtestClient, KtestConfig
 

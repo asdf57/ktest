@@ -8,7 +8,8 @@ import traceback
 
 from . import _scenario, health
 from ._api import Test
-from ._rpc import Cancelled, call, call_obj
+from ._engine import Cancelled, call, engine
+from ._json import Json
 
 
 class LoadError(Exception):
@@ -40,7 +41,7 @@ def load(path: str) -> _scenario.Scenario:
 
 def run(scenario: _scenario.Scenario) -> None:
     """Run the health recipes, then the scenario. Errors go to the run (run.error), not to the caller."""
-    info = call_obj("run.info")
+    info = Json(call(engine().info))
     t = Test(info)
     try:
         for i, path in enumerate(info.strs("health")):
@@ -49,7 +50,7 @@ def run(scenario: _scenario.Scenario) -> None:
         before = health.ensure_healthy(t, "before")
         broken = [f for f in before if not f.fixed]
         if broken:
-            call("run.error",
+            call(engine().error,
                  message="the system is unhealthy before the test; the test does not run: " +
                  "; ".join(f"{f.recipe}: {f.after or f.problem}" for f in broken))
             return
@@ -62,7 +63,7 @@ def run(scenario: _scenario.Scenario) -> None:
         return
     finally:
         t.stop_background()
-    status = call_obj("run.status")
+    status = Json(call(engine().run_status))
     if status.int("failed_checks", default=0) or status.int("errors", default=0):
         _after_failure(t)
 
@@ -71,7 +72,7 @@ def _after_failure(t: Test) -> None:
     """A failed test can leave the system unusable. Save the state (collectors), then run the
     site's health recipes."""
     try:
-        call("collect.run")
+        call(engine().collect_run)
         health.ensure_healthy(t, "after")
     except Cancelled:
         pass
@@ -82,7 +83,7 @@ def _after_failure(t: Test) -> None:
 def _report(text: str, prefix: str = "") -> None:
     sys.stderr.write(text)
     try:
-        call("run.error", message=prefix + text.strip().splitlines()[-1] + "\n" + text)
+        call(engine().error, message=prefix + text.strip().splitlines()[-1] + "\n" + text)
     except Cancelled:
         pass
 

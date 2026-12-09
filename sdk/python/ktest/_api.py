@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_int, get_list, loads, plain
-from ._rpc import Cancelled, KtestError, call, call_obj
+from ._engine import Cancelled, KtestError, call, engine
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ class Handle:
 
     def undo(self) -> None:
         for undo_id in reversed(self.undo_ids):
-            call("undo.run", id=undo_id)
+            call(engine().undo_run, undo_id=undo_id)
         self.undo_ids = []
 
 
@@ -320,13 +320,14 @@ class Pod(Endpoint):
         """Run a command in the pod's network namespace, on its node. check=True raises CommandFailed unless
         it exits 0; undo=<cmd> runs in the namespace at cleanup."""
         undo_cmd = pod_netns_command(self.uid, undo) if undo is not None else None
-        raw = call_obj("node.exec",
-                       node=self.host,
-                       cmd=pod_netns_command(self.uid, cmd),
-                       sudo=sudo,
-                       timeout=timeout,
-                       stdin=stdin,
-                       undo=undo_cmd)
+        raw = Json(
+            call(engine().exec,
+                 node=self.host,
+                 cmd=pod_netns_command(self.uid, cmd),
+                 sudo=sudo,
+                 timeout=timeout,
+                 stdin=stdin,
+                 undo_cmd=undo_cmd))
         res = Result.from_raw(raw)
         if check and not res.ok:
             raise CommandFailed(self.label, cmd, res)
@@ -341,7 +342,8 @@ class Pod(Endpoint):
 def shell(cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
     """Run sh -c cmd on this machine, in the site file's directory. The output also goes to the run
     log. check=True raises CommandFailed if the exit code is not 0."""
-    res = Result.from_raw(call_obj("local.exec", cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True))
+    res = Result.from_raw(
+        Json(call(engine().local_exec, cmd=cmd, timeout=timeout, env=dict(env) if env else None, stream=True)))
     if check and not res.ok:
         raise CommandFailed("local", cmd, res)
     return res
@@ -428,13 +430,13 @@ class Node(Endpoint):
         """Run a command on the node over SSH. check=True raises CommandFailed unless it exits 0 (check=False
         to look at .rc yourself). undo=<cmd> is journalled before the command runs and runs at cleanup."""
         res = Result.from_raw(
-            call_obj("node.exec", node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo=undo))
+            Json(call(engine().exec, node=self.name, cmd=cmd, sudo=sudo, timeout=timeout, stdin=stdin, undo_cmd=undo)))
         if check and not res.ok:
             raise CommandFailed(self.name, cmd, res)
         return res
 
     def boot_id(self) -> str:
-        return call_obj("node.boot_id", node=self.name).str("boot_id")
+        return Json(call(engine().boot_id, node=self.name)).str("boot_id")
 
     def reachable(self, timeout: Duration = 30) -> bool:
         """Whether the node answers over SSH now (False while it is down or rebooting)."""
@@ -451,14 +453,14 @@ class Node(Endpoint):
         Returns when the node answers with a new boot ID. Raises an exception if it does not.
         Running observations continue in the new boot, from before containerd and kubelet start."""
         method = via or Ssh()
-        call("node.reboot.begin", node=self.name, timeout=timeout, via=method.name)
+        call(engine().reboot_begin, node=self.name, timeout=timeout, via=method.name)
         try:
             method.start(self)
         except BaseException as e:
             with contextlib.suppress(KtestError):  # the engine records the failed reboot; e is the cause
-                call("node.reboot.end", node=self.name, error=f"{type(e).__name__}: {e}")
+                call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
             raise
-        return Boot.from_raw(call_obj("node.reboot.end", node=self.name))
+        return Boot.from_raw(Json(call(engine().reboot_end, node=self.name)))
 
     def file(self, path: str) -> str | None:
         """The file's content, or None if it does not exist (read-only; sysctls are files too:
@@ -490,7 +492,7 @@ class Node(Endpoint):
     def collect(self, name: str, cmd: str, sudo: bool = True) -> None:
         """Register a read-only command whose output is saved to
         collect/<node>/<name> at the end of the run, on every exit path."""
-        call("collect.register", node=self.name, name=name, cmd=cmd, sudo=sudo)
+        call(engine().register_collector, node=self.name, name=name, cmd=cmd, sudo=sudo)
 
     def journal(
         self,
@@ -696,15 +698,13 @@ class Nodes:
 
     def _load(self) -> list[Node]:
         if self._nodes is None:
-            self._nodes = [
-                Node(Json(get_dict(raw)), self._inventory, self._test) for raw in get_list(call("nodes.list"))
-            ]
+            self._nodes = [Node(Json(get_dict(raw)), self._inventory, self._test) for raw in call(engine().node_list)]
         return self._nodes
 
     def _inventory(self) -> Json:
         with self._inventory_lock:  # nodes may ask from several threads at once
             if self._inventory_data is None:
-                self._inventory_data = call_obj("inventory.get")
+                self._inventory_data = Json(get_dict(call(engine().inventory)))
             return self._inventory_data
 
     def __iter__(self) -> Iterator[Node]:
@@ -731,11 +731,11 @@ class Nodes:
         return NodeGroup(n for n in self._load() if n.name != _name(node))
 
 
-def _ref(api_version: str, kind: str, name: str, namespace: str | None) -> JSON:
-    ref: JSON = {"api_version": api_version, "kind": kind, "name": name}
-    if namespace:
-        ref["namespace"] = namespace
-    return ref
+def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
+    """A mapping of JSON-shaped values as a dict of plain JSON values."""
+    if m is None:
+        return None
+    return {str(k): plain(v) for k, v in m.items()}
 
 
 class K8s:
@@ -752,11 +752,11 @@ class K8s:
             text = manifest
         else:
             text = "\n---\n".join(json.dumps(plain(m)) for m in manifest)
-        raw = call_obj("k8s.apply", manifest=text, undo=undo)
+        raw = Json(call(engine().k8s_apply, manifest=text, with_undo=undo))
         return Handle([get_int(i) for i in raw.list("undo_ids", default=[])])
 
     def get(self, api_version: str, kind: str, name: str, namespace: str | None = None) -> Json | None:
-        found = call_obj("k8s.get", **_ref(api_version, kind, name, namespace))
+        found = Json(call(engine().k8s_get, api_version=api_version, kind=kind, name=name, namespace=namespace))
         return found.obj("object") if found.get("object") is not None else None
 
     def list(
@@ -768,15 +768,14 @@ class K8s:
         label_selector: str | None = None,
         field_selector: str | None = None,
     ) -> builtins.list[Json]:
-        raw = call_obj(
-            "k8s.list",
-            api_version=api_version,
-            kind=kind,
-            namespace=namespace,
-            all_namespaces=all_namespaces or None,
-            label_selector=label_selector,
-            field_selector=field_selector,
-        )
+        raw = Json(
+            call(engine().k8s_list,
+                 api_version=api_version,
+                 kind=kind,
+                 namespace=namespace,
+                 all_namespaces=all_namespaces,
+                 label_selector=label_selector,
+                 field_selector=field_selector))
         return raw.objs("items")
 
     def pods(self,
@@ -812,15 +811,19 @@ class K8s:
         """Patch an object. `undo` is the patch (same type) that reverts it, applied at cleanup; undo=False
         keeps the change on purpose (there is no automatic undo for a patch)."""
         undo_patch = None if undo is False else undo
-        raw = call_obj("k8s.patch",
-                       ref=_ref(api_version, kind, name, namespace),
-                       type=type,
-                       patch=patch,
-                       undo_patch=undo_patch)
+        raw = Json(
+            call(engine().k8s_patch,
+                 api_version=api_version,
+                 kind=kind,
+                 name=name,
+                 namespace=namespace,
+                 type=type,
+                 patch=plain(patch),
+                 undo_patch=None if undo_patch is None else plain(undo_patch)))
         return Handle([raw.int("undo_id", default=0)])
 
     def delete(self, api_version: str, kind: str, name: str, namespace: str | None = None, wait: Duration = 0) -> None:
-        call("k8s.delete", ref=_ref(api_version, kind, name, namespace), wait=wait)
+        call(engine().k8s_delete, api_version=api_version, kind=kind, name=name, namespace=namespace, wait=wait)
 
     def rollout_restart(self, kind: str, name: str, namespace: str) -> None:
         """What `kubectl rollout restart` does: stamp the pod template so the controller rolls every pod."""
@@ -849,16 +852,15 @@ class Ansible:
         """Run an Ansible play (path relative to the site's ansible.project_dir).
         With undo_vars and/or undo_play, the undo play is journalled first and
         runs at cleanup, e.g. vars={"mode": "install"}, undo_vars={"mode": "uninstall"}."""
-        raw = call_obj(
-            "ansible.play",
-            play=play,
-            limit=_optional_name(limit),
-            vars=vars,
-            undo_vars=undo_vars,
-            undo_play=undo_play,
-            undo_limit=undo_limit,
-            env=dict(env) if env else None,
-        )
+        raw = Json(
+            call(engine().play,
+                 play=play,
+                 limit=_optional_name(limit),
+                 vars=_plain_map(vars),
+                 undo_vars=_plain_map(undo_vars),
+                 undo_play=undo_play,
+                 undo_limit=undo_limit,
+                 env=dict(env) if env else None))
         return Handle([raw.int("undo_id", default=0)])
 
 
@@ -889,7 +891,7 @@ class Observation:
         if self.stopped:
             return
         self.stopped = True
-        nodes = call_obj("observe.stop", id=self.id).obj("nodes")
+        nodes = Json(call(engine().observe_stop, observation_id=self.id)).obj("nodes")
         for node in nodes:
             self.segments[node] = [
                 Segment(
@@ -936,7 +938,7 @@ class Wait:
                    record: str | None = None) -> WaitResult:
         """Node Ready in the API (and reporting boot_id, if given). on_timeout="return" gives a falsy
         WaitResult instead of raising; record=<name> records the outcome as a check."""
-        raw = call_obj("wait.node_ready", node=_name(node), boot_id=boot_id, timeout=timeout)
+        raw = Json(call(engine().wait_node_ready, node=_name(node), boot_id=boot_id, timeout=timeout))
         return self._finish(f"{_name(node)} Ready", raw, on_timeout, record, node)
 
     def pods_settled(
@@ -951,7 +953,8 @@ class Wait:
         """Every pod on the node Running+Ready or finished, none Terminating.
         on_timeout="return" gives a falsy WaitResult instead of raising; record=<name>
         records the outcome as a check."""
-        raw = call_obj("wait.pods_settled", node=_name(node), namespace=namespace, timeout=timeout, interval=interval)
+        raw = Json(
+            call(engine().wait_pods_settled, node=_name(node), namespace=namespace, timeout=timeout, interval=interval))
         return self._finish(f"pods settled on {_name(node)}", raw, on_timeout, record, node)
 
     def new_boot(self,
@@ -1040,7 +1043,7 @@ class Background:
             pass
         except BaseException as e:
             text = traceback.format_exc()
-            call("run.error", message=f"background {self.name}: {e}\n{text}")
+            call(engine().error, message=f"background {self.name}: {e}\n{text}")
 
     def stop(self, timeout: Duration = 30) -> None:
         self.stopping.set()
@@ -1070,10 +1073,10 @@ class Test:
         return Json({**get_dict(plain(defaults)), **self.vars.obj(section)})
 
     def log(self, message: object) -> None:
-        call("log", message=str(message))
+        call(engine().log_line, message=str(message))
 
     def _event(self, name: str, node: "Node | str | None" = None, **attrs: JSONInput) -> None:
-        call("event", name=name, node=_optional_name(node), attrs=attrs or None)
+        call(engine().event, name=name, node=_optional_name(node), attrs=_plain_map(attrs) if attrs else None)
 
     def check(self,
               name: str,
@@ -1088,7 +1091,7 @@ class Test:
             evidence = {"rc": evidence.rc, "stdout": evidence.stdout.strip(), "stderr": evidence.stderr.strip()}
         else:
             evidence = _as_json(evidence)
-        call("check", name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
+        call(engine().check, name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
         return bool(ok)
 
     def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
@@ -1097,13 +1100,13 @@ class Test:
 
     def metric(self, name: str, value: float, unit: str = "", node: "Node | str | None" = None) -> None:
         """Record a number for comparing runs (metrics.json, timeline)."""
-        call("metric", name=name, value=float(value), unit=unit or None, node=_optional_name(node))
+        call(engine().metric, name=name, value=float(value), unit=unit or None, node=_optional_name(node))
 
     def artifact(self, name: str, content: "Evidence") -> str:
         """Save text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run dir."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
-        return call_obj("artifact.write", name=name, content=text).str("path")
+        return Json(call(engine().write_artifact, name=name, content=text)).str("path")
 
     def background(self, name: str, fn: Callable[[threading.Event], object]) -> Background:
         """Run fn(stopping) in a thread named `name`; `stopping` is set when the scenario ends (or on
@@ -1130,7 +1133,7 @@ class Test:
             names = [_name(n) for n in nodes]
         else:
             names = [_name(nodes)]
-        raw = call_obj("observe.start", nodes=list(names), samplers=list(samplers), max_duration=max_duration)
+        raw = Json(call(engine().observe_start, nodes=list(names), samplers=list(samplers), max_duration=max_duration))
         obs = Observation(raw.int("id"), list(samplers))
         try:
             yield obs

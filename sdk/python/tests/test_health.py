@@ -17,7 +17,7 @@ class EnsureHealthyTest(SDKTestCase):
         self.addCleanup(lambda: health._recipes.__setitem__(slice(None), saved))
 
     def reports(self) -> list[str]:
-        return [params["phase"] for method, params in self.calls if method == "health.report"]
+        return [params["phase"] for method, params in self.calls if method == "health_report"]
 
     def test_fixed_only_when_the_check_is_clean_again(self) -> None:
         state = {"broken": True}

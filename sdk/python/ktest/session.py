@@ -29,7 +29,7 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import TextIO, TypedDict, Unpack
 
-from . import _rpc
+from . import _engine
 from ._api import Test
 from ._json import Json, JSONValue
 
@@ -114,7 +114,8 @@ class KtestClient(Test):
 
 
 def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
-    """Load the site, open the state dir and route SDK calls to its handlers: run.info and the closer."""
+    """Load the site, open the state dir and make the run the engine of the SDK calls. Return the run info and
+    the closer."""
     # The engine loads only here: `import ktest` in a scenario process needs the standard library only.
     # pylint: disable=import-outside-toplevel
     from .engine import core
@@ -179,7 +180,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
 
     connection.enter_context(r.connect(ctx))
     try:
-        return _rpc.call_obj("run.info"), close
+        return Json(_engine.call(r.info)), close
     except BaseException:
         close()
         raise

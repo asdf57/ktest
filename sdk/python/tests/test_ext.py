@@ -34,7 +34,7 @@ class OsbTest(SDKTestCase):
     @override
     def setUp(self) -> None:
         super().setUp()
-        self.answer("nodes.list", NODES)
+        self.answer("node_list", NODES)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _OSB)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
