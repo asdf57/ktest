@@ -10,7 +10,7 @@ the test counts the iptables, ip6tables and portmap processes, and the processes
 xtables lock. The counts start early in the boot. The test fails if the processes pile up, if a
 portmap call does not end, or if kubelet stops a CNI call at its 120 s limit.
 
-portmap_v087_reboot.py is the same test with the fixed portmap. For details, see lib/portmap.py.
+portmap_v087_reboot.py is the same test with the fixed portmap. For details, see lib/portmap/.
 
 The param `reboot_command` is a command that reboots the node, for example through a power
 controller. Default: systemctl reboot through SSH.

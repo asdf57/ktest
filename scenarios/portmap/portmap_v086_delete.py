@@ -10,7 +10,7 @@ if a portmap call does not end, or if kubelet stops a CNI call at its 120 s limi
 
 On v0.8.6, the DEL of each pod runs approximately 16 iptables commands. For this reason, the test
 is expected to fail. portmap_v087_delete.py is the same test with the fixed portmap. For details,
-see lib/portmap.py.
+see lib/portmap/.
 """
 
 from portmap import V086, delete_test

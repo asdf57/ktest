@@ -41,7 +41,7 @@ the cluster while they run. The undo removes all the changes.
 The reboot tests take two params. `reboot_command` is a command that reboots the
 node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
 label that the CNI DaemonSet needs, for example `lab/flannel=yes`. Without it,
-the result of the v0.8.6 reboot test depends on chance. `lib/portmap.py`
+the result of the v0.8.6 reboot test depends on chance. `lib/portmap/`
 describes the problem and the results on the lab node.
 
 ```sh
