@@ -2,7 +2,7 @@
 # Python that ktest supports.
 TY := uv run --python 3.12 ty
 PYTHON := uv run --python 3.12 python
-PY_SRC := sdk/python scenarios demos hack
+PY_SRC := sdk/python scenarios demos hack cmd
 PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:demos
 
 .PHONY: agent test typecheck lint fmt clean kind kind-down

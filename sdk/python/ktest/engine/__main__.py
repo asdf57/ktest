@@ -1,5 +1,5 @@
 """python -m ktest.engine: the ktest command line."""
 
-from .cli import command
+from .cli import main
 
-command()
+main()

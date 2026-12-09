@@ -397,6 +397,30 @@ A session differs from a test run in three ways:
 `demos/lab.py` has the settings. Set `KTEST_SITE` and `KTEST_NODE` to use a
 different cluster.
 
+## Commands
+
+Each Python file in `cmd/` is a `ktest` command. `cmd/drain_and_reboot.py` gives
+`ktest drain-and-reboot`. ktest uses [click](https://click.palletsprojects.com) for
+the arguments and options. `@command` adds `--site` and `--yes`, opens a
+`KtestClient` and gives it to the function. When the function ends, the client
+closes and runs the undo entries.
+
+```python
+# cmd/uptime.py: `ktest uptime [NODE...]`
+import click
+from ktest import KtestClient, Node, NodeGroup
+from ktest.cli import command
+
+@command
+@click.argument("nodes", nargs=-1)
+def uptime(api: KtestClient, nodes: tuple[str, ...]) -> None:
+    """Show the time since the last boot of each node (default: all nodes)."""
+    group = NodeGroup(api.node(n) for n in nodes) if nodes else NodeGroup(api.nodes)
+    ...
+```
+
+The function must have the name of the file. `ktest --help` lists all commands.
+
 ## Results
 
 Each run writes a run directory:

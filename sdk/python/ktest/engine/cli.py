@@ -1,128 +1,179 @@
-"""`ktest` on the command line: run, sweep, compare, describe, doctor, health, recover, init."""
+"""`ktest` on the command line: the built-in commands (run, sweep, compare, describe, doctor, health,
+recover, init) and one command for each Python file in the cmd/ directory of the checkout."""
 
-import argparse
+import importlib.util
 import json
 import os
 import sys
 import threading
 import time
-from typing import Any, TextIO
+from collections.abc import Callable
+from typing import Any, TextIO, override
 
+import click
+
+from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
 from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted,
-                   load_env, resolve_params, run, run_scenario, sdk_path, stamp)
+                   ktest_home, load_env, resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, render
 
 
-def parser() -> argparse.ArgumentParser:
-    site = argparse.ArgumentParser(add_help=False)
-    site.add_argument("--site",
-                      default=os.environ.get("KTEST_SITE") or "site.yaml",
-                      help="site file (default $KTEST_SITE or ./site.yaml)")
-    yes = argparse.ArgumentParser(add_help=False)
-    yes.add_argument("--yes", action="store_true", help="do not ask before reboots")
-    p = argparse.ArgumentParser(prog="ktest")
-    sub = p.add_subparsers(dest="command", required=True, metavar="<command>")
+class Commands(click.Group):
+    """The built-in commands, and the commands in cmd/. cmd/drain_and_reboot.py gives the command
+    `ktest drain-and-reboot`. ktest imports a file only when it needs the command."""
 
-    c = sub.add_parser("run", parents=[site, yes], help="run a scenario")
-    c.add_argument("scenario")
-    c.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="scenario param (repeatable)")
+    @override
+    def list_commands(self, ctx: click.Context) -> list[str]:
+        return sorted([*super().list_commands(ctx), *_cmd_files()])
 
-    c = sub.add_parser("sweep", parents=[site, yes], help="run scenarios --repeat N times, interleaved")
-    c.add_argument("scenarios", nargs="+")
-    c.add_argument("--set",
-                   action="append",
-                   default=[],
-                   metavar="KEY=VALUE",
-                   help="param for every scenario that declares it (repeatable)")
-    c.add_argument("--repeat", type=int, default=1, help="runs per scenario")
-    c.add_argument("--resume", default="", metavar="DIR", help="continue this sweep dir")
-
-    c = sub.add_parser("compare", help="metrics per scenario over the runs of a sweep (or run dirs)")
-    c.add_argument("dirs", nargs="+")
-
-    c = sub.add_parser("describe", help="print a scenario's params")
-    c.add_argument("scenario")
-
-    sub.add_parser("doctor", parents=[site], help="check the site: API, SSH, sudo, clocks, tools on every node")
-    sub.add_parser("health", parents=[site], help="check the site's health recipes and fix what is broken")
-
-    c = sub.add_parser("recover", help="replay the pending undo entries of a run")
-    c.add_argument("run_dir")
-    c.add_argument("--site", default="", help="site file (default: the one the run used)")
-
-    c = sub.add_parser("init", parents=[site], help="write a site file (nodes, SSH, kubeconfig)")
-    c.add_argument("--kubeconfig", default=os.environ.get("KUBECONFIG", ""), help="kubeconfig path (required)")
-    c.add_argument("--ssh-user", default="", help="SSH user")
-    c.add_argument("--identity", default="", help="SSH private key")
-    c.add_argument("--certificate", default="", help="SSH certificate")
-    c.add_argument("--proxy-jump", default="", help="SSH jump host")
-    c.add_argument("--become", default="sudo", choices=["sudo", "none"])
-    c.add_argument("--from-ansible-inventory",
-                   default="",
-                   metavar="INVENTORY",
-                   help="take node addresses/users from this Ansible inventory")
-    c.add_argument("--group", default="", help="inventory group to import (default all)")
-    c.add_argument("--ansible-project-dir", default="", help="base dir for ansible.play paths")
-    c.add_argument("--force", action="store_true", help="overwrite an existing site file")
-    return p
+    @override
+    def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
+        found = super().get_command(ctx, cmd_name)
+        if found is None and cmd_name in _cmd_files():
+            found = _load_cmd(cmd_name)
+        return found
 
 
-# --- commands ----------------------------------------------------------------------------------
+def _cmd_dir() -> str:
+    home = ktest_home()
+    return os.path.join(home, "cmd") if home else ""
 
 
-def command() -> None:
-    """The `ktest` command (pyproject.toml [project.scripts]; `uv run ktest ...`)."""
-    sys.exit(main(sys.argv[1:]))
+def _cmd_files() -> list[str]:
+    d = _cmd_dir()
+    if not d or not os.path.isdir(d):
+        return []
+    return [f[:-3].replace("_", "-") for f in sorted(os.listdir(d)) if f.endswith(".py") and not f.startswith("_")]
 
 
-def main(argv: list[str], out: TextIO = sys.stdout, err: TextIO = sys.stderr) -> int:
+def _load_cmd(name: str) -> click.Command:
+    """Import cmd/<name>.py. The file must define a command with the name of the file."""
+    stem = name.replace("-", "_")
+    path = os.path.join(_cmd_dir(), stem + ".py")
+    spec = importlib.util.spec_from_file_location(f"ktest_cmd_{stem}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    found = getattr(module, stem, None)
+    if not isinstance(found, click.Command):
+        raise click.ClickException(f"{path}: no command named {stem} (use @ktest.cli.command)")
+    found.name = name
+    return found
+
+
+@click.group(cls=Commands)
+def main() -> None:
+    """ktest: tests for Kubernetes nodes."""
+
+
+def _finish(fn: Callable[[Context], int | None]) -> None:
+    """Run a built-in command and exit with its code. An error gives `ktest: <error>` and code 2."""
     try:
-        a = parser().parse_args(argv)
-    except SystemExit as e:
-        return e.code if isinstance(e.code, int) else 2
-    ctx = background()
-    code = 0
-    try:
-        if a.command == "run":
-            code = run(ctx, Options(a.site, a.scenario, a.set, a.yes, out))
-        elif a.command == "sweep":
-            code = sweep(ctx, a.site, a.scenarios, a.set, a.repeat, a.resume, a.yes, out)
-        elif a.command == "compare":
-            compare(a.dirs, out)
-        elif a.command == "describe":
-            out.write(json.dumps(describe(a.scenario).to_json(), indent=2) + "\n")
-        elif a.command == "doctor":
-            code = doctor(ctx, a.site, out)
-        elif a.command == "health":
-            code = health(ctx, a.site, out)
-        elif a.command == "recover":
-            code = recover(ctx, a.run_dir, a.site, out)
-        elif a.command == "init":
-            code = init_site(a, out)
+        code = fn(background()) or 0
     except Exception as e:
-        out.flush()
-        err.write(f"ktest: {e}\n")
-        return code or 2
-    return code
+        fail(e)
+    sys.exit(code)
 
 
-def init_site(a: argparse.Namespace, out: TextIO) -> int:
-    opts = InitOptions(a.kubeconfig, a.ssh_user, a.identity, a.certificate, a.proxy_jump, a.become,
-                       a.from_ansible_inventory, a.group, a.ansible_project_dir)
+@main.command("run")
+@click.argument("scenario")
+@click.option("--set", "sets", multiple=True, metavar="KEY=VALUE", help="A scenario param (repeatable).")
+@site_option
+@yes_option
+def run_cmd(scenario: str, sets: tuple[str, ...], site: str, yes: bool) -> None:
+    """Run a scenario."""
+    _finish(lambda ctx: run(ctx, Options(site, scenario, list(sets), yes, sys.stdout)))
+
+
+@main.command("sweep")
+@click.argument("scenarios", nargs=-1, required=True)
+@click.option("--set",
+              "sets",
+              multiple=True,
+              metavar="KEY=VALUE",
+              help="A param for each scenario that declares it (repeatable).")
+@click.option("--repeat", default=1, help="The runs for each scenario.")
+@click.option("--resume", default="", metavar="DIR", help="Continue the sweep in this directory.")
+@site_option
+@yes_option
+def sweep_cmd(scenarios: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, site: str,
+              yes: bool) -> None:
+    """Run the scenarios --repeat times, interleaved."""
+    _finish(lambda ctx: sweep(ctx, site, list(scenarios), list(sets), repeat, resume, yes, sys.stdout))
+
+
+@main.command("compare")
+@click.argument("dirs", nargs=-1, required=True)
+def compare_cmd(dirs: tuple[str, ...]) -> None:
+    """Show the metrics of each scenario over the runs of a sweep (or of run directories)."""
+    _finish(lambda _: compare(list(dirs), sys.stdout))
+
+
+@main.command("describe")
+@click.argument("scenario")
+def describe_cmd(scenario: str) -> None:
+    """Show the params of a scenario."""
+    _finish(lambda _: sys.stdout.write(json.dumps(describe(scenario).to_json(), indent=2) + "\n") and 0)
+
+
+@main.command("doctor")
+@site_option
+def doctor_cmd(site: str) -> None:
+    """Check the site: the API, SSH, sudo, the clocks, and the tools on each node."""
+    _finish(lambda ctx: doctor(ctx, site, sys.stdout))
+
+
+@main.command("health")
+@site_option
+def health_cmd(site: str) -> None:
+    """Check the health recipes of the site, and fix what is broken."""
+    _finish(lambda ctx: health(ctx, site, sys.stdout))
+
+
+@main.command("recover")
+@click.argument("run_dir")
+@click.option("--site", default="", help="The site file (default: the site file of the run).")
+def recover_cmd(run_dir: str, site: str) -> None:
+    """Run the undo entries of a run that did not run."""
+    _finish(lambda ctx: recover(ctx, run_dir, site, sys.stdout))
+
+
+@main.command("init")
+@site_option
+@click.option("--kubeconfig", default=lambda: os.environ.get("KUBECONFIG", ""), help="The kubeconfig (required).")
+@click.option("--ssh-user", "user", default="", help="The SSH user.")
+@click.option("--identity", default="", help="The SSH private key.")
+@click.option("--certificate", default="", help="The SSH certificate.")
+@click.option("--proxy-jump", default="", help="The SSH jump host.")
+@click.option("--become", default="sudo", type=click.Choice(["sudo", "none"]))
+@click.option("--from-ansible-inventory",
+              "inventory",
+              default="",
+              metavar="INVENTORY",
+              help="Read the node addresses and users from this Ansible inventory.")
+@click.option("--group", default="", help="The inventory group to read (default: all).")
+@click.option("--ansible-project-dir", "project_dir", default="", help="The base directory for ansible.play paths.")
+@click.option("--force", is_flag=True, help="Replace a site file that exists.")
+def init_cmd(site: str, force: bool, **fields: str) -> None:
+    """Write a site file (nodes, SSH, kubeconfig)."""
+    _finish(lambda _: init_site(site, force, InitOptions(**fields), sys.stdout))
+
+
+def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
     if not opts.kubeconfig:
         raise ParamError("init: --kubeconfig is required (or set KUBECONFIG)")
     if opts.inventory and not opts.project_dir:
         opts.project_dir = "."
-    if os.path.exists(a.site) and not a.force:
-        raise ParamError(f"init: {a.site} exists (use --force to overwrite)")
+    if os.path.exists(site) and not force:
+        raise ParamError(f"init: {site} exists (use --force to overwrite)")
     data = render(opts)
-    with open(a.site, "w", encoding="utf-8") as f:
+    with open(site, "w", encoding="utf-8") as f:
         f.write(data)
-    out.write(f"wrote {a.site}; check it with: ktest doctor --site {a.site}\n")
+    out.write(f"wrote {site}; check it with: ktest doctor --site {site}\n")
     return 0
 
 
@@ -427,6 +478,3 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
 
 
 __all__ = ["EXIT_CODES", "main"]
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

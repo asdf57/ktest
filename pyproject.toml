@@ -7,10 +7,13 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 # The scenario SDK is standard library only; the engine (ktest.engine) also needs PyYAML.
-dependencies = ["pyyaml>=6"]
+dependencies = [
+    "click>=8.5.1",
+    "pyyaml>=6",
+]
 
 [project.scripts]
-ktest = "ktest.engine.cli:command"   # uv run ktest ...
+ktest = "ktest.engine.cli:main"   # uv run ktest ...
 
 # Installed editable into .venv by `uv sync`, so every editor and type checker using .venv sees
 # the typed package (py.typed), not just ty with the extra-paths below.
@@ -35,6 +38,8 @@ based_on_style = "pep8"
 column_limit = 120
 
 [tool.pylint.main]
+# Read directories as file trees, not packages: a directory named cmd would be the stdlib module cmd.
+recursive = true
 py-version = "3.12"
 
 [tool.pylint.format]
@@ -80,7 +85,7 @@ venv = ".venv"
 extraPaths = ["sdk/python", "scenarios/flannel/lib", "demos"]
 
 [tool.ty.src]
-include = ["sdk/python", "scenarios", "demos", "hack"]
+include = ["sdk/python", "scenarios", "demos", "hack", "cmd"]
 
 [tool.ty.terminal]
 error-on-warning = true
