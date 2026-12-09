@@ -148,12 +148,6 @@ class ListOptions:
     label_selector: str = ""
     field_selector: str = ""
 
-    @classmethod
-    def from_json(cls, raw: JSON) -> "ListOptions":
-        return cls(str(raw.get("api_version") or ""), str(raw.get("kind") or ""), str(raw.get("namespace") or ""),
-                   bool(raw.get("all_namespaces")), str(raw.get("label_selector") or ""),
-                   str(raw.get("field_selector") or ""))
-
 
 @dataclass
 class _Mapping:

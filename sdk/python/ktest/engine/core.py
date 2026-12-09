@@ -35,8 +35,8 @@ from .journal import Journal, UndoAction
 from .kube import Client as KubeClient
 from .kube import KubeError, ListOptions, Ref, count_states, decode, format_counts
 from .proc import Context, background, run_command
-from .results import EXIT_CODES, Results, health_finding, print_verdicts, timestamp, write_json
-from .site import Node, Site, SiteError, load, resolve
+from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
+from .site import Node, Site, load, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
 from .summary import summarize
@@ -211,9 +211,6 @@ class Logger:
     def __init__(self, *outs: TextIO) -> None:
         self._outs = outs
         self._lock = threading.Lock()
-
-    def printf(self, message: str) -> None:
-        self.line(message)
 
     def line(self, s: str) -> None:
         text = f"{time.strftime('%H:%M:%S')} {s.rstrip(chr(10))}\n"
@@ -442,7 +439,7 @@ class Run:
     def execute(self, parent: Context) -> int:
         """Run the scenario in this process, then the collectors and undo, and write the verdicts."""
         started = timestamp(fraction=False)
-        self.log.printf(f"run {self.id}: scenario {self.meta.name} params {json.dumps(self.params)}")
+        self.log.line(f"run {self.id}: scenario {self.meta.name} params {json.dumps(self.params)}")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
         phase, signals = "scenario", 0
@@ -453,12 +450,12 @@ class Run:
             interrupted.set()  # a sweep stops after this run
             if phase == "scenario":
                 phase = "stopping"
-                self.log.printf("interrupted: the scenario stops, then collectors and undo run"
-                                " (send the signal again to stop the cleanup)")
+                self.log.line("interrupted: the scenario stops, then collectors and undo run"
+                              " (send the signal again to stop the cleanup)")
                 scenario_ctx.cancel()
                 raise Cancelled("interrupted")  # in the scenario code, at the point where it is now
             if signals > 1:
-                self.log.printf("second signal: the cleanup stops")
+                self.log.line("second signal: the cleanup stops")
                 cleanup_ctx.cancel()
 
         previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
@@ -488,11 +485,11 @@ class Run:
                 collected = self.collected
             if not collected:
                 self.collect(cleanup)
-            left = self.j.run_all(cleanup, self.undo, self.log.printf)
+            left = self.j.run_all(cleanup, self.undo, self.log.line)
             try:
                 verdicts = self.r.finish(self.meta.name, started, left)
             except OSError as e:
-                self.log.printf(f"writing verdicts: {e}")
+                self.log.line(f"writing verdicts: {e}")
                 raise
             print_verdicts(verdicts, self.log.write, self.dir)
             return EXIT_CODES[str(verdicts["status"])]
@@ -515,7 +512,7 @@ class Run:
 
     def collect(self, ctx: Context) -> None:
         """The registered and default collectors; failures are logged, never fatal."""
-        self.log.printf("collecting")
+        self.log.line("collecting")
         directory = os.path.join(self.dir, "collect")
         cluster = os.path.join(directory, "cluster")
         os.makedirs(cluster, exist_ok=True)
@@ -529,7 +526,7 @@ class Run:
                 try:
                     items = self.kube.list(ctx, opts)
                 except KubeError as e:
-                    self.log.printf(f"collector {name} failed: {e}")
+                    self.log.line(f"collector {name} failed: {e}")
                     continue
                 write_json(os.path.join(cluster, name), items)
         with self._lock:
@@ -544,14 +541,14 @@ class Run:
                     try:
                         n = self.node(c.node)
                     except KtestError as e:
-                        self.log.printf(f"collector {c.node}/{c.name}: {e}")
+                        self.log.line(f"collector {c.node}/{c.name}: {e}")
                         return
                     path = os.path.join(directory, c.node, c.name)
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     try:
                         res = self.ssh.run(ctx.with_timeout(300), n, c.cmd, c.sudo)
                     except Exception as e:
-                        self.log.printf(f"collector {c.node}/{c.name} failed: {e}")
+                        self.log.line(f"collector {c.node}/{c.name} failed: {e}")
                         _write(path + ".error", str(e) + "\n")
                         return
                     _write(path, res.stdout)
@@ -582,7 +579,7 @@ class Run:
         self.r.error(message)
 
     def log_line(self, message: str) -> None:
-        self.log.printf(message)
+        self.log.line(message)
 
     def event(self, name: str, node: str | None = None, attrs: dict[str, Any] | None = None) -> None:
         self.r.event("scenario", name, (node or ""), attrs)
@@ -597,7 +594,7 @@ class Run:
         if severity not in ("fail", "warn"):
             raise params_error("severity must be fail or warn")
         verdict = self.r.check(name, ok, severity, (node or ""), evidence)
-        self.log.printf(f"check {verdict}: {name}")
+        self.log.line(f"check {verdict}: {name}")
         return {"verdict": verdict}
 
     def write_artifact(self, name: str, content: str) -> dict[str, Any]:
@@ -702,7 +699,7 @@ class Run:
         except Exception as e:
             raise RunError(f"reading boot ID before the reboot: {e}") from None
         pending = PendingReboot(via, old, time.time(), time.monotonic() + seconds_left, seconds_left, [])
-        self.log.printf(f"rebooting {n.name} via {via} (boot_id {old})")
+        self.log.line(f"rebooting {n.name} via {via} (boot_id {old})")
         self.r.event("engine", "reboot.requested", n.name, {"backend": via, "boot_id": old})
         pending.paused = self.before_reboot(self.ctx, n)
         with self._lock:
@@ -750,13 +747,13 @@ class Run:
                 if down is None:
                     down = timestamp()
                     self.r.event("engine", "node.unreachable", n.name, None)
-                    self.log.printf(f"{n.name} is down")
+                    self.log.line(f"{n.name} is down")
                 continue
             if bid != pending.old:
                 up = timestamp()
                 self.r.event("engine", "node.booted", n.name, {"boot_id": bid})
-                self.log.printf(f"{n.name} is back with boot_id {bid},"
-                                f" {time.time() - pending.requested:.0f}s after the reboot was requested")
+                self.log.line(f"{n.name} is back with boot_id {bid},"
+                              f" {time.time() - pending.requested:.0f}s after the reboot was requested")
                 self.after_reboot(ctx, n, pending.paused)
                 return {
                     "node": n.name,
@@ -970,7 +967,8 @@ class Run:
         }
 
     def health_report(self, phase: str, findings: list[dict[str, Any]]) -> None:
-        self.r.health([health_finding(f, phase) for f in findings or []])
+        """Record the health findings of a phase. Empty texts are left out."""
+        self.r.health([{"phase": phase, **{k: v for k, v in f.items() if v != ""}} for f in findings])
 
     def collect_run(self) -> None:
         """Run the collectors now (before recovery changes the state they should capture)."""
@@ -1078,7 +1076,7 @@ class Run:
             err = str(e)
         if err is not None:
             errors["segment"] = err
-            self.log.printf(f"observe {obs.id} on {n.name}: segment {s.seq} lost: {err}")
+            self.log.line(f"observe {obs.id} on {n.name}: segment {s.seq} lost: {err}")
         else:
             self.summarize(result, errors, os.path.join(self.dir, local), obs.samplers)
         if errors:
@@ -1118,8 +1116,8 @@ class Run:
             try:
                 self.arm_boot_sampler(ctx, o, n)
             except Exception as e:
-                self.log.printf(f"observe {o.id}: arming the boot sampler on {n.name} failed ({e});"
-                                " observing resumes once SSH is back")
+                self.log.line(f"observe {o.id}: arming the boot sampler on {n.name} failed ({e});"
+                              " observing resumes once SSH is back")
         return paused
 
     def after_reboot(self, ctx: Context, n: Node, paused: list[Observation]) -> None:
@@ -1134,13 +1132,13 @@ class Run:
                 active = False
             if active:
                 o.active[n.name] = Segment(seq, unit, f"{self.node_dir()}/boot-o{o.id}", 0, True)
-                self.log.printf(f"observe {o.id} on {n.name}: boot sampler running since early boot")
+                self.log.line(f"observe {o.id} on {n.name}: boot sampler running since early boot")
                 continue
-            self.log.printf(f"observe {o.id} on {n.name}: boot sampler did not run; starting samplers now")
+            self.log.line(f"observe {o.id} on {n.name}: boot sampler did not run; starting samplers now")
             try:
                 self.start_segment(ctx, o, n)
             except Exception as e:
-                self.log.printf(f"observe {o.id} on {n.name}: {e}")
+                self.log.line(f"observe {o.id} on {n.name}: {e}")
 
     def boot_unit(self, o: Observation) -> str:
         return f"ktest-boot-{self.id}-o{o.id}.service"
@@ -1226,7 +1224,7 @@ mv "$d/ktest-agent.tmp" "$d/ktest-agent\""""
         res = self.ssh.run(ctx.with_timeout(300), n, upload, True, binary)
         if res.rc != 0:
             raise RunError(f"copying ktest-agent to {n.name}: rc={res.rc} {res.stderr.strip()}")
-        self.log.printf(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {n.name}")
+        self.log.line(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {n.name}")
         return path
 
     def pull_dir(self, ctx: Context, n: Node, remote: str, local: str) -> None:
@@ -1371,9 +1369,3 @@ def health(ctx: Context, site_path: str, out: TextIO) -> int:
                 scenario=os.path.join(sdk_path(), "ktest", "builtin", "health_check.py"),
                 yes=True,
                 out=out))
-
-
-__all__ = [
-    "Env", "Meta", "Options", "ParamError", "RunError", "SiteError", "describe", "health", "load_env", "resolve_params",
-    "run", "run_scenario"
-]

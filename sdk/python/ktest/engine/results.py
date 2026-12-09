@@ -44,21 +44,6 @@ def compute_status(checks: list[Record], errors: list[str], undo_left: int) -> s
     return PASSED
 
 
-def health_finding(raw: dict[str, Any], phase: str) -> Record:
-    """A health finding from the SDK (its ts is set when recorded)."""
-    f: Record = {
-        "phase": phase,
-        "recipe": str(raw.get("recipe") or ""),
-        "problem": str(raw.get("problem") or ""),
-        "fixed": bool(raw.get("fixed"))
-    }
-    if raw.get("after"):
-        f["after"] = str(raw["after"])
-    if raw.get("error"):
-        f["error"] = str(raw["error"])
-    return f
-
-
 class Results:
 
     def __init__(self, directory: str) -> None:

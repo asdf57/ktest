@@ -88,12 +88,6 @@ class Site:
     health: list[str] = field(default_factory=list)
     path: str = field(default="", init=False)  # the file itself, not a key in it
 
-    def spec(self, name: str) -> NodeSpec | None:
-        for n in self.nodes:
-            if n.name == name:
-                return n
-        return None
-
 
 _SCALARS: dict[Any, str] = {str: "a string", int: "an integer", bool: "true or false"}
 

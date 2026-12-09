@@ -157,6 +157,3 @@ class Client:
         for n in nodes:
             base = self._args(n)
             subprocess.run(["ssh", *base[:-1], "-O", "exit", base[-1]], capture_output=True, check=False)
-
-
-__all__ = ["Client", "ConnectError", "Result", "SSHError", "quote"]

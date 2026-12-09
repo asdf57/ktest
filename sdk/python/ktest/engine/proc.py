@@ -42,9 +42,6 @@ class Context:
     def with_timeout(self, seconds: float) -> "Context":
         return Context(self, time.monotonic() + seconds)
 
-    def with_deadline(self, monotonic_deadline: float) -> "Context":
-        return Context(self, monotonic_deadline)
-
     def child(self) -> "Context":
         return Context(self)
 

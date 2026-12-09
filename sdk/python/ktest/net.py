@@ -21,17 +21,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ._json import JSON, Json, JSONInput, JSONValue, get_dict, get_list, loads, plain
+from ._json import JSON, Json, JSONInput, JSONValue, plain
 from ._engine import call, engine
 
 if TYPE_CHECKING:
     from ._api import Duration, Result
-
-
-def _loads(text: str) -> list[Json]:
-    """A JSON list of objects printed by ip/tc (empty output: none)."""
-    return [Json(get_dict(item)) for item in get_list(loads(text or "[]"))]
-
 
 # Echo requests ping sends 0.2 s apart; a reply is waited for at most this long.
 REPLY_WAIT = 2
@@ -78,7 +72,7 @@ class Endpoint:
     def interfaces(self) -> list[Interface]:
         """The namespace's interfaces (ip -j -d addr)."""
         found: list[Interface] = []
-        for link in _loads(self.run("ip -j -d addr show", timeout=30, check=False).stdout):
+        for link in self.run("ip -j -d addr show", timeout=30, check=False).json_list():
             kind = link.str("linkinfo", "info_kind", default="")
             vlan_id = link.int("linkinfo", "info_data", "id", default=None) if kind == "vlan" else None
             found.append(
@@ -113,12 +107,11 @@ class Endpoint:
 
     def tc(self, dev: str) -> "TcState":
         """The tc qdiscs and filters on one device in this namespace (tc -j -s -d)."""
-        qdiscs = _loads(self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False).stdout)
+        qdiscs = self.run(f"tc -j -s -d qdisc show dev {shlex.quote(dev)}", timeout=30, check=False).json_list()
         filters: dict[str, list[Json]] = {}
         for direction in ("ingress", "egress"):
-            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30,
-                           check=False).stdout
-            filters[direction] = [e for e in _loads(out) if e.has("options")]
+            out = self.run(f"tc -j -s -d filter show dev {shlex.quote(dev)} {direction}", timeout=30, check=False)
+            filters[direction] = [e for e in out.json_list() if e.has("options")]
         return TcState(self, dev, qdiscs, filters)
 
 
@@ -177,7 +170,7 @@ class Probe:
         route_cmd = f"ip -j route get {shlex.quote(self.target.address)}"
         if self._via:
             route_cmd += f" oif {shlex.quote(self._via)}"
-        routes = _loads(self.source.run(route_cmd + " 2>/dev/null || echo []", timeout=30, check=False).stdout)
+        routes = self.source.run(route_cmd + " 2>/dev/null || echo []", timeout=30, check=False).json_list()
         if routes:
             result.out_interface = routes[0].str("dev", default="")
             result.source_address = routes[0].str("prefsrc", default="")

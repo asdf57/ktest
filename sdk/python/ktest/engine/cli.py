@@ -14,8 +14,8 @@ import click
 
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
-from .core import (EXIT_CODES, Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted,
-                   bundle_path, ktest_home, load_env, resolve_params, run, run_scenario, sdk_path, stamp)
+from .core import (Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted, bundle_path,
+                   ktest_home, load_env, resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
@@ -365,16 +365,16 @@ def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
         r.log = log
         r.ansible = Runner(env.site.ansible, log.prefixed(""))
         r.journal = j
-        log.printf(f"recover {run_dir}: {len(j.pending())} pending undo entries")
-        left = j.run_all(ctx, r.undo, log.printf)
+        log.line(f"recover {run_dir}: {len(j.pending())} pending undo entries")
+        left = j.run_all(ctx, r.undo, log.line)
         try:
             update_verdicts(os.path.join(run_dir, "verdicts.json"), left)
         except (OSError, ValueError) as e:
-            log.printf(f"updating verdicts: {e}")
+            log.line(f"updating verdicts: {e}")
         if left > 0:
-            log.printf(f"{left} undo entries still left")
+            log.line(f"{left} undo entries still left")
             return 3
-        log.printf("cleanup complete")
+        log.line("cleanup complete")
         return 0
 
 
@@ -490,6 +490,3 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
         except Exception:
             rep["sudo"] = "FAIL"
     return rep
-
-
-__all__ = ["EXIT_CODES", "main"]

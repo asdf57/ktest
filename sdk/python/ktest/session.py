@@ -154,7 +154,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     os.mkdir(control)
     r.ssh.multiplex(control)
     r.ssh.warm(r.nodes)
-    r.log.printf(f"session {r.id}")
+    r.log.line(f"session {r.id}")
     r.r.event("engine", "scenario.start", "", {"params": {}})
     connection = contextlib.ExitStack()
 
@@ -165,7 +165,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
             r.r.event("engine", "scenario.end", "", None)
             cleanup = background().with_timeout(30 * 60)
             r.stop_all_observations(cleanup)
-            left = r.j.run_all(cleanup, r.undo, r.log.printf)
+            left = r.j.run_all(cleanup, r.undo, r.log.line)
             verdicts = r.r.finish("session", started, left)
             core.print_verdicts(verdicts, r.log.write, r.dir)
             return str(verdicts["status"])
