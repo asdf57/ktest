@@ -12,10 +12,11 @@ from typing import Any, TextIO, override
 
 import click
 
+from .._engine import KtestError
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
-from .core import (Env, Logger, Meta, Options, ParamError, Run, RunError, describe, health, interrupted, bundle_path,
-                   ktest_home, load_env, resolve_params, run, run_scenario, sdk_path, stamp)
+from .core import (Env, Logger, Meta, Options, ParamError, Run, describe, health, interrupted, bundle_path, ktest_home,
+                   load_env, resolve_params, run, run_scenario, sdk_path, stamp)
 from .journal import Journal
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
@@ -317,7 +318,7 @@ def compare(paths: list[str], out: TextIO) -> None:
             with open(os.path.join(p, "run.json"), encoding="utf-8") as f:
                 info = json.load(f)
         except OSError:
-            raise RunError(f"{p}: not a sweep or run dir") from None
+            raise KtestError(f"{p}: not a sweep or run dir") from None
         except ValueError:
             info = {}
         add(str(((info or {}).get("meta") or {}).get("name") or ""), p)
@@ -417,7 +418,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     try:
         server = env.kube.server_version(ctx)
     except Exception as e:
-        raise RunError(f"API {env.kube.host}: {e}") from None
+        raise KtestError(f"API {env.kube.host}: {e}") from None
     out.write(f"site:     {env.site.path}\n")
     out.write(f"cluster:  {env.kube.host} (kubernetes {server}), {len(env.nodes)} nodes\n")
     try:

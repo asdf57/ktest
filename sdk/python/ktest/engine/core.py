@@ -44,15 +44,6 @@ from .summary import summarize
 SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "xtables_lock"]
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
-
-def guard_error(message: str) -> GuardRefused:
-    return GuardRefused(message)
-
-
-def params_error(message: str) -> KtestError:
-    return KtestError(message)
-
-
 # Set when a run was stopped by a signal, so a sweep stops instead of going on.
 interrupted = threading.Event()
 
@@ -341,7 +332,7 @@ def duration_or(v: Any, fallback: float) -> float:
             raise ValueError
         return seconds(v)
     except ValueError:
-        raise params_error(f"not a duration: {v!r}") from None
+        raise KtestError(f"not a duration: {v!r}") from None
 
 
 class Run:
@@ -432,7 +423,7 @@ class Run:
         for n in self.nodes:
             if n.name == name:
                 return n
-        raise params_error(f'unknown node "{name}"')
+        raise KtestError(f'unknown node "{name}"')
 
     # --- execute ---
 
@@ -592,14 +583,14 @@ class Run:
               evidence: Any = None) -> dict[str, Any]:
         severity = severity or "fail"
         if severity not in ("fail", "warn"):
-            raise params_error("severity must be fail or warn")
+            raise KtestError("severity must be fail or warn")
         verdict = self.r.check(name, ok, severity, (node or ""), evidence)
         self.log.line(f"check {verdict}: {name}")
         return {"verdict": verdict}
 
     def write_artifact(self, name: str, content: str) -> dict[str, Any]:
         if not is_local(name):
-            raise params_error("artifact name must be a relative path inside the run dir")
+            raise KtestError("artifact name must be a relative path inside the run dir")
         path = os.path.join(self.dir, "artifacts", os.path.normpath(name))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
@@ -612,7 +603,7 @@ class Run:
     def register_collector(self, node: str, name: str, cmd: str, sudo: bool = True) -> None:
         self.node(node)
         if not is_local(name):
-            raise params_error("collector name must be a relative path")
+            raise KtestError("collector name must be a relative path")
         with self._lock:
             self.collectors.append(Collector(name, node, cmd, sudo))
 
@@ -664,7 +655,7 @@ class Run:
         try:
             tty = open("/dev/tty", "r+", encoding="utf-8")  # noqa: SIM115
         except OSError:
-            raise guard_error(
+            raise GuardRefused(
                 f"{capability} on {node} needs confirmation and there is no terminal: pass --yes") from None
         with tty:
             tty.write(f"\n>>> {capability} on node {node}. Proceed? [y/N] ")
@@ -672,7 +663,7 @@ class Run:
             words = tty.readline().split()
         answer = words[0] if words else ""
         if answer not in ("y", "Y", "yes"):
-            raise guard_error(f"{capability} on {node} was not confirmed")
+            raise GuardRefused(f"{capability} on {node} was not confirmed")
         with self._lock:
             self.confirmed[key] = True
 
@@ -683,7 +674,7 @@ class Run:
         with self._lock:
             others = [name for name in self.disrupted if name != n.name]
             if others:
-                raise guard_error(
+                raise GuardRefused(
                     f"{capability} on {n.name} refused: {others[0]} is still disrupted (wait.node_ready on it first)")
             self.disrupted[n.name] = True
 
@@ -697,7 +688,7 @@ class Run:
         try:
             old = self.ssh.boot_id(self.ctx.with_timeout(30), n)
         except Exception as e:
-            raise RunError(f"reading boot ID before the reboot: {e}") from None
+            raise KtestError(f"reading boot ID before the reboot: {e}") from None
         pending = PendingReboot(via, old, time.time(), time.monotonic() + seconds_left, seconds_left, [])
         self.log.line(f"rebooting {n.name} via {via} (boot_id {old})")
         self.r.event("engine", "reboot.requested", n.name, {"backend": via, "boot_id": old})
@@ -714,10 +705,10 @@ class Run:
         with self._lock:
             pending = self.pending_reboots.pop(n.name, None)
         if pending is None:
-            raise params_error(f"no reboot of {n.name} was started")
+            raise KtestError(f"no reboot of {n.name} was started")
         if error:
             self.abandon_reboot(ctx, n, pending, error)
-            raise RunError(f"reboot of {n.name} via {pending.via}: {error}")
+            raise KtestError(f"reboot of {n.name} via {pending.via}: {error}")
         return self.await_reboot(ctx, n, pending)
 
     def abandon_reboot(self, ctx: Context, n: Node, pending: PendingReboot, reason: str) -> None:
@@ -733,13 +724,13 @@ class Run:
         first = True
         while True:
             if time.monotonic() > pending.deadline:
-                raise RunError(f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s"
-                               f" (down seen: {'yes' if down else 'no'})")
+                raise KtestError(f"reboot of {n.name}: boot ID still {pending.old} after {pending.timeout:g}s"
+                                 f" (down seen: {'yes' if down else 'no'})")
             # Check before the sleep: some reboot methods return only when the node is back.
             if not first:
                 e = ctx.sleep(3)
                 if e is not None:
-                    raise RunError(str(e))
+                    raise KtestError(str(e))
             first = False
             try:
                 bid = self.ssh.boot_id(ctx.with_timeout(15), n)
@@ -771,7 +762,7 @@ class Run:
         try:
             objs = decode(manifest)
         except KubeError as e:
-            raise params_error(str(e)) from None
+            raise KtestError(str(e)) from None
         refs: list[dict[str, Any]] = []
         undo_ids: list[int] = []
         for obj in objs:
@@ -779,8 +770,8 @@ class Run:
             if with_undo:
                 owner, exists = self.k.owner(ctx, ref)
                 if exists and owner != self.label:
-                    raise guard_error(f"{ref} already exists and was not created by this run; undo would delete it."
-                                      " Pass undo=False to change it without undo")
+                    raise GuardRefused(f"{ref} already exists and was not created by this run; undo would delete it."
+                                       " Pass undo=False to change it without undo")
             self.r.event("engine", "k8s.apply", "", {"ref": str(ref)})
             if with_undo:
                 undo_ids.append(self.j.push(f"delete {ref}", undo.k8s_delete(ref.to_json())))
@@ -843,7 +834,7 @@ class Run:
         self.ansible.available()
         path = self.ansible.resolve(play)
         if not os.path.exists(path):
-            raise params_error(f"play {play}: {path} does not exist")
+            raise KtestError(f"play {play}: {path} does not exist")
         self.r.event("engine", "ansible.play", limit or "", {"play": play, "vars": vars})
         undo_id = 0
         if undo_play or undo_vars is not None:
@@ -874,9 +865,9 @@ class Run:
             n = self.node(str(body.get("node") or ""))
             res = self.ssh.run(ctx.with_timeout(300), n, str(body.get("cmd") or ""), bool(body.get("sudo")))
             if res.rc != 0:
-                raise RunError(f"rc={res.rc} {truncate(res.stderr, 500)}")
+                raise KtestError(f"rc={res.rc} {truncate(res.stderr, 500)}")
         else:
-            raise RunError("empty undo action")
+            raise KtestError("empty undo action")
 
     # --- waits ---
 
@@ -902,7 +893,7 @@ class Run:
                 return {"ok": False, "elapsed": time.monotonic() - start, "state": last}
             e = ctx.sleep(2)
             if e is not None:
-                raise RunError(str(e))
+                raise KtestError(str(e))
 
     def wait_pods_settled(self,
                           node: str,
@@ -936,11 +927,11 @@ class Run:
                 return {"ok": False, "elapsed": time.monotonic() - start, "state": state}
             e = ctx.sleep(interval)
             if e is not None:
-                raise RunError(str(e))
+                raise KtestError(str(e))
 
     def metric(self, name: str, value: float, unit: str | None = None, node: str | None = None) -> None:
         if not name:
-            raise params_error("metric needs a name")
+            raise KtestError("metric needs a name")
         self.r.metric(name, value, (unit or ""), (node or ""))
 
     # --- local commands ---
@@ -991,9 +982,9 @@ class Run:
         nodes = list(nodes or [])
         for s in samplers:
             if s not in SAMPLERS:
-                raise params_error(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
+                raise KtestError(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
         if not samplers or not nodes:
-            raise params_error("observe needs nodes and samplers")
+            raise KtestError("observe needs nodes and samplers")
         max_age = duration_or(max_duration, 6 * 3600)
         with self._lock:
             obs = Observation(len(self.observations) + 1, nodes, samplers, max_age)
@@ -1003,7 +994,7 @@ class Run:
             try:
                 self.start_segment(ctx, obs, n)
             except Exception as e:
-                raise RunError(f"observe on {name}: {e}") from None
+                raise KtestError(f"observe on {name}: {e}") from None
         self.r.event("engine", "observe.start", "", {"id": obs.id, "samplers": samplers, "nodes": nodes})
         return {"id": obs.id}
 
@@ -1012,7 +1003,7 @@ class Run:
         with self._lock:
             obs = self.observations[observation_id - 1] if 1 <= observation_id <= len(self.observations) else None
         if obs is None:
-            raise params_error(f"no observation {observation_id}")
+            raise KtestError(f"no observation {observation_id}")
         self.stop_observation(ctx, obs)
         self.r.event("engine", "observe.stop", "", {"id": obs.id})
         return {"nodes": copy.deepcopy(obs.results)}
@@ -1047,7 +1038,7 @@ class Run:
                f"--out={directory} --samplers={','.join(obs.samplers)}")
         res = self.ssh.run(ctx.with_timeout(30), n, cmd, True)
         if res.rc != 0:
-            raise RunError(f"starting {unit}: rc={res.rc} {res.stderr.strip()}")
+            raise KtestError(f"starting {unit}: rc={res.rc} {res.stderr.strip()}")
         obs.active[n.name] = Segment(seq, unit, directory, undo_id)
 
     def stop_segment(self, ctx: Context, obs: Observation, n: Node) -> None:
@@ -1178,7 +1169,7 @@ systemctl daemon-reload
 systemctl enable --quiet {unit}"""
         res = self.ssh.run(ctx.with_timeout(60), n, script, True, body)
         if res.rc != 0:
-            raise RunError(f"rc={res.rc} {res.stderr.strip()}")
+            raise KtestError(f"rc={res.rc} {res.stderr.strip()}")
 
     def stop_all_observations(self, ctx: Context) -> None:
         with self._lock:
@@ -1193,7 +1184,7 @@ systemctl enable --quiet {unit}"""
         lines = res.stdout.strip().split("\n")
         arch = ARCHS.get(lines[0].strip())
         if arch is None:
-            raise RunError(f'{n.name}: unsupported architecture "{lines[0]}"')
+            raise KtestError(f'{n.name}: unsupported architecture "{lines[0]}"')
         binary = agent_binary(arch)
         want = hashlib.sha256(binary).hexdigest()
         if len(lines) > 1 and lines[1].strip() == want:
@@ -1223,7 +1214,7 @@ chmod 700 "$d/ktest-agent.tmp"
 mv "$d/ktest-agent.tmp" "$d/ktest-agent\""""
         res = self.ssh.run(ctx.with_timeout(300), n, upload, True, binary)
         if res.rc != 0:
-            raise RunError(f"copying ktest-agent to {n.name}: rc={res.rc} {res.stderr.strip()}")
+            raise KtestError(f"copying ktest-agent to {n.name}: rc={res.rc} {res.stderr.strip()}")
         self.log.line(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {n.name}")
         return path
 
@@ -1231,7 +1222,7 @@ mv "$d/ktest-agent.tmp" "$d/ktest-agent\""""
         """Copy a node directory here (tar over SSH) and remove it on the node."""
         res = self.ssh.run(ctx.with_timeout(300), n, f"tar -C {quote(remote)} -cf - . && rm -rf {quote(remote)}", True)
         if res.rc != 0:
-            raise RunError(f"reading {remote} on {n.name}: rc={res.rc} {res.stderr.strip()}")
+            raise KtestError(f"reading {remote} on {n.name}: rc={res.rc} {res.stderr.strip()}")
         os.makedirs(local, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(res.raw_stdout), mode="r:") as tar:
             for member in tar:
@@ -1264,14 +1255,14 @@ def agent_binary(arch: str) -> bytes:
             with open(os.path.join(bundle_path(), name), "rb") as f:
                 return f.read()
         except OSError:
-            raise RunError(f"no {name} in the package: install a release wheel (make wheel)") from None
+            raise KtestError(f"no {name} in the package: install a release wheel (make wheel)") from None
     out = os.path.join(home, ".cache", name)
     if shutil.which("go") is None or not _agent_stale(home, out):
         try:
             with open(out, "rb") as f:
                 return f.read()
         except OSError:
-            raise RunError(f"no {name} in {home}/.cache and no Go toolchain to build it") from None
+            raise KtestError(f"no {name} in {home}/.cache and no Go toolchain to build it") from None
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
@@ -1281,7 +1272,8 @@ def agent_binary(arch: str) -> bytes:
                           capture_output=True,
                           check=False)
     if proc.returncode != 0:
-        raise RunError(f"building {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
+        raise KtestError(
+            f"building {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
     os.replace(tmp, out)  # never a half-written binary in .cache
     with open(out, "rb") as f:
         return f.read()
@@ -1297,10 +1289,6 @@ def _agent_stale(home: str, binary: str) -> bool:
     for d, _, files in os.walk(os.path.join(home, "agent")):
         sources += [os.path.join(d, f) for f in files]
     return any(os.path.getmtime(p) > built for p in sources if os.path.exists(p))
-
-
-class RunError(Exception):
-    pass
 
 
 def _write(path: str, text: str) -> None:

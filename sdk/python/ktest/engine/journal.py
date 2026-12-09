@@ -7,6 +7,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, TypeAlias
 
+from .._engine import KtestError
 from .proc import Context
 from .results import timestamp
 
@@ -17,10 +18,6 @@ RELEASED = "released"
 
 # One undo action: exactly one of k8s_delete, k8s_patch, ansible, exec (as in undo.jsonl).
 UndoAction: TypeAlias = dict[str, Any]
-
-
-class JournalError(Exception):
-    pass
 
 
 class Entry:
@@ -74,7 +71,7 @@ class Journal:
             try:
                 raw = json.loads(line)
             except ValueError as e:
-                raise JournalError(f"{path}: {e}") from None
+                raise KtestError(f"{path}: {e}") from None
             id_ = int(raw.get("id") or 0)
             cur = self._entries.get(id_)
             if cur is None:
@@ -107,7 +104,7 @@ class Journal:
             try:
                 self._write(line)
             except OSError as e:
-                raise JournalError(f"writing undo journal: {e}") from None
+                raise KtestError(f"writing undo journal: {e}") from None
             self._next += 1
             self._entries[id_] = Entry(id_, desc, action, PENDING)
             return id_
@@ -116,7 +113,7 @@ class Journal:
         with self._lock:
             e = self._entries.get(id_)
             if e is None:
-                raise JournalError(f"no undo entry {id_}")
+                raise KtestError(f"no undo entry {id_}")
             line: dict[str, Any] = {"id": id_, "state": state}
             error = str(cause) if cause is not None else ""
             if error:
@@ -139,16 +136,16 @@ class Journal:
         with self._lock:
             e = self._entries.get(id_)
         if e is None:
-            raise JournalError(f"no undo entry {id_}")
+            raise KtestError(f"no undo entry {id_}")
         if e.state not in (PENDING, FAILED):
-            raise JournalError(f"undo {id_} is already {e.state}")
+            raise KtestError(f"undo {id_} is already {e.state}")
         try:
             do(ctx, e.action or {})
         except Exception as err:
             try:
                 self._mark(id_, FAILED, err)
             except Exception as mark_err:
-                raise JournalError(f"{err}\n{mark_err}") from None
+                raise KtestError(f"{err}\n{mark_err}") from None
             raise
         self._mark(id_, DONE, None)
 

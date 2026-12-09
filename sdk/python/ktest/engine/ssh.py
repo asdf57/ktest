@@ -6,6 +6,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
+from .._engine import KtestError
 from .proc import Context, background, run_command
 from .site import SSH, Node
 
@@ -17,19 +18,6 @@ class Result:
     stderr: str
     duration: float
     raw_stdout: bytes = b""
-
-
-class ConnectError(Exception):
-    """ssh itself failed (exit 255): the node was not reached."""
-
-    def __init__(self, node: str, stderr: str) -> None:
-        super().__init__(f"ssh to {node} failed: {stderr.strip()}")
-        self.node = node
-        self.stderr = stderr
-
-
-class SSHError(Exception):
-    pass
 
 
 def quote(s: str) -> str:
@@ -71,9 +59,9 @@ class Client:
                      done.stdout)
         e = ctx.err()
         if e is not None:
-            raise SSHError(f"ssh {n.name}: {e}")
+            raise KtestError(f"ssh {n.name}: {e}")
         if done.rc == 255:  # ssh's own failure; a remote command exiting 255 is reported the same way
-            raise ConnectError(n.name, res.stderr)
+            raise KtestError(f"ssh to {n.name} failed: {res.stderr.strip()}")  # exit 255: ssh did not reach the node
         if done.rc < 0:  # killed by a signal
             res.rc = -1
         return res
@@ -81,10 +69,10 @@ class Client:
     def boot_id(self, ctx: Context, n: Node) -> str:
         res = self.run(ctx, n, "cat /proc/sys/kernel/random/boot_id", False)
         if res.rc != 0:
-            raise SSHError(f"reading boot_id on {n.name}: rc={res.rc} {res.stderr.strip()}")
+            raise KtestError(f"reading boot_id on {n.name}: rc={res.rc} {res.stderr.strip()}")
         bid = res.stdout.strip()
         if not bid:
-            raise SSHError(f"empty boot_id on {n.name}")
+            raise KtestError(f"empty boot_id on {n.name}")
         return bid
 
     def _args(self, n: Node) -> list[str]:
