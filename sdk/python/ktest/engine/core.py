@@ -3,6 +3,7 @@ methods of Run), and on every exit path run collectors and the undo journal, the
 verdicts."""
 
 import contextlib
+import copy
 import datetime
 import hashlib
 import io
@@ -527,7 +528,8 @@ class Run:
     # --- the methods that the SDK calls ---
 
     def info(self) -> dict[str, Any]:
-        return {
+        # Copies: a test that changes them must not change the run.
+        return copy.deepcopy({
             "run_id": self.id,
             "run_label": self.label,
             "vars": self.site.vars,
@@ -535,7 +537,7 @@ class Run:
             "run_dir": self.dir,
             "scenario": self.meta.name,
             "params": self.params
-        }
+        })
 
     def error(self, message: str) -> None:
         self.r.error(message)
@@ -593,7 +595,7 @@ class Run:
         value, err = self._inventory
         if err is not None:
             raise err
-        return value
+        return copy.deepcopy(value)  # a test that changes it must not change the next answer
 
     def exec(self,
              node: str,
@@ -976,7 +978,7 @@ class Run:
             raise params_error(f"no observation {observation_id}")
         self.stop_observation(ctx, obs)
         self.r.event("engine", "observe.stop", "", {"id": obs.id})
-        return {"nodes": obs.results}
+        return {"nodes": copy.deepcopy(obs.results)}
 
     def stop_observation(self, ctx: Context, obs: Observation) -> None:
         for name in obs.nodes:
