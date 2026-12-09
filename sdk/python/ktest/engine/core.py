@@ -42,6 +42,7 @@ from .ssh import Client as SSHClient
 from .ssh import quote
 from .summary import summarize
 
+UNDO_DELETE_WAIT = 1800.0  # seconds: an undo waits this long until a deleted object is gone
 SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "procs", "xtables_lock"]
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
@@ -780,7 +781,7 @@ class Run:
     def undo(self, ctx: Context, a: UndoAction) -> None:
         """Perform one journalled undo action."""
         if a.get("k8s_delete"):
-            self.kube.delete(ctx, Ref.from_json(a["k8s_delete"]), 300)
+            self.kube.delete(ctx, Ref.from_json(a["k8s_delete"]), UNDO_DELETE_WAIT, self.log.line)
         elif a.get("k8s_patch"):
             body = a["k8s_patch"]
             self.kube.patch(ctx, Ref.from_json(body.get("ref") or {}), str(body.get("type") or ""), body.get("patch"))

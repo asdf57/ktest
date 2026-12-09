@@ -16,11 +16,13 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
 import yaml
 
+from .._api import PROGRESS_EVERY, progress_line
 from .proc import Context
 from .site import Discovered
 
@@ -459,8 +461,9 @@ class Client:
         except KubeError as e:
             raise KubeError(f"patch {ref}: {e}") from None
 
-    def delete(self, ctx: Context, ref: Ref, wait: float) -> None:
-        """Remove an object (absent is fine) and, when wait > 0, wait until it is gone."""
+    def delete(self, ctx: Context, ref: Ref, wait: float, progress: Callable[[str], None] | None = None) -> None:
+        """Remove an object (absent is fine) and, when wait > 0, wait until it is gone. `progress` gets
+        a "still waiting" line each PROGRESS_EVERY seconds."""
         m = self._mapping(ctx, ref.api_version, ref.kind)
         body = json.dumps({"kind": "DeleteOptions", "apiVersion": "v1", "propagationPolicy": "Foreground"}).encode()
         try:
@@ -471,7 +474,8 @@ class Client:
             raise KubeError(f"delete {ref}: {e}") from None
         if wait <= 0:
             return
-        deadline = time.monotonic() + wait
+        start = reported = time.monotonic()
+        deadline = start + wait
         while True:
             try:
                 if self.get(ctx, ref) is None:
@@ -480,6 +484,9 @@ class Client:
                 pass
             if time.monotonic() > deadline:
                 raise KubeError(f"delete {ref}: still present after {wait:g}s")
+            if progress and time.monotonic() - reported >= PROGRESS_EVERY:
+                reported = time.monotonic()
+                progress(progress_line(f"delete {ref}", reported - start, wait))
             e = ctx.sleep(1)
             if e is not None:
                 raise KubeError(str(e))
