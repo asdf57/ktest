@@ -35,7 +35,7 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(len(res.output.strip().splitlines()), 1, res.output)
 
     def test_colors_do_not_change_the_text(self) -> None:
-        text = "10:00:00 == a step\n10:00:00 check fail: x\n\n  ok   y [node]\nfailed  (runs/z)\n"
+        text = "10:00:00 [a step]\n10:00:00 check fail: x\n\n  ok   y [node]\nfailed  (runs/z)\n"
         self.assertNotEqual(paint(text), text)
         self.assertEqual(click.unstyle(paint(text)), text)
 

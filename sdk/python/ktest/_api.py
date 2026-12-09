@@ -1185,7 +1185,7 @@ class Test:
     @contextlib.contextmanager
     def step(self, name: str, node: "Node | str | None" = None) -> Generator[None]:
         """Name a phase of the scenario in the log and timeline."""
-        self.log(f"== {name}")
+        self.log(f"[{name}]")
         self._event("step.begin", node=node, step=name)
         start = time.monotonic()
         try:
