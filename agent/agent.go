@@ -4,7 +4,7 @@
 // files while a scenario runs, and probes that print one JSON document. It
 // only uses the standard library and /proc, so the ktest-agent binary stays
 // small enough to copy to every node on every boot.
-package agent
+package main
 
 import (
 	"context"

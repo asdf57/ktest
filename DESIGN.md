@@ -41,7 +41,7 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
   on disk: `ktest recover <run dir>` runs it.
 - **KtestClient:** runs the engine in the process of the caller, without a run directory. The run
   ends when the client closes.
-- **ktest-agent** (`cmd/ktest-agent`, `internal/agent`, Go): one static binary. The engine copies
+- **ktest-agent** (`agent/`, Go): one static binary. The engine copies
   it to a node over SSH. It runs the samplers that need sub-second intervals (section 6).
 
 ## 3. A run

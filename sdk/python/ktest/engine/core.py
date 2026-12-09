@@ -1233,7 +1233,7 @@ def agent_binary(arch: str) -> bytes:
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
-    proc = subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", tmp, "./cmd/ktest-agent"],
+    proc = subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", tmp, "./agent"],
                           cwd=home,
                           env=env,
                           capture_output=True,
@@ -1252,9 +1252,8 @@ def _agent_stale(home: str, binary: str) -> bool:
     except OSError:
         return True
     sources = [os.path.join(home, "go.mod")]
-    for top in ("cmd/ktest-agent", "internal/agent"):
-        for d, _, files in os.walk(os.path.join(home, top)):
-            sources += [os.path.join(d, f) for f in files]
+    for d, _, files in os.walk(os.path.join(home, "agent")):
+        sources += [os.path.join(d, f) for f in files]
     return any(os.path.getmtime(p) > built for p in sources if os.path.exists(p))
 
 

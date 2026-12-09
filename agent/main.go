@@ -13,8 +13,6 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-
-	"github.com/asdf57/ktest/internal/agent"
 )
 
 const usage = `usage: ktest-agent sample --out DIR --samplers a,b [options]   (runs until SIGTERM)
@@ -42,10 +40,10 @@ func main() {
 }
 
 func sample(args []string) int {
-	opts := agent.DefaultOptions()
+	opts := DefaultOptions()
 	fs := flag.NewFlagSet("sample", flag.ContinueOnError)
 	out := fs.String("out", "", "output directory")
-	names := fs.String("samplers", "", "comma-separated samplers: "+strings.Join(agent.Samplers(), ", "))
+	names := fs.String("samplers", "", "comma-separated samplers: "+strings.Join(Samplers(), ", "))
 	fs.StringVar(&opts.LockFile, "lock-file", opts.LockFile, "xtables lock file")
 	fs.DurationVar(&opts.LockEvery, "lock-every", opts.LockEvery, "xtables lock sampling interval")
 	fs.DurationVar(&opts.ExecEvery, "exec-every", opts.ExecEvery, "process scan interval")
@@ -62,7 +60,7 @@ func sample(args []string) int {
 	opts.Watch = list(*watch)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	if err := agent.Sample(ctx, *out, list(*names), opts); err != nil {
+	if err := Sample(ctx, *out, list(*names), opts); err != nil {
 		fmt.Fprintln(os.Stderr, "ktest-agent:", err)
 		return 1
 	}
