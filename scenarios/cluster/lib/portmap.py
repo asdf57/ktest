@@ -1,45 +1,54 @@
-"""The shared code of the portmap tests (portmap_v086_*.py and portmap_v087_*.py).
+"""Shared code for the portmap tests (portmap_v086_*.py and portmap_v087_*.py).
 
-The problem: the portmap CNI plugin v0.8.6 has no `len(PortMaps) == 0` guard in its DEL command. The
-guard came in v0.8.7 (containernetworking/plugins#509). Thus on v0.8.6 the DEL of each pod runs about
-16 iptables commands, also for a pod without hostPorts. With iptables-legacy, each command writes the
-full NAT table again while it holds the xtables lock. With 25,000 Services (about 125,000 NAT lines),
-one command takes 70-100 ms. When many pods stop at the same time, their portmap processes wait in a
-queue for the lock. In the lab (one worker, 4 CPUs) on v0.8.6:
-  - 30 pods: 33 portmap processes at once, the longest call 42 s.
-  - 80 pods: 83 at once, calls up to 99 s, pods Terminating up to 160 s.
-  - 106 pods: kubelet stops CNI calls at its 120 s limit. The portmap processes continue without
-    a parent (ppid 1), and kubelet logs DeadlineExceeded.
-On v0.8.7 the same pods ran no portmap iptables commands, and the longest call was 3 s.
+The problem:
+In portmap v0.8.6, the DEL command has no `len(PortMaps) == 0` guard. Version v0.8.7 adds this
+guard (containernetworking/plugins#509). On v0.8.6, the DEL of each pod runs approximately 16
+iptables commands. This also occurs for a pod that has no hostPorts.
 
-Note: the Debian package kubernetes-cni 0.8.7-00 contains the v0.8.6 plugins. Thus the tests use the
-upstream release archives, and they check the sha256 of portmap.
+With iptables-legacy, each command writes the full NAT table again. The command holds the xtables
+lock while it writes. With 25,000 Services, the NAT table has approximately 125,000 lines, and one
+command takes 70-100 ms. When many pods stop at the same time, their portmap processes wait in a
+queue for the lock.
+
+Lab results on v0.8.6 (one worker, 4 CPUs):
+  - 30 pods: 33 portmap processes at the same time. The longest call takes 42 s.
+  - 80 pods: 83 portmap processes at the same time. Calls take up to 99 s. Pods stay Terminating
+    for up to 160 s.
+  - 106 pods: kubelet stops CNI calls at its 120 s limit and logs DeadlineExceeded. The portmap
+    processes continue without a parent (ppid 1).
+On v0.8.7, the same pods cause no iptables commands from portmap. The longest call takes 3 s.
+
+The Debian package kubernetes-cni 0.8.7-00 contains the v0.8.6 plugins. For this reason, the tests
+use the upstream release archives. They also examine the sha256 of portmap.
 
 The setup:
-  1. Install the portmap version on the first node of the `workers` group. The undo puts the
-     original portmap back.
-  2. Add Services until the cluster has `services` of them (25,000 by default). Each Service has
-     one endpoint, a pause pod on a node other than the target node.
-  3. Start the work pods (pause, no hostPorts) on the target node, and wait until kube-proxy has
-     programmed the rules.
-Then the test stops the pods (delete test) or reboots the node (reboot test), and looks for a
+  1. Install the portmap version on the first node of the `workers` group. The undo installs the
+     original portmap again.
+  2. Add Services until the cluster has `services` Services (default: 25,000). Each Service has one
+     endpoint: a pause pod on a node that is not the target node.
+  3. Start the work pods on the target node. These are pause pods without hostPorts.
+  4. Wait until kube-proxy has written the rules.
+Then the delete test stops the pods, or the reboot test reboots the node. The test looks for a
 pile-up of portmap and iptables processes.
 
-After a reboot, the pile-up comes from the DELs: each sandbox ADD that fails because the CNI is not
-ready yet causes a DEL. If the CNI is ready before the pods start, no DEL runs and v0.8.6 passes.
-Thus the reboot test holds the CNI for `cni_hold` seconds after the boot (see `cni_hold_label`).
+The reboot test:
+After a reboot, the pile-up comes from DEL commands. When the CNI is not ready, the sandbox ADD of a
+pod fails, and kubelet runs a DEL for the failed sandbox. If the CNI is ready before the pods start,
+no DEL runs, and v0.8.6 passes. For this reason, the reboot test holds the CNI for `cni_hold`
+seconds after the boot (see `cni_hold_label`).
 
 The site file can change the defaults in `vars.portmap` (see DEFAULTS).
 
-Results on the lab node (beelink: cgroup v1, iptables-legacy, 124,852 NAT lines, 99 pods), 2026-12-09:
-  v0.8.6 delete  FAIL: 99 portmap processes at once, portmap DEL median 112 s, 102 lock waiters,
-                 DeadlineExceeded. The pods are gone after 179 s.
-  v0.8.7 delete  pass: all pods gone in 78 s.
-  v0.8.6 reboot  FAIL (Flannel held 120 s): 101 portmap processes and 89 iptables processes at once.
-                 All pods run again only 3 min after Flannel starts.
-  v0.8.7 reboot  pass (Flannel held 120 s): all pods run again 54 s after Flannel starts.
-Without the hold, v0.8.6 failed once (Flannel was late by chance) and passed once.
-The reboot tests ran without the startup hold script (flannel-first), as in prod.
+Results on the lab node, 2026-12-09 (beelink: cgroup v1, iptables-legacy, 124,852 NAT lines, 99 pods):
+  v0.8.6 delete  FAIL: 99 portmap processes at the same time. The median portmap DEL takes 112 s.
+                 102 processes wait for the lock. kubelet logs DeadlineExceeded. All pods are gone
+                 after 179 s.
+  v0.8.7 delete  PASS: all pods are gone after 78 s.
+  v0.8.6 reboot  FAIL (CNI held for 120 s): 101 portmap and 89 iptables processes at the same time.
+                 All pods run again 3 min after Flannel starts.
+  v0.8.7 reboot  PASS (CNI held for 120 s): all pods run again 54 s after Flannel starts.
+Without the hold, the v0.8.6 reboot test failed one time (Flannel was late by chance) and passed
+one time. The reboot tests ran without the startup hold script (flannel-first), as in production.
 """
 
 import datetime
@@ -58,16 +67,17 @@ from dataclasses import dataclass
 from ktest import JSON, Json, Node, Observation, Test, reboot
 
 DEFAULTS: JSON = {
-    "services": 25000,  # Services in the cluster after the setup
-    "backends": 8,  # endpoint pods for the Services, on the other nodes
-    "pods": 100,  # work pods on the target node (fewer if the node has no room)
+    "services": 25000,  # the number of Services in the cluster after the setup
+    "backends": 8,  # the number of endpoint pods for the Services (on the other nodes)
+    "pods": 100,  # the number of work pods on the target node (fewer if the node has no room)
     "cni_bin_dir": "/opt/cni/bin",
     "cni_conf_dir": "/etc/cni/net.d",
-    "reboot_command": "",  # a command for reboot.Command; empty: systemctl reboot over SSH
-    # A node label "key=value" that the CNI DaemonSet needs (for example lab/flannel=yes). The reboot
-    # test removes it before the reboot and sets it again cni_hold seconds after the new boot. Then
-    # the CNI is not ready while the pods start, each sandbox ADD fails, and kubelet runs a DEL for
-    # it: this is the work that piles up. Empty: no hold; then a race decides if the CNI is late.
+    "reboot_command": "",  # the command for reboot.Command. Empty: systemctl reboot through SSH.
+    # A node label "key=value" that the CNI DaemonSet needs, for example lab/flannel=yes. The reboot
+    # test removes the label before the reboot. It sets the label again cni_hold seconds after the
+    # new boot. While the label is removed, the CNI is not ready and each sandbox ADD fails. Then
+    # kubelet runs a DEL for each failed sandbox. These DEL commands cause the pile-up.
+    # Empty: no hold. Then the result depends on whether the CNI is late by chance.
     "cni_hold_label": "",
     "cni_hold": 120,
 }
@@ -76,13 +86,13 @@ PAUSE = "registry.k8s.io/pause:3.10"
 MIN_PODS = 30  # the lab showed the pile-up with 30 pods
 SAMPLERS = ("xtables_lock", "cni_exec", "procs")
 
-# The limits. The values on v0.8.6 are far above them, the values on v0.8.7 are far below them.
+# The limits. On v0.8.6, the measured values are much higher. On v0.8.7, they are much lower.
 MAX_PORTMAP_AT_ONCE = 10
 MAX_PORTMAP_CALL = 30.0  # seconds
 MAX_IPTABLES_AT_ONCE = 10
-KUBELET_CNI_LIMIT = 120.0  # seconds; kubelet stops a CNI call after this time
-QUIET = 20.0  # seconds: the window ends when no portmap process has run for this long...
-QUIET_MAX = "15m"  # ...or after this time (then the check "the portmap work ends" fails)
+KUBELET_CNI_LIMIT = 120.0  # seconds. After this time, kubelet stops a CNI call.
+QUIET = 20.0  # seconds. The observation ends when no portmap process has run for this time,
+QUIET_MAX = "15m"  # or at this time. Then the check "the portmap work ends" fails.
 
 
 @dataclass(frozen=True)
@@ -90,7 +100,7 @@ class Version:
     tag: str
     archive_sha256: str
     portmap_sha256: str
-    cni_versions: tuple[str, ...] = ("0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0")  # CNI_COMMAND=VERSION
+    cni_versions: tuple[str, ...] = ("0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0")  # from CNI_COMMAND=VERSION
 
     @property
     def url(self) -> str:
@@ -105,7 +115,7 @@ V087 = Version("v0.8.7", "977824932d5667c7a37aa6a3cbba40100a6873e7bd97e83e8be837
 
 
 def portmap_binary(version: Version) -> bytes:
-    """portmap from the release archive. The archive is kept in ~/.cache/ktest/cni-plugins."""
+    """Get portmap from the release archive. The archive stays in ~/.cache/ktest/cni-plugins."""
     cache = pathlib.Path.home() / ".cache" / "ktest" / "cni-plugins"
     archive = cache / version.url.rsplit("/", 1)[1]
     if not archive.exists():
@@ -127,7 +137,7 @@ def portmap_binary(version: Version) -> bytes:
 
 
 class Setup:
-    """The target node, the portmap version on it, and the load."""
+    """The target node, its portmap version and the load."""
 
     def __init__(self, t: Test, version: Version) -> None:
         self.t = t
@@ -150,7 +160,8 @@ class Setup:
             self.wait_programmed()
 
     def preflight(self) -> None:
-        """The node must be ready and quiet before the test, or a slow result would not show portmap."""
+        """Make sure that the node is ready and that no CNI work is in progress. If not, a slow
+        result can have a cause other than portmap."""
         t, node = self.t, self.node
         t.wait.node_ready(node, timeout="5m")
         t.wait.pods_settled(node, timeout="10m")
@@ -160,7 +171,7 @@ class Setup:
                      what="no portmap or iptables process runs on the node")
 
     def install_portmap(self) -> None:
-        """Put the portmap of the version in place. The undo puts the original back."""
+        """Install portmap of the test version. The undo installs the original portmap again."""
         node = self.node
         if node.run("uname -m").stdout.strip() != "x86_64":
             raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
@@ -174,18 +185,18 @@ class Setup:
         self.t.log(f"{node.name}: portmap {self.version.tag} is installed ({first}: cniVersion {wanted})")
 
     def add_services(self) -> None:
-        """Add one-port Services until the cluster has the wanted number. Each Service selects one of the
-        backend pods, so kube-proxy writes rules for one endpoint. Deleting the namespace at cleanup
-        deletes the Services and the pods."""
+        """Add Services with one port until the cluster has the specified number. Each Service selects
+        one backend pod. As a result, kube-proxy writes the rules for one endpoint for each Service.
+        At cleanup, ktest deletes the namespace. This also deletes the Services and the pods."""
         t = self.t
         t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": self.namespace}})
         have = len(t.k8s.list("v1", "Service", all_namespaces=True))
         add = max(0, self.settings.int("services") - have)
-        t.log(f"the cluster has {have} Services; {add} are added")
+        t.log(f"the cluster has {have} Services. The test adds {add}.")
         if not add:
             return
         backends = self.settings.int("backends")
-        # Pause pods on the other nodes (also control-plane nodes); the Services select them by pod name.
+        # Pause pods on the other nodes, also on control-plane nodes. The Services select them by pod name.
         spec: JSON = {
             "affinity":
             _not_on(self.node.name),
@@ -202,17 +213,18 @@ class Setup:
         for first in range(0, add, 1000):
             t.k8s.apply([_service(i, self.namespace, backends) for i in range(first, min(first + 1000, add))],
                         undo=False)
-            t.log(f"{min(first + 1000, add)} of {add} Services added")
+            t.log(f"{min(first + 1000, add)} of {add} Services are added")
 
     def start_pods(self) -> None:
-        """Start the work pods on the target node: the wanted number, or the room on the node."""
+        """Start the work pods on the target node. The number is `pods`, or less if the node has less
+        room."""
         t, node = self.t, self.node
         allocatable = int((node.k8s_object() or Json()).str("status", "allocatable", "pods"))
         room = allocatable - len(t.k8s.pods(node=node)) - 2
         self.pods = min(self.settings.int("pods"), room)
         if self.pods < MIN_PODS:
             raise RuntimeError(f"{node.name} has room for {room} pods ({allocatable} allocatable); the test needs"
-                               f" {MIN_PODS} or more. Remove pods from the node and run again")
+                               f" {MIN_PODS} or more. Remove pods from the node, then run the test again")
         spec: JSON = {"nodeSelector": {"kubernetes.io/hostname": node.name}}
         t.k8s.apply(_pause_set("Deployment", "work", self.namespace, self.pods, spec), undo=False)
         t.wait.until(lambda: self.running() == self.pods,
@@ -225,8 +237,8 @@ class Setup:
         return len(self.t.k8s.running_pods(self.namespace, selector="app=work", node=self.node))
 
     def wait_programmed(self) -> None:
-        """Wait until the node has a KUBE-SVC chain for each Service with an endpoint (plus or minus 20),
-        and the NAT table stops growing. Then record the size of the table."""
+        """Wait until the node has a KUBE-SVC chain for each Service that has an endpoint (tolerance: 20
+        chains), and the NAT table stops growing. Then record the size of the table."""
         t = self.t
         sizes: list[dict[str, int]] = []
 
@@ -247,10 +259,11 @@ class Setup:
         version = self.node.run("iptables --version").stdout.strip()
         t.log(f"{self.node.name}: {version}; NAT table: {sizes[-1]}")
         if "legacy" not in version:
-            t.log("NOTE: the node does not use iptables-legacy. Without full-table rewrites under the xtables"
-                  " lock, v0.8.6 may not show the pile-up")
+            t.log("NOTE: the node does not use iptables-legacy. Without full-table writes under the xtables"
+                  " lock, v0.8.6 can pass")
 
     def rules(self) -> dict[str, int]:
+        """The number of lines in the NAT table, and the number of KUBE-SVC, CNI-DN and CNI-SN chains."""
         cmd = ("iptables-save -t nat > /run/ktest-nat.txt; wc -l < /run/ktest-nat.txt;"
                " for c in KUBE-SVC CNI-DN CNI-SN; do grep -c \"^:$c-\" /run/ktest-nat.txt; done;"
                " rm -f /run/ktest-nat.txt")
@@ -269,7 +282,7 @@ def _pause_set(kind: str, name: str, namespace: str, replicas: int, spec: JSON) 
         **spec,
         "terminationGracePeriodSeconds":
         1,
-        # Without this, the thousands of Services in the namespace add too many env vars (E2BIG).
+        # Without this setting, the Services in the namespace add too many environment variables (E2BIG).
         "enableServiceLinks":
         False,
         "containers": [{
@@ -328,10 +341,11 @@ def _service(i: int, namespace: str, backends: int) -> JSON:
 
 
 def watch(t: Test, setup: Setup, action: Callable[[], None], whole_boot: bool = False) -> Observation:
-    """Observe the node while `action` runs and until no portmap process has run for QUIET seconds
-    (the pods can be done before their portmap work is: when kubelet stops a CNI call at its limit,
-    portmap continues without a parent). Then check the result. The journal is read from the start of
-    the window, or for the whole boot (whole_boot: the action reboots the node)."""
+    """Observe the node while `action` runs. Continue until no portmap process has run for QUIET
+    seconds. The portmap work can continue after the pods are done: when kubelet stops a CNI call at
+    its limit, portmap continues without a parent. Then check the results. The journal check starts
+    at the start of the observation. With whole_boot, it starts at the start of the boot. Use
+    whole_boot when the action reboots the node."""
     node = setup.node
     before = setup.rules()
     start = None if whole_boot else datetime.datetime.now(datetime.UTC)
@@ -347,6 +361,7 @@ def watch(t: Test, setup: Setup, action: Callable[[], None], whole_boot: bool = 
 
 
 def _wait_quiet(t: Test, node: Node) -> bool:
+    """True when no portmap process has run for QUIET seconds. False after QUIET_MAX."""
     since = [time.monotonic()]
 
     def quiet() -> bool:
@@ -358,8 +373,8 @@ def _wait_quiet(t: Test, node: Node) -> bool:
 
 
 def check_pileup(t: Test, node: Node, obs: Observation) -> None:
-    """No pile-up of portmap or iptables processes, and no portmap call that is stopped by kubelet or
-    does not end. procs counts the processes each 0.1 s; cni_exec has each process exactly."""
+    """Check that no portmap or iptables processes pile up, and that each portmap call ends. The procs
+    sampler counts the processes each 0.1 s. The cni_exec sampler records each process exactly."""
     procs = obs.summary("procs", node)
     execs = obs.summary("cni_exec", node)
     lock = obs.summary("xtables_lock", node)
@@ -372,7 +387,7 @@ def check_pileup(t: Test, node: Node, obs: Observation) -> None:
     orphaned = procs.obj("max_orphaned").int("portmap", default=0)
     left = procs.obj("last").int("portmap", default=0)
 
-    t.log("each 5 s, the most processes at once: iptables / ip6tables / portmap")
+    t.log("the maximum number of processes in each 5 s: iptables / ip6tables / portmap")
     for peak in procs.objs("peaks"):
         c = peak.obj("count")
         t.log(f"  +{peak.float('t'):4.0f}s  {c.int('iptables', default=0)} / {c.int('ip6tables', default=0)}"
@@ -380,17 +395,17 @@ def check_pileup(t: Test, node: Node, obs: Observation) -> None:
     t.log(f"CNI calls: {json.dumps(execs.obj('by_cni_command'))}")
     t.log(f"processes by parent: {json.dumps(by_parent)}")
     t.log(f"xtables lock: held by {json.dumps(lock.obj('held_by_comm'))};"
-          f" most waiters {lock.float('max_waiters', default=0.0):.0f}")
+          f" maximum waiters {lock.float('max_waiters', default=0.0):.0f}")
     for name, value in (("portmap_at_once", at_once), ("iptables_commands_by_portmap", commands),
                         ("xtables_lock_max_waiters", lock.float("max_waiters", default=0.0))):
         t.metric(name, value, node=node)
     t.metric("portmap_longest_call", longest, unit="s", node=node)
 
-    t.check(f"no more than {MAX_PORTMAP_AT_ONCE} portmap processes at once",
+    t.check(f"no more than {MAX_PORTMAP_AT_ONCE} portmap processes at the same time",
             at_once <= MAX_PORTMAP_AT_ONCE,
             node=node,
             evidence={
-                "at once": at_once,
+                "at the same time": at_once,
                 "calls": execs.obj("by_cni_command")
             })
     t.check(f"each portmap call ends within {MAX_PORTMAP_CALL:.0f}s",
@@ -400,19 +415,20 @@ def check_pileup(t: Test, node: Node, obs: Observation) -> None:
                 "longest": longest,
                 "slowest": execs.list("longest", default=[])
             })
-    t.check(f"no more than {MAX_IPTABLES_AT_ONCE} iptables and ip6tables processes at once",
+    t.check(f"no more than {MAX_IPTABLES_AT_ONCE} iptables and ip6tables processes at the same time",
             iptables <= MAX_IPTABLES_AT_ONCE,
             node=node,
             evidence=counts)
     t.check("no portmap process without a parent (kubelet did not stop a CNI call at its limit)",
             orphaned == 0,
             node=node,
-            evidence={"most at once": orphaned})
+            evidence={"maximum at the same time": orphaned})
     t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.obj("last"))
 
 
 def check_errors(t: Test, setup: Setup, since: datetime.datetime | None, before: dict[str, int]) -> None:
-    """kubelet's CNI errors in this boot since the window started, and leaked chains."""
+    """Count the CNI errors of kubelet and containerd in the journal. Check that the DEL commands
+    removed all CNI-DN and CNI-SN chains."""
     node = setup.node
     errors = {
         f"{unit}: {text}": node.journal(units=[unit], grep=text, since=since).matched
@@ -434,7 +450,7 @@ def check_errors(t: Test, setup: Setup, since: datetime.datetime | None, before:
 
 
 def delete_test(t: Test, version: Version) -> None:
-    """Stop all work pods at once (scale to 0), and look for the pile-up while the pods go."""
+    """Stop all work pods at the same time (scale to 0). Look for the pile-up while the pods stop."""
     setup = Setup(t, version)
     setup.run()
 
@@ -460,7 +476,8 @@ def delete_test(t: Test, version: Version) -> None:
 
 
 def _watch_pods_go(t: Test, setup: Setup, started: float) -> dict[str, float]:
-    """Poll each 2 s until no work pod is left (10 min at most). Return the seconds until each pod was gone."""
+    """Poll each 2 s until no work pod is left (maximum 10 min). Return the seconds until each pod
+    was gone."""
     gone: dict[str, float] = {}
     present = {p.name for p in t.k8s.pods(setup.namespace, selector="app=work")}
 
@@ -478,13 +495,13 @@ def _watch_pods_go(t: Test, setup: Setup, started: float) -> dict[str, float]:
                  what="the work pods are gone",
                  on_timeout="return",
                  status=lambda: f"{len(present)} left")
-    t.log(f"{len(gone)} pods gone; {len(present)} left")
+    t.log(f"{len(gone)} pods are gone. {len(present)} are left.")
     return gone
 
 
 def reboot_test(t: Test, version: Version) -> None:
-    """Reboot the node with the work pods on it. Look for the pile-up while the pods start again. The
-    samplers record from early in the boot (before containerd)."""
+    """Reboot the node that has the work pods. Look for the pile-up while the pods start again. The
+    samplers record from early in the boot, before containerd starts."""
     setup = Setup(t, version)
     setup.run()
     command = setup.settings.str("reboot_command")
@@ -522,14 +539,14 @@ def reboot_test(t: Test, version: Version) -> None:
 
 
 def hold(t: Test, node: Node, label: str, delay: int) -> None:
-    """Remove the label now and set it again `delay` seconds after the new boot."""
+    """Remove the label now. Set it again `delay` seconds after the new boot."""
     key, _, value = label.partition("=")
     on: JSON = {"metadata": {"labels": {key: value}}}
     t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {key: None}}}, undo=on)
 
     def release() -> None:
         t.k8s.patch("v1", "Node", node.name, on, undo=False)
-        t.log(f"{node.name}: the label {label} is set again; the CNI can start")
+        t.log(f"{node.name}: the label {label} is set again. The CNI can start.")
 
     t.after_new_boot("release-the-cni", node, release, delay=delay)
     t.log(f"{node.name}: the label {label} is removed until {delay}s after the new boot")

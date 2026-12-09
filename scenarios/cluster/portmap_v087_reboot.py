@@ -1,9 +1,9 @@
-"""Do the pods start again without a portmap pile-up after a reboot on portmap v0.8.7? (Expected: yes,
-so the test passes.)
+"""Do the pods start again without a portmap pile-up after a reboot on portmap v0.8.7? Expected: yes.
+The test passes.
 
-The same test as portmap_v086_reboot.py, with portmap v0.8.7: the load, then a reboot of the node.
-v0.8.7 runs no iptables commands for the DEL of a pod without hostPorts. lib/portmap.py has the
-details.
+This is the same test as portmap_v086_reboot.py, with portmap v0.8.7. The test adds the load, then
+reboots the node. For the DEL of a pod without hostPorts, v0.8.7 runs no iptables commands. For
+details, see lib/portmap.py.
 """
 
 from portmap import V087, reboot_test

@@ -1,8 +1,8 @@
-"""Do the pods stop without a portmap pile-up on portmap v0.8.7? (Expected: yes, so the test passes.)
+"""Do the pods stop without a portmap pile-up on portmap v0.8.7? Expected: yes. The test passes.
 
-The same test as portmap_v086_delete.py, with portmap v0.8.7: the load, then all pods stop at once.
-v0.8.7 runs no iptables commands for the DEL of a pod without hostPorts, so no processes pile up on
-the xtables lock. lib/portmap.py has the details.
+This is the same test as portmap_v086_delete.py, with portmap v0.8.7. The test adds the load, then
+stops all pods at the same time. For the DEL of a pod without hostPorts, v0.8.7 runs no iptables
+commands. For this reason, no processes pile up on the xtables lock. For details, see lib/portmap.py.
 """
 
 from portmap import V087, delete_test
