@@ -385,7 +385,7 @@ class Ssh(RebootMethod):
 class Node(Endpoint):
     """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
 
-    def __init__(self, raw: Json, inventory: Callable[[], Json], test: "Test | None" = None) -> None:
+    def __init__(self, raw: Json, inventory: Callable[[], Json], test: "Test") -> None:
         self.name: str = raw.str("name")
         self.address: str = raw.str("address")
         self.user: str | None = raw.str("user", default=None)
@@ -396,11 +396,6 @@ class Node(Endpoint):
     @override
     def __repr__(self) -> str:
         return f"Node({self.name})"
-
-    def _need_test(self, what: str) -> "Test":
-        if self._test is None:
-            raise RuntimeError(f"node {self.name} does not belong to a test; {what}() needs one")
-        return self._test
 
     # Groups and vars come from the site's Ansible inventory (site file `ansible.inventory`),
     # matched by node name; it is read once per run, the first time a test asks.
@@ -493,11 +488,11 @@ class Node(Endpoint):
 
     def pods(self) -> "builtins.list[Pod]":
         """The pods the API has scheduled on this node, all namespaces."""
-        return self._need_test("pods").k8s.pods(node=self)
+        return self._test.k8s.pods(node=self)
 
     def k8s_object(self) -> Json | None:
         """The API's Node object for this node (None if it is not in the cluster)."""
-        return self._need_test("k8s_object").k8s.get("v1", "Node", self.name)
+        return self._test.k8s.get("v1", "Node", self.name)
 
     def collect(self, name: str, cmd: str, sudo: bool = True) -> None:
         """Register a read-only command whose output is saved to
@@ -710,7 +705,7 @@ class NodeGroup(builtins.list[Node]):
 
 class Nodes:
 
-    def __init__(self, test: "Test | None" = None) -> None:
+    def __init__(self, test: "Test") -> None:
         self._test = test
         self._nodes: list[Node] | None = None
         self._inventory_data: Json | None = None
