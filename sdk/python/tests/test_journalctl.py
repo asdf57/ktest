@@ -1,5 +1,6 @@
 """The journalctl command that node.journal() runs: filters go to the node, not to Python."""
 
+import datetime
 import unittest
 
 from ktest._api import CLOCK_MARGIN, journalctl_args
@@ -24,6 +25,16 @@ class JournalctlTest(unittest.TestCase):
         cmd = journalctl_args(since=10.0, until=20.0, boot_wall=1000.0)
         self.assertIn(f"--since=@{int(1010 - CLOCK_MARGIN)}", cmd)
         self.assertIn(f"--until=@{int(1020 + CLOCK_MARGIN)}", cmd)
+
+    def test_a_datetime_becomes_unix_seconds(self) -> None:
+        start = datetime.datetime(2026, 12, 8, 10, 0, 0, 500000, tzinfo=datetime.UTC)
+        cmd = journalctl_args(since=start, until=start)
+        self.assertIn(f"--since=@{int(start.timestamp())}", cmd)  # floor
+        self.assertIn(f"--until=@{int(start.timestamp()) + 1}", cmd)  # ceil
+
+    def test_all_boots(self) -> None:
+        self.assertNotIn("-b", journalctl_args(boot=None))
+        self.assertIn("-b", journalctl_args(boot=0))
 
 
 if __name__ == "__main__":

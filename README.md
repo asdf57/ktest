@@ -144,6 +144,8 @@ the node, so only the matching entries come back:
 node.journal(units=["kubelet.service"], priority="0..3", since=0, until=60)  # times: seconds since boot
 node.journal(identifiers=["kernel"], grep=r"(?i)link is (up|down)", since="-10m")
 node.journal(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
+node.journal(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")        # node's local time
+node.journal(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # exact; all boots
 ```
 
 JSON values are `Json` objects. Read them with `.str`, `.int`, `.float`,

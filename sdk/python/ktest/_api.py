@@ -8,7 +8,9 @@ import concurrent.futures
 import contextlib
 import copy
 import dataclasses
+import datetime
 import json
+import math
 import re
 import shlex
 import threading
@@ -169,22 +171,27 @@ class JournalEntry:
 # (NTP), so journalctl gets a wider window and the exact cut is on monotonic time.
 CLOCK_MARGIN = 120.0
 
+# A time for node.journal(since=, until=): seconds since the boot, an exact datetime, or a
+# journalctl time string.
+JournalTime: TypeAlias = float | datetime.datetime | str
 
-def journalctl_args(boot: int = 0,
+
+def journalctl_args(boot: int | None = 0,
                     units: list[str] | None = None,
                     kernel: bool = False,
                     grep: str | None = None,
-                    since: float | str | None = None,
-                    until: float | str | None = None,
+                    since: "JournalTime | None" = None,
+                    until: "JournalTime | None" = None,
                     priority: str | None = None,
                     identifiers: list[str] | None = None,
                     fields: dict[str, str] | None = None,
                     boot_wall: float | None = None) -> list[str]:
     """The journalctl command for node.journal(). Seconds since boot need boot_wall."""
     cmd: list[str] = [
-        "journalctl", "-b",
-        str(boot), "-o", "json", "--no-pager", "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"
+        "journalctl", "-o", "json", "--no-pager", "--output-fields=MESSAGE,_SYSTEMD_UNIT,SYSLOG_IDENTIFIER"
     ]
+    if boot is not None:
+        cmd += ["-b", str(boot)]
     if kernel:
         cmd.append("-k")
     for u in units or []:
@@ -198,6 +205,9 @@ def journalctl_args(boot: int = 0,
     for flag, value, margin in (("--since", since, -CLOCK_MARGIN), ("--until", until, CLOCK_MARGIN)):
         if isinstance(value, str):
             cmd.append(f"{flag}={value}")
+        elif isinstance(value, datetime.datetime):
+            # Unix seconds: the time zone of the node has no effect. Python cuts the exact time.
+            cmd.append(f"{flag}=@{math.floor(value.timestamp()) if margin < 0 else math.ceil(value.timestamp())}")
         elif value is not None:
             assert boot_wall is not None
             cmd.append(f"{flag}=@{max(0, int(boot_wall + value + margin))}")
@@ -499,26 +509,31 @@ class Node(Endpoint):
         units: list[str] | None = None,
         grep: str | None = None,
         group: str | None = None,
-        boot: int = 0,
+        boot: int | None = 0,
         kernel: bool = False,
-        since: float | str | None = None,
-        until: float | str | None = None,
+        since: "JournalTime | None" = None,
+        until: "JournalTime | None" = None,
         priority: str | None = None,
         identifiers: list[str] | None = None,
         fields: dict[str, str] | None = None,
         max_entries: int = 500,
     ) -> Journal:
-        """Journal entries of a boot (0 = current, -1 = previous), with times in seconds since that boot.
+        """Journal entries of a boot (0: the current boot, -1: the previous boot, None: all boots), with
+        times in seconds since that boot.
 
         journalctl filters on the node, so only matching entries come back:
         units (-u), kernel (-k), identifiers (-t), priority (-p, e.g. "err" or "0..3"), fields
         ({"_PID": "1234"}: FIELD=value matches), and grep (-g; the regexp is checked again in Python,
         and journalctl without pattern support returns everything for Python to filter).
-        since/until: seconds since that boot (exact), or any journalctl time ("-5m",
-        "2026-12-08 10:00:00"). `group` counts matches by its first capture group; `matched` counts
-        all matches, `entries` holds the first max_entries."""
+        since/until: seconds since that boot (exact; needs a boot), a datetime (exact; without a time
+        zone, it is the local time of this machine), or a journalctl time string ("-5m",
+        "2026-12-08 10:00:00": the local time of the node, unless it ends in UTC).
+        `group` counts the matches by the first capture group. `matched` counts all matches;
+        `entries` holds the first max_entries."""
         base = None
         if isinstance(since, (int, float)) or isinstance(until, (int, float)):
+            if boot is None:
+                raise ValueError("since/until in seconds since boot need a boot (boot=None is all boots)")
             base = self._boot_wall(boot)
         cmd = journalctl_args(boot=boot,
                               units=units,
@@ -539,6 +554,8 @@ class Node(Endpoint):
         grouping = re.compile(group) if group else None
         lo = since if isinstance(since, (int, float)) else None
         hi = until if isinstance(until, (int, float)) else None
+        wall_lo = since.timestamp() if isinstance(since, datetime.datetime) else None
+        wall_hi = until.timestamp() if isinstance(until, datetime.datetime) else None
         out = Journal()
         for line in res.stdout.splitlines():
             try:
@@ -549,7 +566,10 @@ class Node(Endpoint):
             if isinstance(msg, list):
                 msg = bytes(msg).decode(errors="replace")
             t = int(e.get("__MONOTONIC_TIMESTAMP", 0)) / 1e6
+            wall = int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6
             if (lo is not None and t < lo) or (hi is not None and t > hi):
+                continue
+            if (wall_lo is not None and wall < wall_lo) or (wall_hi is not None and wall > wall_hi):
                 continue
             if pattern and not pattern.search(msg):
                 continue
@@ -566,7 +586,7 @@ class Node(Endpoint):
                     JournalEntry(t=round(t, 3),
                                  unit=e.get("_SYSTEMD_UNIT", ""),
                                  message=msg,
-                                 wall=int(e.get("__REALTIME_TIMESTAMP", 0)) / 1e6,
+                                 wall=wall,
                                  identifier=e.get("SYSLOG_IDENTIFIER", "")))
         return out
 
