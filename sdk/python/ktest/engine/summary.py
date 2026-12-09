@@ -152,19 +152,26 @@ def _exec(records: list[Record]) -> dict[str, Any]:
             lost = lost_now
             continue
         traced.append(r)
-    edges: list[tuple[float, int]] = []
+    by_parent: dict[str, int] = {}
+    edges: list[tuple[float, int, str]] = []
     for r in traced:
         program = _str(r, "program")
         by_program.setdefault(program, []).append(_num(r, "duration"))
         cmd = _str(r, "cni_command")
         if cmd:
             by_cni.setdefault(program + " " + cmd, []).append(_num(r, "duration"))
-        edges += [(_num(r, "start"), 1), (_num(r, "end"), -1)]
+        key = program + "<-" + _str(r, "parent")
+        by_parent[key] = by_parent.get(key, 0) + 1
+        edges += [(_num(r, "start"), 1, program), (_num(r, "end"), -1, program)]
     edges.sort()
     concurrent = max_concurrent = 0
-    for _, delta in edges:
+    now: dict[str, int] = {}
+    peak: dict[str, int] = {}
+    for _, delta, program in edges:
         concurrent += delta
         max_concurrent = max(max_concurrent, concurrent)
+        now[program] = now.get(program, 0) + delta
+        peak[program] = max(peak.get(program, 0), now[program])
     longest = sorted(traced, key=lambda r: -_num(r, "duration"))[:5]
     return {
         "method": method,
@@ -178,7 +185,9 @@ def _exec(records: list[Record]) -> dict[str, Any]:
             k: _stats(v)
             for k, v in by_cni.items()
         },
+        "by_parent": by_parent,  # process count by "program<-parent", e.g. "iptables<-portmap"
         "max_concurrent": max_concurrent,
+        "max_concurrent_by_program": peak,
         "longest": longest,
     }
 
