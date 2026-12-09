@@ -5,7 +5,8 @@ test, see the [main README](../README.md).
 
 | Directory | Tests |
 |---|---|
-| [`cluster/`](#cluster) | Kubernetes sanity tests, and the portmap tests |
+| [`cluster/`](#cluster) | Kubernetes sanity tests |
+| [`portmap/`](#portmap) | the portmap pile-up tests (v0.8.6 and v0.8.7) |
 | [`examples/`](#examples) | examples of the ktest features |
 | [`flannel/`](#flannel-boot-trials) | the Flannel boot trials of the lab |
 
@@ -21,23 +22,30 @@ needs no `--set`. A unit test makes sure of this.
 | `pods.py` | pods start, run and stop |
 | `cordon.py` | a cordoned node gets no new pods until it is uncordoned |
 | `daemonset.py` | a DaemonSet runs one pod on each node |
-| `portmap/portmap_v086_*.py`, `portmap/portmap_v087_*.py` | many pods stop (or the node reboots) without a pile-up of portmap processes on the xtables lock. v0.8.6 fails, v0.8.7 passes. |
 
-### The portmap tests
+## portmap
 
-The four tests install a portmap version on the first node of the `workers`
-group. They add Services until the cluster has 25,000, and they start up to 100
-pods on the node. The reboot tests reboot the node. Thus these tests take
-several minutes each, and they change the cluster while they run. The undo
-removes all the changes.
+| File | What it checks |
+|---|---|
+| `portmap_v086_delete.py`, `portmap_v087_delete.py` | many pods stop without a pile-up of portmap processes on the xtables lock |
+| `portmap_v086_reboot.py`, `portmap_v087_reboot.py` | after a reboot, many pods start again without this pile-up |
+
+v0.8.6 fails and v0.8.7 passes. The tests take no params: they select the first
+node of the `workers` group.
+
+The tests install a portmap version on the node. They add Services until the
+cluster has 25,000, and they start up to 100 pods on the node. The reboot tests
+reboot the node. Thus these tests take several minutes each, and they change
+the cluster while they run. The undo removes all the changes.
 
 The site file can change the settings in `vars.portmap`. The reboot tests need
 `cni_hold_label`: the node label that the CNI DaemonSet needs. Without it, the
-result of the v0.8.6 reboot test depends on chance. `portmap/lib/portmap.py`
-describes the problem, all the settings and the results on the lab node.
+result of the v0.8.6 reboot test depends on chance. `lib/portmap.py` describes
+the problem, all the settings and the results on the lab node.
 
 ```sh
-uv run ktest run scenarios/cluster/portmap/portmap_v086_delete.py --site <site>
+uv run ktest run scenarios/portmap --site <site>                           # all four
+uv run ktest run scenarios/portmap/portmap_v086_delete.py --site <site>    # one test
 ```
 
 ## examples

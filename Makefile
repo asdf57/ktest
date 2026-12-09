@@ -3,7 +3,7 @@
 TY := uv run --python 3.12 ty
 PYTHON := uv run --python 3.12 python
 PY_SRC := sdk/python scenarios demos hack cmd
-PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/cluster/portmap/lib:demos
+PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/lib:demos
 
 .PHONY: agent wheel test typecheck lint fmt clean kind kind-down
 
