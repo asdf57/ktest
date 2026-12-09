@@ -9,13 +9,15 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 )
 
-const usage = `usage: ktest-agent sample --out DIR --samplers a,b [options]   (runs until SIGTERM)
+const usage = `usage: ktest-agent sample --out DIR --samplers a,b   (runs until SIGTERM)
 `
 
 func list(s string) []string {
@@ -40,16 +42,9 @@ func main() {
 }
 
 func sample(args []string) int {
-	opts := DefaultOptions()
 	fs := flag.NewFlagSet("sample", flag.ContinueOnError)
 	out := fs.String("out", "", "output directory")
-	names := fs.String("samplers", "", "comma-separated samplers: "+strings.Join(Samplers(), ", "))
-	fs.StringVar(&opts.LockFile, "lock-file", opts.LockFile, "xtables lock file")
-	fs.DurationVar(&opts.LockEvery, "lock-every", opts.LockEvery, "xtables lock sampling interval")
-	fs.DurationVar(&opts.ExecEvery, "exec-every", opts.ExecEvery, "process scan interval")
-	fs.StringVar(&opts.CNIBinDir, "cni-bin-dir", opts.CNIBinDir, "trace every program run from here")
-	watch := fs.String("watch", "", "extra program names to trace (comma-separated prefixes)")
-	fs.StringVar(&opts.MetricsURL, "metrics-url", opts.MetricsURL, "kube-proxy metrics URL")
+	names := fs.String("samplers", "", "comma-separated samplers: "+strings.Join(slices.Sorted(maps.Keys(samplers)), ", "))
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -57,10 +52,9 @@ func sample(args []string) int {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
-	opts.Watch = list(*watch)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	if err := Sample(ctx, *out, list(*names), opts); err != nil {
+	if err := Sample(ctx, *out, list(*names)); err != nil {
 		fmt.Fprintln(os.Stderr, "ktest-agent:", err)
 		return 1
 	}

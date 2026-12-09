@@ -53,14 +53,14 @@ func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters 
 
 // sampleLock records who holds the lock file and how many processes wait for
 // it. A record is written whenever that changes, and at least once a second.
-func sampleLock(ctx context.Context, opts Options, w *Writer) error {
+func sampleLock(ctx context.Context, w *Writer) error {
 	prev := ""
 	lastWrite := time.Time{}
 	cmds := map[int]string{}
 	var lastErr error
-	every(ctx, opts.LockEvery, func() {
+	every(ctx, lockEvery, func() {
 		var st syscall.Stat_t
-		if err := syscall.Stat(opts.LockFile, &st); err != nil {
+		if err := syscall.Stat(lockFile, &st); err != nil {
 			// The lock file appears with the first iptables call after boot.
 			if lastErr == nil || lastErr.Error() != err.Error() {
 				w.Write(map[string]any{"absent": true})

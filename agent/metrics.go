@@ -16,7 +16,7 @@ import (
 
 // samplePressure records PSI (cpu/memory/io "some avg10" and totals) and the
 // load average every second.
-func samplePressure(ctx context.Context, opts Options, w *Writer) error {
+func samplePressure(ctx context.Context, w *Writer) error {
 	if _, err := os.Stat("/proc/pressure/cpu"); err != nil {
 		return fmt.Errorf("no PSI on this kernel: %w", err)
 	}
@@ -112,13 +112,13 @@ func parseMetrics(r io.Reader) map[string]float64 {
 // sampleKubeProxy scrapes kube-proxy's metrics every 5 s and records them
 // when they change (at least once a minute). Unreachable is recorded too:
 // kube-proxy not yet started after a boot is an observation.
-func sampleKubeProxy(ctx context.Context, opts Options, w *Writer) error {
+func sampleKubeProxy(ctx context.Context, w *Writer) error {
 	client := &http.Client{Timeout: 3 * time.Second}
 	prev := ""
 	last := time.Time{}
 	every(ctx, 5*time.Second, func() {
 		rec := map[string]any{}
-		resp, err := client.Get(opts.MetricsURL)
+		resp, err := client.Get(metricsURL)
 		if err != nil {
 			rec["error"] = "unreachable"
 		} else {

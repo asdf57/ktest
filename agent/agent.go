@@ -1,17 +1,15 @@
 //go:build linux
 
-// Package agent is the node side of ktest: samplers that write time series to
-// files while a scenario runs, and probes that print one JSON document. It
-// only uses the standard library and /proc, so the ktest-agent binary stays
-// small enough to copy to every node on every boot.
 package main
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,31 +30,18 @@ func Uptime() float64 {
 	return float64(ts.Sec) + float64(ts.Nsec)/1e9
 }
 
-// Options configure the samplers.
-type Options struct {
-	LockFile   string        // xtables_lock: the lock file
-	LockEvery  time.Duration // xtables_lock: sampling interval
-	ExecEvery  time.Duration // cni_exec: /proc scan interval
-	CNIBinDir  string        // cni_exec: every program run from here is traced
-	Watch      []string      // cni_exec: extra program names (argv0 basename prefixes) to trace
-	MetricsURL string        // kube_proxy: metrics endpoint
-}
-
-// DefaultOptions are the sampler defaults.
-func DefaultOptions() Options {
-	return Options{
-		LockFile:   "/run/xtables.lock",
-		LockEvery:  100 * time.Millisecond,
-		ExecEvery:  50 * time.Millisecond,
-		CNIBinDir:  "/opt/cni/bin",
-		MetricsURL: "http://127.0.0.1:10249/metrics",
-	}
-}
+// The sampler settings.
+const (
+	lockFile   = "/run/xtables.lock"              // xtables_lock: the lock file
+	lockEvery  = 100 * time.Millisecond           // xtables_lock: the sample interval
+	execEvery  = 50 * time.Millisecond            // cni_exec: the /proc scan interval
+	cniBinDir  = "/opt/cni/bin/"                  // cni_exec: ktest traces each program that runs from here
+	metricsURL = "http://127.0.0.1:10249/metrics" // kube_proxy: the metrics endpoint
+)
 
 // sampler writes records until ctx is done.
-type sampler func(ctx context.Context, opts Options, w *Writer) error
+type sampler func(ctx context.Context, w *Writer) error
 
-// Keep the keys equal to samplerNames (names.go); a test checks it.
 var samplers = map[string]sampler{
 	"xtables_lock": sampleLock,
 	"cni_exec":     sampleExec,
@@ -102,13 +87,13 @@ func (w *Writer) close() error {
 
 // Sample runs the named samplers, each writing <out>/<name>.jsonl, until ctx
 // is done. A sampler that fails writes <out>/<name>.error; the others go on.
-func Sample(ctx context.Context, out string, names []string, opts Options) error {
+func Sample(ctx context.Context, out string, names []string) error {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return err
 	}
 	for _, name := range names {
 		if _, ok := samplers[name]; !ok {
-			return fmt.Errorf("unknown sampler %q (known: %s)", name, strings.Join(Samplers(), ", "))
+			return fmt.Errorf("unknown sampler %q (known: %s)", name, strings.Join(slices.Sorted(maps.Keys(samplers)), ", "))
 		}
 	}
 	bootID, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -116,7 +101,6 @@ func Sample(ctx context.Context, out string, names []string, opts Options) error
 		"boot_id":  strings.TrimSpace(string(bootID)),
 		"started":  round3(Uptime()),
 		"samplers": names,
-		"options":  opts,
 	}
 	if err := writeJSONFile(filepath.Join(out, "meta.json"), meta); err != nil {
 		return err
@@ -131,7 +115,7 @@ func Sample(ctx context.Context, out string, names []string, opts Options) error
 		go func() {
 			defer wg.Done()
 			defer w.close()
-			if err := samplers[name](ctx, opts, w); err != nil && ctx.Err() == nil {
+			if err := samplers[name](ctx, w); err != nil && ctx.Err() == nil {
 				os.WriteFile(filepath.Join(out, name+".error"), []byte(err.Error()+"\n"), 0o600)
 			}
 		}()

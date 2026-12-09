@@ -111,10 +111,8 @@ func monotonicToBoot() float64 {
 }
 
 // traceWithConnector records traced processes from exec/exit events until ctx is done.
-func traceWithConnector(ctx context.Context, pc *procConnector, opts Options, w *Writer) error {
+func traceWithConnector(ctx context.Context, pc *procConnector, w *Writer) error {
 	offset := monotonicToBoot()
-	cniDir := strings.TrimRight(opts.CNIBinDir, "/") + "/"
-	prefixes := append(append([]string{}, tracedPrefixes...), opts.Watch...)
 	live := map[int]*tracked{}
 	lost := 0
 	go func() {
@@ -142,7 +140,7 @@ func traceWithConnector(ctx context.Context, pc *procConnector, opts Options, w 
 				if e.pid != e.tgid {
 					continue
 				}
-				rec := identify(e.pid, cniDir, prefixes)
+				rec := identify(e.pid, cniBinDir, tracedPrefixes)
 				if rec == nil {
 					continue
 				}

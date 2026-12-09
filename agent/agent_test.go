@@ -3,17 +3,9 @@
 package main
 
 import (
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 )
-
-func TestSamplerNames(t *testing.T) {
-	if got := slices.Sorted(maps.Keys(samplers)); !slices.Equal(got, samplerNames) {
-		t.Fatalf("samplers %v, samplerNames %v", got, samplerNames)
-	}
-}
 
 func TestParseLocks(t *testing.T) {
 	data := `1: FLOCK  ADVISORY  WRITE 1234 00:19:567 0 EOF

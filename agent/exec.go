@@ -23,25 +23,23 @@ type tracked struct {
 // method: "proc_connector" (kernel exec/exit events, exact) or, where the
 // kernel refuses it, "poll" (/proc scans: processes shorter than the scan
 // interval can be missed and times are quantized to it).
-func sampleExec(ctx context.Context, opts Options, w *Writer) error {
+func sampleExec(ctx context.Context, w *Writer) error {
 	pc, err := openProcConnector()
 	if err == nil {
 		w.Write(map[string]any{"method": "proc_connector"})
-		return traceWithConnector(ctx, pc, opts, w)
+		return traceWithConnector(ctx, pc, w)
 	}
-	w.Write(map[string]any{"method": "poll", "interval": opts.ExecEvery.Seconds(), "reason": err.Error()})
-	return pollExec(ctx, opts, w)
+	w.Write(map[string]any{"method": "poll", "interval": execEvery.Seconds(), "reason": err.Error()})
+	return pollExec(ctx, w)
 }
 
-func pollExec(ctx context.Context, opts Options, w *Writer) error {
+func pollExec(ctx context.Context, w *Writer) error {
 	seen := map[int]float64{} // pid -> start time, to tell a reused pid from the same process
 	live := map[int]*tracked{}
-	cniDir := strings.TrimRight(opts.CNIBinDir, "/") + "/"
-	prefixes := append(append([]string{}, tracedPrefixes...), opts.Watch...)
 	finish := func(t *tracked, end float64, running bool) {
 		finishTracked(w, t, end, running)
 	}
-	every(ctx, opts.ExecEvery, func() {
+	every(ctx, execEvery, func() {
 		now := Uptime()
 		current := map[int]bool{}
 		for _, pid := range pids() {
@@ -58,7 +56,7 @@ func pollExec(ctx context.Context, opts Options, w *Writer) error {
 			if len(argv) == 0 {
 				continue // kernel thread or already gone
 			}
-			if !traced(argv[0], st.comm, cniDir, prefixes) {
+			if !traced(argv[0], st.comm, cniBinDir, tracedPrefixes) {
 				continue
 			}
 			rec := map[string]any{
@@ -70,7 +68,7 @@ func pollExec(ctx context.Context, opts Options, w *Writer) error {
 				"parent_pid": st.ppid,
 				"seen_after": round3(now - st.start),
 			}
-			if strings.HasPrefix(argv[0], cniDir) {
+			if strings.HasPrefix(argv[0], cniBinDir) {
 				env := environValues(pid, "CNI_COMMAND", "CNI_CONTAINERID", "CNI_IFNAME")
 				if env["CNI_COMMAND"] != "" {
 					rec["cni_command"] = env["CNI_COMMAND"]
