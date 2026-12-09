@@ -1,4 +1,3 @@
-import json
 import os
 import pathlib
 import tempfile
@@ -81,34 +80,36 @@ class AnsibleTest(unittest.TestCase):
         self.assertEqual(ssh_options('-o HostKeyAlias=server-1 -oUser=x -C -o "ProxyCommand=none"'),
                          ["HostKeyAlias=server-1", "User=x", "ProxyCommand=none"])
 
-    def test_inventory_groups_merged_hostvars_and_own_group_vars(self) -> None:
-        listing = {"_meta": {"hostvars": {"cp1": {"api_port": 6443, "site_name": "lab"}, "w1": {"site_name": "lab"}}}}
-        export = {
-            "all": {
-                "children": ["k8s"],
-                "vars": {
-                    "site_name": "lab"
+    def test_inventory_groups_and_hostvars(self) -> None:
+        listing = {
+            "_meta": {
+                "hostvars": {
+                    "cp1": {
+                        "api_port": 6443,
+                        "site_name": "lab"
+                    },
+                    "w1": {
+                        "site_name": "lab"
+                    }
                 }
+            },
+            "all": {
+                "children": ["k8s", "ungrouped"]
             },
             "k8s": {
                 "children": ["cp", "workers"]
             },
             "cp": {
-                "hosts": ["cp1"],
-                "vars": {
-                    "api_port": 6443
-                }
+                "hosts": ["cp1"]
             },
             "workers": {
                 "hosts": ["w1"]
-            }
+            },
         }
-        inv = parse_inventory(json.dumps(listing).encode(), json.dumps(export).encode())
+        inv = parse_inventory(listing)
         self.assertEqual(inv["hosts"]["cp1"]["groups"], ["cp", "k8s"])
         self.assertEqual(inv["hosts"]["w1"]["groups"], ["k8s", "workers"])
-        self.assertEqual(inv["hosts"]["cp1"]["hostvars"]["site_name"], "lab")
-        self.assertEqual(inv["groups"]["cp"], {"api_port": 6443})
-        self.assertEqual(inv["groups"]["workers"], {})
+        self.assertEqual(inv["hosts"]["cp1"]["hostvars"]["api_port"], 6443)
 
 
 if __name__ == "__main__":

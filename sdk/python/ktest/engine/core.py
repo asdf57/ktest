@@ -604,12 +604,11 @@ class Run:
         return [n.to_json() for n in self.nodes]
 
     def inventory(self) -> Any:
-        """Node groups and vars from the site's Ansible inventory, read on first use."""
-        ctx = self.ctx
+        """The node groups and vars from the Ansible inventory of the site, read on first use."""
         with self._inventory_once:
             if self._inventory is None:
                 try:
-                    self._inventory = (self.ansible.inventory(ctx), None)
+                    self._inventory = (self.ansible.inventory(), None)
                 except AnsibleError as e:
                     self._inventory = (None, e)
         value, err = self._inventory

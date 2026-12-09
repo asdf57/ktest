@@ -272,15 +272,29 @@ def group_hosts(inv: dict[str, Any], group: str, seen: set[str]) -> list[str]:
     return hosts
 
 
-def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
-    """Hosts from an Ansible inventory, with `ansible-inventory --list`."""
+def list_inventory(inventory: str, binary: str = "ansible-inventory", cwd: str | None = None) -> dict[str, Any]:
+    """The output of `ansible-inventory --list`: the groups (hosts, children) and _meta.hostvars."""
     try:
-        proc = subprocess.run(["ansible-inventory", "-i", inventory, "--list"], capture_output=True, check=False)
+        proc = subprocess.run([binary, "-i", inventory, "--list"],
+                              capture_output=True,
+                              check=False,
+                              cwd=cwd,
+                              timeout=300)
     except FileNotFoundError:
-        raise SiteError("ansible-inventory not found") from None
+        raise SiteError(f"{binary} not found") from None
+    except subprocess.TimeoutExpired:
+        raise SiteError(f"{binary}: no answer in 300 s") from None
     if proc.returncode != 0:
         raise SiteError("ansible-inventory: " + proc.stderr.decode(errors="replace").strip())
-    inv = json.loads(proc.stdout)
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as e:
+        raise SiteError(f"ansible-inventory --list: {e}") from None
+
+
+def inventory_nodes(inventory: str, group: str) -> list[NodeSpec]:
+    """The hosts of a group in an Ansible inventory."""
+    inv = list_inventory(inventory)
     hostvars = (inv.get("_meta") or {}).get("hostvars") or {}
     hosts = sorted(set(group_hosts(inv, group or "all", set())))
     nodes = []

@@ -1,5 +1,4 @@
-"""Ansible plays as ktest callables, with their output streamed to the run log, and the
-inventory's groups and vars."""
+"""Ansible plays, with their output in the run log, and the groups and vars of the inventory."""
 
 import json
 import os
@@ -8,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .proc import Context, run_command
-from .site import AnsibleCfg, SiteError, group_hosts
+from .site import AnsibleCfg, SiteError, group_hosts, list_inventory
 
 
 class AnsibleError(Exception):
@@ -67,66 +66,30 @@ class Runner:
             status = "killed" if done.killed else f"exit status {done.rc}"
             raise AnsibleError(f"play {play} failed ({status}); last lines:\n" + "\n".join(tail))
 
-    def inventory(self, ctx: Context) -> dict[str, Any]:
-        """The site's inventory: once as Ansible resolves it (merged hostvars), once with
-        --export (each group's own vars)."""
+    def inventory(self) -> dict[str, Any]:
+        """The hosts of the site inventory, with their groups and hostvars."""
         if not self.cfg.inventory:
             raise AnsibleError("the site file has no ansible.inventory; node groups and vars come from it")
-        listing = self._inventory_json(ctx)
-        export = self._inventory_json(ctx, "--export")
-        return parse_inventory(listing, export)
-
-    def _inventory_json(self, ctx: Context, *extra: str) -> bytes:
         binary = "ansible-inventory"
-        if "/" in self.cfg.playbook:  # it sits next to ansible-playbook
+        if "/" in self.cfg.playbook:  # it is next to ansible-playbook
             binary = os.path.join(os.path.dirname(self.cfg.playbook), binary)
         try:
-            done = run_command(ctx, [binary, "-i", self.cfg.inventory, "--list", *extra],
-                               cwd=self.cfg.project_dir or None)
-        except FileNotFoundError:
-            raise AnsibleError(f"{binary} not found") from None
-        if done.rc != 0:
-            raise AnsibleError("ansible-inventory: " + done.stderr.decode(errors="replace").strip())
-        return done.stdout
-
-
-def parse_inventory(listing: bytes, export: bytes) -> dict[str, Any]:
-    """`ansible-inventory --list` and `--list --export` combined:
-    {"hosts": {host: {"groups", "hostvars"}}, "groups": {group: own vars}}."""
-    try:
-        groups: dict[str, Any] = json.loads(export)
-    except ValueError as e:
-        raise AnsibleError(f"ansible-inventory --export: {e}") from None
-    try:
-        merged: dict[str, Any] = json.loads(listing)
-    except ValueError as e:
-        raise AnsibleError(f"ansible-inventory --list: {e}") from None
-    hostvars: dict[str, Any] = (merged.get("_meta") or {}).get("hostvars") or {}
-    hosts: dict[str, dict[str, Any]] = {}
-
-    def host(name: str) -> dict[str, Any]:
-        h = hosts.get(name)
-        if h is None:
-            vars_ = hostvars.get(name)
-            h = {"groups": [], "hostvars": vars_ if vars_ is not None else {}}
-        return h
-
-    for name in hostvars:
-        hosts[name] = host(name)
-    own: dict[str, Any] = {}
-    for group, raw in groups.items():
-        if group == "_meta":
-            continue
-        own[group] = (raw or {}).get("vars") or {}
-        try:
-            members = group_hosts(groups, group, set())
+            return parse_inventory(list_inventory(self.cfg.inventory, binary, self.cfg.project_dir or None))
         except SiteError as e:
             raise AnsibleError(str(e)) from None
-        for name in members:
-            h = host(name)
+
+
+def parse_inventory(listing: dict[str, Any]) -> dict[str, Any]:
+    """`ansible-inventory --list` as {"hosts": {host: {"groups", "hostvars"}}}."""
+    hostvars: dict[str, Any] = (listing.get("_meta") or {}).get("hostvars") or {}
+    hosts: dict[str, dict[str, Any]] = {name: {"groups": [], "hostvars": v or {}} for name, v in hostvars.items()}
+    for group in listing:
+        if group == "_meta":
+            continue
+        for name in group_hosts(listing, group, set()):
+            h = hosts.setdefault(name, {"groups": [], "hostvars": {}})
             if group != "all" and group not in h["groups"]:
                 h["groups"].append(group)
-            hosts[name] = h
     for h in hosts.values():
         h["groups"].sort()
-    return {"hosts": hosts, "groups": own}
+    return {"hosts": hosts}
