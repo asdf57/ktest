@@ -174,7 +174,7 @@ class Setup:
             raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
         conf_dir = shlex.quote(self.settings.str("cni_conf_dir"))
         first = node.run(f"ls {conf_dir}/*.conf {conf_dir}/*.conflist 2>/dev/null | sort | head -n 1").stdout.strip()
-        wanted = json.loads(node.run(f"cat {shlex.quote(first)}").stdout).get("cniVersion", "")
+        wanted = json.loads(node.file(first) or "{}").get("cniVersion", "")
         if wanted not in self.version.cni_versions:
             raise RuntimeError(f"{first} has cniVersion {wanted!r}; portmap {self.version.tag} supports"
                                f" {', '.join(self.version.cni_versions)}")
@@ -215,7 +215,7 @@ class Setup:
     def start_pods(self) -> None:
         """Start the work pods on the target node: the wanted number, or the room on the node."""
         t, node = self.t, self.node
-        allocatable = int((t.k8s.get("v1", "Node", node.name) or Json()).str("status", "allocatable", "pods"))
+        allocatable = int((node.k8s_object() or Json()).str("status", "allocatable", "pods"))
         room = allocatable - len(t.k8s.pods(node=node)) - 2
         self.pods = min(self.settings.int("pods"), room)
         if self.pods < MIN_PODS:
