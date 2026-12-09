@@ -53,7 +53,7 @@ class KtestConfig(TypedDict, total=False):
     kubeconfig: default $KUBECONFIG, then ~/.kube/config.
     ssh_key: the private key for every node, or {node name: key} for a key per node.
     ssh_user: the SSH user (default: the inventory's, then ssh's own config).
-    known_hosts, strict_host_keys: host key checking (default strict); False accepts new keys.
+    known_hosts, strict_host_keys: host key checking (default: no check); True checks the keys.
     sudo: node commands under sudo (default: unless ssh_user is root).
     yes: do not ask on the terminal before reboots.
     out: where the log also goes, e.g. sys.stderr (default: nowhere; a session prints nothing).
@@ -188,8 +188,8 @@ def _write_site(cfg: KtestConfig, state: str) -> str:
         ssh["identity"] = path(key)
     if "known_hosts" in cfg:
         ssh["known_hosts"] = path(cfg["known_hosts"])
-    if not cfg.get("strict_host_keys", True):
-        ssh["strict_host_keys"] = False
+    if cfg.get("strict_host_keys"):
+        ssh["strict_host_keys"] = True
     data: dict[str, JSONValue] = {"kubeconfig": path(kubeconfig), "ssh": ssh, "discover": True}
     nodes: dict[str, dict[str, JSONValue]] = {}
     inventory = cfg.get("inventory")

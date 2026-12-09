@@ -47,7 +47,7 @@ class SSH:
     certificate: str = ""
     proxy_jump: str = ""
     known_hosts: str = ""
-    strict_host_keys: bool | None = None
+    strict_host_keys: bool = False  # True: check the host keys against known_hosts
     become: str = ""
     connect_timeout: int = 0
     options: list[str] = field(default_factory=list)
@@ -366,7 +366,8 @@ def render(opts: InitOptions) -> str:
         if value:
             out.append(f"  {key}: {value}")
     out += [
-        f"  become: {become}", "  # known_hosts: ~/.ssh/known_hosts   # host keys are checked strictly", "",
+        f"  become: {become}",
+        "  # strict_host_keys: true   # check the host keys against known_hosts (default: no check)", "",
         "# Nodes come from the kube API (name + InternalIP). Entries below override by name.", "discover: true"
     ]
     if nodes:

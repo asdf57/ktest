@@ -76,9 +76,7 @@ class Client:
         return bid
 
     def _args(self, n: Node) -> list[str]:
-        strict = "yes"
-        if self.cfg.strict_host_keys is not None and not self.cfg.strict_host_keys:
-            strict = "accept-new"
+        strict = "yes" if self.cfg.strict_host_keys else "no"
         args = [
             "-o", "BatchMode=yes", "-o", f"ConnectTimeout={self.cfg.connect_timeout}", "-o", "ServerAliveInterval=5",
             "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=" + strict

@@ -75,6 +75,7 @@ prints each metric for each scenario over the runs of a sweep.
 ```yaml
 kubeconfig: ~/.kube/config            # or $KUBECONFIG
 ssh: { user: keiichi, identity: ~/.ssh/id_ed25519, become: sudo }   # also certificate, proxy_jump, known_hosts, port
+# ssh.strict_host_keys: true checks the host keys against known_hosts. Default: no check.
 discover: true                         # true: nodes from the API; false: only the listed nodes
 nodes:
   - { name: beelink, address: 10.1.1.28, user: root }

@@ -66,7 +66,6 @@ ssh:
   user: root
   identity: id_ed25519
   known_hosts: known_hosts
-  strict_host_keys: false     # throwaway containers get new host keys
 discover: false
 nodes:
 $nodes

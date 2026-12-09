@@ -473,7 +473,8 @@ A `KtestClient` session is different from a test run in three ways:
   `uv run ktest recover <that directory>`.
 
 `KtestConfig` in `ktest/session.py` lists the keys. The default kubeconfig is
-`$KUBECONFIG`, then `~/.kube/config`. ktest checks host keys strictly. It reads
+`$KUBECONFIG`, then `~/.kube/config`. ktest does not check host keys unless
+`strict_host_keys` is true. It reads
 `ansible_ssh_private_key_file` and `ansible_ssh_common_args` from the inventory.
 
 ### Demos
