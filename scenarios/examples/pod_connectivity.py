@@ -1,18 +1,18 @@
 """Can pods on different nodes reach each other, and their nodes?
 
-Starts one bare `pause` pod per node (no shell, no tools: everything runs in the
-pod's network namespace with the node's own tools), then checks, in both
-directions:
-- the pod's eth0 is up with an address;
-- pod-to-pod pings come back, with low loss and latency;
-- the requests leave through eth0 and arrive on the other pod's eth0;
-- the path carries full-size packets without fragmenting (path MTU);
+Start one pause pod on each node. A pause pod has no shell and no tools, so each command runs in
+the network namespace of the pod, with the tools of its node. Then check in both directions:
+- eth0 of each pod is up and has an address;
+- pings between the pods come back, with low loss and latency;
+- the pings go out through eth0 and come in on eth0 of the other pod;
+- the path carries full-size packets without fragments (path MTU);
 - each node reaches the pod on the other node.
 """
 
 from ktest import JSON, Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
+PARAMS = {"mtu": param(int, 1500, doc="the expected MTU of the pod network")}
 
 
 def pause_pod(namespace: str, name: str, node: str) -> JSON:
@@ -27,7 +27,7 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
             }
         },
         "spec": {
-            "nodeName": node,  # one pod per node, placed directly
+            "nodeName": node,  # no scheduler: the pod goes directly to the node
             "containers": [{
                 "name": "pause",
                 "image": PAUSE,
@@ -38,12 +38,12 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
     }
 
 
-@scenario(params={"mtu": param(int, 1500, doc="the pod network's expected MTU")})
+@scenario(params=PARAMS)
 def pod_connectivity(t: Test, mtu: int) -> None:
     nodes = list(t.nodes)
     namespace = "ktest-net-" + t.run_id[-4:]
 
-    with t.step("one pod per node"):
+    with t.step("start one pod on each node"):
         t.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
         for node in nodes:
             t.k8s.apply(pause_pod(namespace, f"pod-{node.name}", node.name))
@@ -55,12 +55,12 @@ def pod_connectivity(t: Test, mtu: int) -> None:
     with t.step("each pod has a working eth0"):
         for pod in pods:
             eth0 = [i for i in pod.interfaces() if i.name == "eth0"]
-            t.check(f"{pod.label}: eth0 up with an address",
+            t.check(f"{pod.label}: eth0 is up and has an address",
                     bool(eth0 and eth0[0].up and eth0[0].addresses),
                     node=pod.node,
                     evidence=eth0)
 
-    with t.step("pod to pod, both ways"):
+    with t.step("each pod reaches the other pods"):
         for source in pods:
             for destination in pods:
                 if source is destination:
@@ -72,7 +72,7 @@ def pod_connectivity(t: Test, mtu: int) -> None:
                 result.expect_path(out="eth0", arrives_on="eth0")
                 source.probe(destination).run().expect_mtu(mtu)
 
-    with t.step("node to the pod on the other node"):
+    with t.step("each node reaches the pods on the other nodes"):
         for node in nodes:
             for pod in pods:
                 if pod.node != node.name:

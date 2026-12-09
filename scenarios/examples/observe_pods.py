@@ -1,14 +1,23 @@
-"""Observe one node while pods come and go on it: the agent's samplers
-(xtables lock, CNI/iptables processes, pressure, kube-proxy), the journal
-helper and the boot timeline. Non-disruptive; good for checking a new site."""
+"""Do the node samplers, the journal and the boot timeline work on a node?
+
+Start and stop pods on the node while the agent samplers run (xtables lock, CNI and iptables
+processes, pressure, kube-proxy). Then read the boot timeline and the containerd journal. The test
+does not disrupt the node, so it is a good first test for a new site.
+"""
 
 import dataclasses
 
 from ktest import JSON, Test, param, scenario
 
+PAUSE = "registry.k8s.io/pause:3.10"
+PARAMS = {
+    "pods": param(int, 20, doc="the number of pods to start"),
+    "node": param(str, doc="the node to observe"),
+}
+
 
 def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> JSON:
-    container: JSON = {"name": "pause", "image": "registry.k8s.io/pause:3.10"}
+    container: JSON = {"name": "pause", "image": PAUSE}
     if host_port:
         container["ports"] = [{"containerPort": 8080, "hostPort": 28080}]
     return {
@@ -43,25 +52,25 @@ def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> 
     }
 
 
-@scenario(params={"pods": param(int, 20), "node": param(str, doc="the node to observe")})
+@scenario(params=PARAMS)
 def observe_pods(t: Test, pods: int, node: str) -> None:
     target = t.node(node)
     with t.observe(target, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
-        with t.step("pods up", node=target):
-            # Only one pod per node can bind a hostPort; the rest stay Pending, the first one exercises portmap.
+        with t.step("start the pods", node=target):
+            # Only one pod on a node can use a hostPort. This pod makes the portmap plugin run.
             t.k8s.apply(deployment("ktest-hostport", target.name, 1, host_port=True))
             t.k8s.apply(deployment("ktest-plain", target.name, pods))
             t.wait.until(lambda: sum(p.running for p in t.k8s.pods("default", node=target, name="^ktest-")) == pods + 1,
                          timeout=300,
                          interval=2,
-                         what="pods running")
-        with t.step("pods down", node=target):
+                         what="the pods run")
+        with t.step("stop the pods", node=target):
             t.k8s.delete("apps/v1", "Deployment", "ktest-plain", namespace="default")
             t.k8s.delete("apps/v1", "Deployment", "ktest-hostport", namespace="default")
             t.wait.until(lambda: not t.k8s.pods("default", node=target, name="^ktest-"),
                          timeout=300,
                          interval=2,
-                         what="pods gone")
+                         what="the pods are gone")
 
     execs = obs.summary("cni_exec", target)
     lock = obs.summary("xtables_lock", target)
@@ -72,12 +81,12 @@ def observe_pods(t: Test, pods: int, node: str) -> None:
         "kube_proxy": proxy,
         "pressure": obs.summary("pressure", target)
     })
-    t.check("CNI plugin runs were traced",
+    t.check("the agent traced the CNI plugin runs",
             execs.int("processes", default=0) > 0,
             node=target,
             evidence=execs.get("by_program"))
-    t.check("xtables lock was sampled", lock.int("records", default=0) > 0, node=target, evidence=lock)
-    t.check("kube-proxy metrics were read",
+    t.check("the agent sampled the xtables lock", lock.int("records", default=0) > 0, node=target, evidence=lock)
+    t.check("the agent read the kube-proxy metrics",
             proxy.get("syncs") is not None,
             severity="warn",
             node=target,
@@ -90,19 +99,19 @@ def observe_pods(t: Test, pods: int, node: str) -> None:
                                     processes=["kubelet"])
     t.artifact("boot-timeline.json", dataclasses.asdict(timeline))
     kubelet = timeline.units.get("kubelet.service")
-    t.check("kubelet active and started after containerd",
+    t.check("kubelet is active and started after containerd",
             kubelet is not None and kubelet.active_state == "active"
             and timeline.since(timeline.units["containerd.service"].active, kubelet.main_started) is not None,
             node=target,
             evidence={"units": {
-                k: vars(v)
-                for k, v in timeline.units.items()
+                name: vars(unit)
+                for name, unit in timeline.units.items()
             }})
-    t.check("no failed systemd units", not timeline.failed, severity="warn", node=target, evidence=timeline.failed)
+    t.check("no systemd unit failed", not timeline.failed, severity="warn", node=target, evidence=timeline.failed)
     sandboxes = target.journal(units=["containerd.service"],
                                grep=r"RunPodSandbox",
                                group=r"RunPodSandbox for &PodSandboxMetadata\{Name:([a-z-]+)")
-    t.check("containerd journal shows the sandboxes",
+    t.check("the containerd journal shows the sandboxes",
             sandboxes.matched > 0,
             node=target,
             evidence={

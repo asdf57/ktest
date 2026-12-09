@@ -1,24 +1,33 @@
-"""Samplers on a node across a reboot by the site's backend: a segment before the reboot, one from
-the one-boot sampler (started before containerd and kubelet), then the node Ready again."""
+"""Do the node samplers continue across a reboot?
+
+Start the samplers and reboot the node. The samplers give one segment before the reboot and one
+segment from the start of the new boot. The second segment starts before containerd and kubelet.
+"""
 
 import time
 
 from ktest import Json, Test, param, scenario
 
+PARAMS = {"node": param(str, doc="the node to reboot")}
 
-@scenario(params={"node": param(str, doc="the node to reboot")})
+
+@scenario(params=PARAMS)
 def observe_reboot(t: Test, node: str) -> None:
-    n = t.node(node)
-    with t.observe(n, "pressure", "kube_proxy", "xtables_lock", max_duration="30m") as obs:
+    target = t.node(node)
+    with t.observe(target, "pressure", "kube_proxy", "xtables_lock", max_duration="30m") as obs:
         time.sleep(5)
-        boot = n.reboot()
-        t.wait.node_ready(n, boot_id=boot.new_boot_id, timeout="15m", record="Ready after the reboot")
+        boot = target.reboot()
+        t.wait.node_ready(target, boot_id=boot.new_boot_id, timeout="15m", record="node Ready after the reboot")
         time.sleep(10)
     segments = obs.segments[node]
-    t.check("two segments", len(segments) == 2, evidence=[(s.seq, s.from_boot, s.errors) for s in segments])
-    t.check("second segment from early boot", segments[-1].from_boot, severity="warn")
-    t.check("boot IDs", [s.boot_id for s in segments] == [boot.old_boot_id, boot.new_boot_id])
-    for s in segments:
-        t.log(f"segment {s.seq}: from_boot={s.from_boot} samplers={sorted(s.summaries)} errors={sorted(s.errors)}")
-        t.check(f"segment {s.seq} pressure records", (s.summaries.get("pressure") or Json()).int("records", default=0)
-                > 0)
+    t.check("there are two segments",
+            len(segments) == 2,
+            evidence=[(seg.seq, seg.from_boot, seg.errors) for seg in segments])
+    t.check("the second segment starts early in the boot", segments[-1].from_boot, severity="warn")
+    t.check("the segments have the old and the new boot ID",
+            [seg.boot_id for seg in segments] == [boot.old_boot_id, boot.new_boot_id])
+    for seg in segments:
+        t.log(f"segment {seg.seq}: from_boot={seg.from_boot}, samplers={sorted(seg.summaries)}, "
+              f"errors={sorted(seg.errors)}")
+        pressure = seg.summaries.get("pressure") or Json()
+        t.check(f"segment {seg.seq} has pressure records", pressure.int("records", default=0) > 0)

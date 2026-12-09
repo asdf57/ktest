@@ -1,4 +1,4 @@
-"""Does a DaemonSet get exactly one running pod on every node that takes pods?"""
+"""Does a DaemonSet run exactly one pod on each node that accepts pods?"""
 
 from ktest import Test, scenario
 
@@ -40,16 +40,15 @@ def daemonset(t: Test) -> None:
             }
         }
     })
-    nodes = sorted(
-        n.str("metadata", "name") for n in t.k8s.list("v1", "Node")
-        if not n.bool("spec", "unschedulable", default=False))
+    names = sorted(
+        node.str("metadata", "name") for node in t.k8s.list("v1", "Node")
+        if not node.bool("spec", "unschedulable", default=False))
 
-    def one_per_node() -> bool:
-        pods = [p for p in t.k8s.pods(namespace) if p.running]
-        return sorted(p.node or "" for p in pods) == nodes
+    def one_on_each_node() -> bool:
+        return sorted(p.node or "" for p in t.k8s.pods(namespace) if p.running) == names
 
-    ok = t.wait.until(one_per_node, timeout="3m", what="one running pod per node", on_timeout="return")
-    t.check(f"one running pod on each of {len(nodes)} nodes",
-            ok is not None,
+    done = t.wait.until(one_on_each_node, timeout="3m", what="one running pod on each node", on_timeout="return")
+    t.check(f"one pod runs on each of the {len(names)} nodes",
+            done is not None,
             evidence={p.name: f"{p.node} {p.state}"
                       for p in t.k8s.pods(namespace)})

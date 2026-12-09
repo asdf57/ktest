@@ -1,9 +1,15 @@
-"""The lab's load objects on the node (ports of gen-load.sh and hostport-ds.yaml), in namespace reboot-load."""
+"""The load objects of the lab on the node, in the namespace reboot-load. They are the same as the
+objects of gen-load.sh and hostport-ds.yaml."""
 
 from ktest import JSON, JSONValue
 
 NS = "reboot-load"
 PAUSE = "registry.k8s.io/pause:3.10"
+
+
+def _host_ports(first: int) -> list[JSONValue]:
+    """Four container ports, on the host ports first to first+3."""
+    return [{"containerPort": port, "hostPort": first + n} for n, port in enumerate((8080, 8443, 9080, 9090))]
 
 
 def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> JSON:
@@ -15,7 +21,7 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
             "kubernetes.io/hostname": node
         },
         "terminationGracePeriodSeconds": 1,
-        # Thousands of Services in this namespace would otherwise inject env vars (E2BIG).
+        # Without this, the thousands of Services in this namespace add too many env vars (E2BIG).
         "enableServiceLinks": False,
         "containers": [container],
     }
@@ -25,7 +31,7 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
 
 
 def _deployment(name: str, spec: JSON, replicas: int = 1, recreate: bool = True) -> JSON:
-    dep_spec: JSON = {
+    deployment_spec: JSON = {
         "replicas": replicas,
         "selector": {
             "matchLabels": {
@@ -42,7 +48,7 @@ def _deployment(name: str, spec: JSON, replicas: int = 1, recreate: bool = True)
         },
     }
     if recreate:
-        dep_spec["strategy"] = {"type": "Recreate"}
+        deployment_spec["strategy"] = {"type": "Recreate"}
     return {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
@@ -50,15 +56,15 @@ def _deployment(name: str, spec: JSON, replicas: int = 1, recreate: bool = True)
             "name": name,
             "namespace": NS
         },
-        "spec": dep_spec
+        "spec": deployment_spec
     }
 
 
 def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) -> list[JSON]:
-    """gen-load.sh: one pause pod per Deployment on the node; the first
-    `hostport_deployments` get 4 unique hostPorts (portmap work on every CNI
-    ADD/DEL), plus a hostNetwork control Deployment that bypasses CNI."""
-    objs: list[JSON] = [
+    """The objects of gen-load.sh: one pause pod for each Deployment on the node. The first
+    `hostport_deployments` pods get 4 unique hostPorts, so portmap works on each CNI ADD and DEL. A
+    hostNetwork control Deployment does not use CNI."""
+    objects: list[JSON] = [
         {
             "apiVersion": "v1",
             "kind": "Namespace",
@@ -66,39 +72,18 @@ def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) 
                 "name": NS
             }
         },
-        # gen-load.sh gives only the work Deployments strategy Recreate.
+        # gen-load.sh gives the strategy Recreate only to the work Deployments.
         _deployment("hostnet-control", _pod_spec(node, [], host_network=True), replicas=3, recreate=False),
     ]
     for i in range(1, deployments + 1):
-        base = 20000 + i * 4
-        ports: list[JSONValue]
-        if i <= hostport_deployments:
-            ports = [
-                {
-                    "containerPort": 8080,
-                    "hostPort": base
-                },
-                {
-                    "containerPort": 8443,
-                    "hostPort": base + 1
-                },
-                {
-                    "containerPort": 9080,
-                    "hostPort": base + 2
-                },
-                {
-                    "containerPort": 9090,
-                    "hostPort": base + 3
-                },
-            ]
-        else:
-            ports = [{"containerPort": 8080}]
-        objs.append(_deployment(f"work-{i:02d}", _pod_spec(node, ports)))
-    return objs
+        ports = _host_ports(20000 + i * 4) if i <= hostport_deployments else [{"containerPort": 8080}]
+        objects.append(_deployment(f"work-{i:02d}", _pod_spec(node, ports)))
+    return objects
 
 
 def hostport_daemonset(node: str) -> JSON:
-    """hostport-ds.yaml: a DaemonSet pod with 4 hostPorts on the node (a drain does not evict it)."""
+    """The object of hostport-ds.yaml: a DaemonSet pod with 4 hostPorts on the node. A drain does not
+    evict it."""
     return {
         "apiVersion": "apps/v1",
         "kind": "DaemonSet",
@@ -118,25 +103,7 @@ def hostport_daemonset(node: str) -> JSON:
                         "app": "hostport-ds"
                     }
                 },
-                "spec":
-                _pod_spec(node, [
-                    {
-                        "containerPort": 8080,
-                        "hostPort": 21000
-                    },
-                    {
-                        "containerPort": 8443,
-                        "hostPort": 21001
-                    },
-                    {
-                        "containerPort": 9080,
-                        "hostPort": 21002
-                    },
-                    {
-                        "containerPort": 9090,
-                        "hostPort": 21003
-                    },
-                ]),
+                "spec": _pod_spec(node, _host_ports(21000)),
             },
         },
     }

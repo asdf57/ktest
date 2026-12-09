@@ -1,17 +1,17 @@
-"""Do VLAN subinterfaces connect what they should, and only that?
+"""Do VLAN subinterfaces connect the correct interfaces, and only those?
 
-Creates VLAN subinterfaces on two nodes (removed again at cleanup):
+Add VLAN subinterfaces on two nodes. The undo removes them.
 
     node A: <parent>.100  192.168.100.1/24  MTU 1400     <parent>.200  192.168.150.1/24
     node B: <parent>.100  192.168.100.2/24  MTU 1400     <parent>.300  192.168.150.2/24
 
-then checks:
-- the interfaces exist with the right VLAN IDs and are up;
-- on the same VLAN (100), each node reaches the other: the probe leaves through
-  the VLAN interface, arrives on the other node's VLAN interface, and the path
-  carries 1400-byte packets but not larger (the MTU set on it);
-- across different VLAN tags (200 and 300), nothing gets through, although
-  both addresses are in the same subnet: the tag alone keeps them apart.
+Then check:
+- the interfaces are up and have the correct VLAN IDs;
+- on the same VLAN (100), each node reaches the other node. The probe goes out through the VLAN
+  interface and comes in on the VLAN interface of the other node. The path carries packets of 1400
+  bytes, but not larger packets (the MTU of the interface);
+- with different VLAN tags (200 and 300), no packets go through. The two addresses are in the same
+  subnet, so only the tag keeps them apart.
 """
 
 import dataclasses
@@ -20,6 +20,7 @@ from ktest import Node, Test, param, scenario
 
 SAME_VLAN = 100
 MTU = 1400
+PARAMS = {"parent": param(str, "eth0", doc="the parent interface of the VLANs")}
 
 
 def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | None = None) -> str:
@@ -28,39 +29,42 @@ def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | Non
     if mtu is not None:
         cmd += f" mtu {mtu}"
     cmd += f" type vlan id {vlan_id} && ip addr add {address} dev {name} && ip link set {name} up"
-    # The undo is journalled before the change runs, so it must also succeed when there is nothing to remove.
+    # ktest records the undo before the change runs. Thus the undo must also work if the interface is not there.
     node.run(cmd, undo=f"! ip link show {name} > /dev/null 2>&1 || ip link del {name}")
     return name
 
 
-@scenario(params={"parent": param(str, "eth0", doc="the interface the VLANs are made on")})
+@scenario(params=PARAMS)
 def vlan_connectivity(t: Test, parent: str) -> None:
-    a, b = list(t.nodes)[:2]
+    node_a, node_b = list(t.nodes)[:2]
 
-    with t.step("create the VLAN interfaces"):
-        same_a = add_vlan(a, parent, SAME_VLAN, "192.168.100.1/24", MTU)
-        same_b = add_vlan(b, parent, SAME_VLAN, "192.168.100.2/24", MTU)
-        lonely_a = add_vlan(a, parent, 200, "192.168.150.1/24")
-        lonely_b = add_vlan(b, parent, 300, "192.168.150.2/24")
+    with t.step("add the VLAN interfaces"):
+        same_a = add_vlan(node_a, parent, SAME_VLAN, "192.168.100.1/24", MTU)
+        same_b = add_vlan(node_b, parent, SAME_VLAN, "192.168.100.2/24", MTU)
+        apart_a = add_vlan(node_a, parent, 200, "192.168.150.1/24")
+        apart_b = add_vlan(node_b, parent, 300, "192.168.150.2/24")
 
-    with t.step("the interfaces are up with their VLAN IDs"):
-        for node, wanted in ((a, {same_a: SAME_VLAN, lonely_a: 200}), (b, {same_b: SAME_VLAN, lonely_b: 300})):
-            found = {i.name: i for i in node.interfaces()}
-            for name, vlan_id in wanted.items():
-                interface = found.get(name)
-                ok = interface is not None and interface.vlan_id == vlan_id and interface.up
-                t.check(f"{node.name}: {name} is VLAN {vlan_id} and up",
-                        ok,
-                        node=node,
-                        evidence=dataclasses.asdict(interface) if interface else None)
+    with t.step("the interfaces are up and have their VLAN IDs"):
+        vlans = [(node_a, same_a, SAME_VLAN), (node_a, apart_a, 200)]
+        vlans += [(node_b, same_b, SAME_VLAN), (node_b, apart_b, 300)]
+        for node, name, vlan_id in vlans:
+            interface = next((i for i in node.interfaces() if i.name == name), None)
+            t.check(f"{node.name}: {name} is VLAN {vlan_id} and up",
+                    interface is not None and interface.vlan_id == vlan_id and interface.up,
+                    node=node,
+                    evidence=dataclasses.asdict(interface) if interface else None)
 
-    with t.step(f"same VLAN ({SAME_VLAN}) connects, both ways"):
-        for source, destination, source_if, destination_if in ((a, b, same_a, same_b), (b, a, same_b, same_a)):
+    # (source node, destination node, source interface, destination interface), in both directions
+    same = ((node_a, node_b, same_a, same_b), (node_b, node_a, same_b, same_a))
+    apart = ((node_a, node_b, apart_a, apart_b), (node_b, node_a, apart_b, apart_a))
+
+    with t.step(f"the same VLAN ({SAME_VLAN}) connects in both directions"):
+        for source, destination, source_if, destination_if in same:
             result = source.probe(destination.at(destination_if)).via(source_if).run()
             result.expect_reachable()
             result.expect_path(out=source_if, arrives_on=destination_if)
             result.expect_mtu(MTU)
 
-    with t.step("different VLAN tags stay apart, both ways"):
-        for source, destination, source_if, destination_if in ((a, b, lonely_a, lonely_b), (b, a, lonely_b, lonely_a)):
+    with t.step("different VLAN tags stay apart in both directions"):
+        for source, destination, source_if, destination_if in apart:
             source.probe(destination.at(destination_if)).via(source_if).count(2).run().expect_unreachable()
