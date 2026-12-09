@@ -226,7 +226,6 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
             index = (r - 1) * len(items) + i
             if index in done:
                 continue
-            ctx.raise_if_done()
             out.write(f"\n=== sweep {index + 1}/{total}: {meta.name} (repeat {r})\n")
             out.flush()
             code, run_dir = run_scenario(ctx, env, path, meta, params, Options(site_path, path, [], yes, out))
