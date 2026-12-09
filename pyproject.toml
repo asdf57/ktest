@@ -26,6 +26,7 @@ module-root = "sdk/python"
 
 [dependency-groups]
 dev = [
+    "ansible-core>=2.18",  # ansible-inventory for the kind inventory (make kind)
     "pylint>=4.1.5",
     "ty==0.0.104",
     "types-pyyaml",

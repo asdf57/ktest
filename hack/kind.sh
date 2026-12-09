@@ -70,12 +70,22 @@ ssh:
 discover: false
 nodes:
 $nodes
+ansible:
+  inventory: inventory.yaml
 results:
   dir: runs
 SITE
+  # The inventory groups that the tests select nodes from: t.nodes.group("workers")[0].
+  cat > "$dir/inventory.yaml" <<INVENTORY
+all:
+  children:
+    coords: { hosts: { $name-control-plane: {} } }
+    infra: { hosts: { $name-control-plane: {} } }
+    workers: { hosts: { $name-worker: {} } }
+INVENTORY
   echo
   echo "ready: uv run ktest doctor --site $dir/site.yaml"
-  echo "       uv run ktest run scenarios/smoke.py --site $dir/site.yaml"
+  echo "       uv run ktest run scenarios/cluster --site $dir/site.yaml"
   echo "       uv run ktest run scenarios/examples/restart_kubelet.py --site $dir/site.yaml --set node=$name-worker"
 }
 

@@ -1,6 +1,7 @@
 """Is the tc rule there, in the expected mode, and does it match traffic?
 
-Add a clsact qdisc and an ingress flower filter for ICMP to an interface of the node. The undo
+Add a clsact qdisc and an ingress flower filter for ICMP to an interface of the first node of the
+workers group. The undo
 removes them. Then check:
 - the kernel accepts the filter, and the qdisc and the filter are there;
 - the filter is in software, or with --set offloaded=true in hardware. On a NIC that offloads flower
@@ -15,15 +16,14 @@ from ktest import Test, param, scenario
 ICMP = {"keys": {"ip_proto": "icmp"}}
 PINGS = 5
 PARAMS = {
-    "node": param(str, doc="the node that gets the rule"),
     "dev": param(str, "eth0", doc="the interface that gets the rule"),
     "offloaded": param(bool, False, doc="expect the filter in hardware (in_hw), not in software"),
 }
 
 
 @scenario(params=PARAMS)
-def tc_rules(t: Test, node: str, dev: str, offloaded: bool) -> None:
-    target = t.node(node)
+def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
+    target = t.nodes.group("workers")[0]
     sender = t.nodes.others(target)[0]
 
     with t.step("add the rule", node=target):

@@ -157,6 +157,8 @@ runs/<UTC time>-<scenario>-<id>/
   Thus a test can record numbers without checks.
 - Put the methods that a site adds to a node in an extension (`ktest/ext/`). An extension is a
   class that wraps the node. Put reboot methods there or next to the tests that use them.
+- Put tests with no params in `scenarios/cluster/`. They select their nodes from inventory groups
+  (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no `--set`.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
 - All Python code passes ty (types), pylint (lint) and yapf (format). `make test` runs all three,

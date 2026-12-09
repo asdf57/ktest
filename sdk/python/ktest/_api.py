@@ -486,6 +486,21 @@ class Node(Endpoint):
         """The API's Node object for this node (None if it is not in the cluster)."""
         return self._test.k8s.get("v1", "Node", self.name)
 
+    def cordon(self) -> None:
+        """Stop new pods on the node (spec.unschedulable). The undo uncordons the node."""
+        self._test.k8s.patch("v1",
+                             "Node",
+                             self.name, {"spec": {
+                                 "unschedulable": True
+                             }},
+                             undo={"spec": {
+                                 "unschedulable": False
+                             }})
+
+    def uncordon(self) -> None:
+        """Let new pods run on the node again. This change has no undo."""
+        self._test.k8s.patch("v1", "Node", self.name, {"spec": {"unschedulable": False}}, undo=False)
+
     def collect(self, name: str, cmd: str, sudo: bool = True) -> None:
         """Register a read-only command whose output is saved to
         collect/<node>/<name> at the end of the run, on every exit path."""
@@ -737,6 +752,15 @@ class Nodes:
         """Every site node but this one."""
         return NodeGroup(n for n in self._load() if n.name != _name(node))
 
+    def group(self, name: str) -> NodeGroup:
+        """The nodes in an inventory group, sorted by name: t.nodes.group("workers")[0] selects one
+        node. If the group has no node, the test fails."""
+        found = NodeGroup(sorted((n for n in self._load() if name in n.groups), key=lambda n: n.name))
+        if not found:
+            groups = sorted({g for n in self._load() for g in n.groups})
+            raise KtestError(f"no node in the inventory group {name!r} (groups: {', '.join(groups) or 'none'})")
+        return found
+
 
 def _plain_map(m: Mapping[str, JSONInput] | None) -> JSON | None:
     """A mapping of JSON-shaped values as a dict of plain JSON values."""
@@ -803,6 +827,14 @@ class K8s:
             pattern = re.compile(name)
             pods = [p for p in pods if pattern.search(p.name)]
         return pods
+
+    def running_pods(self,
+                     namespace: str | None = None,
+                     selector: str | None = None,
+                     node: "Node | str | None" = None,
+                     name: str | None = None) -> builtins.list[Pod]:
+        """The pods() that run: phase Running, each container ready, and not being deleted."""
+        return [p for p in self.pods(namespace, selector, node, name) if p.running]
 
     def patch(self,
               api_version: str,

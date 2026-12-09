@@ -43,7 +43,7 @@ with KtestClient(config()) as api:
     api.k8s.apply({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
     for name in ("a", "b"):
         api.k8s.apply(pause_pod(namespace, name, NODE))
-    api.wait.until(lambda: sum(p.running for p in api.k8s.pods(namespace)) == 2, timeout="3m", what="both pods running")
+    api.wait.until(lambda: len(api.k8s.running_pods(namespace)) == 2, timeout="3m", what="both pods running")
     a, b = sorted(api.k8s.pods(namespace), key=lambda p: p.name)
 
     before = ping(a, b)

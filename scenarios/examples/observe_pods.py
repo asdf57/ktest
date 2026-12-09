@@ -1,6 +1,6 @@
 """Do the node samplers, the journal and the boot timeline work on a node?
 
-Start and stop pods on the node while the agent samplers run (xtables lock, CNI and iptables
+Start and stop pods on the first node of the workers group while the agent samplers run (xtables lock, CNI and iptables
 processes, pressure, kube-proxy). Then read the boot timeline and the containerd journal. The test
 does not disrupt the node, so it is a good first test for a new site.
 """
@@ -12,7 +12,6 @@ from ktest import JSON, Test, param, scenario
 PAUSE = "registry.k8s.io/pause:3.10"
 PARAMS = {
     "pods": param(int, 20, doc="the number of pods to start"),
-    "node": param(str, doc="the node to observe"),
 }
 
 
@@ -53,14 +52,14 @@ def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> 
 
 
 @scenario(params=PARAMS)
-def observe_pods(t: Test, pods: int, node: str) -> None:
-    target = t.node(node)
+def observe_pods(t: Test, pods: int) -> None:
+    target = t.nodes.group("workers")[0]
     with t.observe(target, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
         with t.step("start the pods", node=target):
             # Only one pod on a node can use a hostPort. This pod makes the portmap plugin run.
             t.k8s.apply(deployment("ktest-hostport", target.name, 1, host_port=True))
             t.k8s.apply(deployment("ktest-plain", target.name, pods))
-            t.wait.until(lambda: sum(p.running for p in t.k8s.pods("default", node=target, name="^ktest-")) == pods + 1,
+            t.wait.until(lambda: len(t.k8s.running_pods("default", node=target, name="^ktest-")) == pods + 1,
                          timeout=300,
                          interval=2,
                          what="the pods run")

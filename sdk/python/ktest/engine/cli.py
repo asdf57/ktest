@@ -1,6 +1,7 @@
 """`ktest` on the command line: the built-in commands (run, compare, describe, doctor, health,
 recover, init) and one command for each Python file in the cmd/ directory of the checkout."""
 
+import ast
 import importlib.util
 import json
 import os
@@ -16,8 +17,8 @@ from .._engine import KtestError
 from .._scenario import Scenario
 from ..cli import fail, site_option, yes_option
 from .ansible import AnsibleError, Runner
-from .core import (Env, Options, ParamError, Run, describe, health, interrupted, bundle_path, ktest_home, load_env,
-                   resolve_params, run, run_scenario, sdk_path, stamp)
+from .core import (Env, Options, ParamError, Run, bundle_path, describe, health, interrupted, is_terminal, ktest_home,
+                   load_env, paint, resolve_params, run, run_scenario, sdk_path, stamp)
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, render
@@ -94,32 +95,56 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
 @site_option
 @yes_option
 def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, site: str, yes: bool) -> None:
-    """Run scenarios. A path is a scenario file, or a directory: then each .py file in it.
+    """Run scenarios. A path is a scenario file, or a directory: then each .py file in it and in its
+    subdirectories (not lib/), sorted by name.
 
-    One scenario gives one run. More than one scenario, or --repeat, gives a sweep: ktest runs the
-    scenarios in alternating order (a b a b) and records the runs in runs/sweep-<id>."""
+    One scenario file gives one run. A directory, more than one file, or --repeat gives a sweep:
+    ktest runs the scenarios in alternating order (a b a b), records the runs in runs/sweep-<id>,
+    and shows the status of each run at the end. A sweep skips a scenario that needs a param that
+    --set does not give."""
 
     def start(ctx: Context) -> int:
-        files = scenario_files(paths)
-        if len(files) == 1 and repeat == 1 and not resume:
-            return run(ctx, Options(site, files[0], list(sets), yes, sys.stdout))
-        return sweep(ctx, site, files, list(sets), repeat, resume, yes, sys.stdout)
+        if len(paths) == 1 and not os.path.isdir(paths[0]) and repeat == 1 and not resume:
+            return run(ctx, Options(site, paths[0], list(sets), yes, sys.stdout))
+        return sweep(ctx, site, scenario_files(paths), list(sets), repeat, resume, yes, sys.stdout)
 
     _finish(start)
 
 
 def scenario_files(paths: tuple[str, ...]) -> list[str]:
-    """The scenario files: each file, and the .py files in each directory (not in subdirectories)."""
+    """The scenario files in the order of the paths. In a directory: its files, then each
+    subdirectory, sorted by name. A file in a directory is a scenario if it has a @scenario function."""
     files: list[str] = []
     for path in paths:
         if not os.path.isdir(path):
             files.append(path)
             continue
-        found = sorted(f for f in os.listdir(path) if f.endswith(".py") and not f.startswith("_"))
+        found = []
+        for directory, subdirs, names in os.walk(path):
+            subdirs[:] = sorted(d for d in subdirs if not d.startswith((".", "__")))
+            found += [
+                os.path.join(directory, n) for n in sorted(names)
+                if n.endswith(".py") and has_scenario(os.path.join(directory, n))
+            ]
         if not found:
-            raise ParamError(f"{path}: no .py files")
-        files += [os.path.join(path, f) for f in found]
+            raise ParamError(f"{path}: no scenario files (a scenario file has a @scenario function)")
+        files += found
     return files
+
+
+def has_scenario(path: str) -> bool:
+    """The file has a top-level function with @scenario or @ktest.scenario. ktest reads the file
+    with ast and does not import it."""
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read(), path)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            for decorator in node.decorator_list:
+                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                if isinstance(target, ast.Name) and target.id == "scenario" or isinstance(
+                        target, ast.Attribute) and target.attr == "scenario":
+                    return True
+    return False
 
 
 @main.command("compare")
@@ -199,60 +224,74 @@ def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
 def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], repeat: int, resume: str, yes: bool,
           out: TextIO) -> int:
     """Run each scenario `repeat` times in alternating order (all one time, then all again). Thus a
-    slow change in the system has the same effect on each scenario. A resumed sweep skips the
-    finished runs and runs the runs with errors again. A sweep stops if a cleanup is incomplete."""
+    slow change in the system has the same effect on each scenario. Before the first run, check the
+    params of all scenarios. A resumed sweep skips the finished runs and runs the runs with errors
+    again. A sweep stops if a cleanup is incomplete, if the system is unhealthy, or after an interrupt.
+    At the end, show the status of each run."""
+
+    def say(text: str) -> None:
+        out.write(paint(text) if is_terminal(out) else text)
+        out.flush()
+
     repeat = max(repeat, 1)
-    env = load_env(ctx, site_path, out)
-    directory = resume or os.path.join(env.site.results.dir, "sweep-" + stamp())
-    os.makedirs(directory, exist_ok=True)
-    ledger = os.path.join(directory, "trials.jsonl")
-    done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
     items: list[tuple[str, Scenario, dict[str, Any]]] = []
+    problems: list[str] = []
     for sc in scenarios:
         path = os.path.abspath(sc)
         found = describe(path)
         mine = [kv for kv in sets if kv.partition("=")[0] in found.params]
         try:
-            params = resolve_params(found, mine)
+            items.append((path, found, resolve_params(found, mine)))
         except ParamError as e:
-            raise ParamError(f"{sc}: {e}") from None
-        items.append((path, found, params))
+            problems.append(f"  {os.path.relpath(path)}: {e}")
+    if problems:
+        raise ParamError(f"{len(problems)} of {len(scenarios)} scenarios cannot run, so none runs:\n" +
+                         "\n".join(problems))
+    env = load_env(ctx, site_path, out)
+    directory = resume or os.path.join(env.site.results.dir, "sweep-" + stamp())
+    os.makedirs(directory, exist_ok=True)
+    ledger = os.path.join(directory, "trials.jsonl")
+    done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
     total = len(items) * repeat
-    out.write(f"sweep {directory}: {len(items)} scenarios x {repeat} = {total} runs ({len(done)} already done)\n")
-    out.flush()
-    worst = 0
+    say(f"sweep {directory}: {len(items)} scenarios x {repeat} = {total} runs ({len(done)} already done)\n")
+    statuses = {i: str(e.get("status")) for i, e in done.items()}
+    worst, stopped = 0, ""
     for r in range(1, repeat + 1):
         for i, (path, found, params) in enumerate(items):
             index = (r - 1) * len(items) + i
-            if index in done:
+            if index in done or stopped:
                 continue
-            out.write(f"\n=== sweep {index + 1}/{total}: {found.name} (repeat {r})\n")
-            out.flush()
+            say(f"\n━━ [{index + 1}/{total}] {os.path.relpath(path)}" + (f" (repeat {r})" if repeat > 1 else "") + "\n")
             code, run_dir = run_scenario(ctx, env, path, found, params, Options(site_path, path, [], yes, out))
-            status = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, "")
+            statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, ERROR)
             append_ledger(
                 ledger, {
                     "index": index,
                     "scenario": path,
                     "repeat": r,
                     "run_dir": run_dir,
-                    "status": status,
+                    "status": statuses[index],
                     "exit": code,
                     "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 })
             worst = max(worst, code)
             if health_broken(run_dir):
-                out.write(
-                    f"sweep stopped: the system is unhealthy after {found.name} (a health recipe could not fix it); "
-                    f"fix it, check with `ktest health`, then resume with --resume {directory}\n")
-                return 2
-            if interrupted.is_set():
-                out.write(f"sweep interrupted after {found.name}; continue with: ktest run ... --resume {directory}\n")
-                return 2
-            if code == 3:
-                out.write(f"sweep stopped: {found.name} left cleanup incomplete (ktest recover {run_dir})\n")
-                return 3
-    out.write(f"\nsweep done: {directory} (compare: ktest compare {directory})\n")
+                worst = max(worst, 2)
+                stopped = (f"sweep stopped: the system is unhealthy after {found.name} (a health recipe could not "
+                           f"fix it). Fix it, check with `ktest health`, then continue with --resume {directory}")
+            elif interrupted.is_set():
+                worst = max(worst, 2)
+                stopped = f"sweep interrupted. To continue: ktest run ... --resume {directory}"
+            elif code == 3:
+                stopped = f"sweep stopped: {found.name} left the cleanup incomplete (ktest recover {run_dir})"
+    lines = ["", "summary:"]
+    for index in range(total):
+        path = items[index % len(items)][0]
+        label = os.path.relpath(path) + (f" (repeat {index // len(items) + 1})" if repeat > 1 else "")
+        lines.append(f"  {statuses.get(index, 'not run'):<10} {label}")
+    lines.append("")
+    lines.append(stopped or f"sweep done: {directory} (compare: ktest compare {directory})")
+    say("\n".join(lines) + "\n")
     return worst
 
 

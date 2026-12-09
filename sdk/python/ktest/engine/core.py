@@ -175,7 +175,7 @@ class Logger:
     def write(self, text: str) -> None:
         with self._lock:
             for out in self._outs:
-                out.write(paint(text) if _is_terminal(out) else text)
+                out.write(paint(text) if is_terminal(out) else text)
                 out.flush()
 
     def prefixed(self, prefix: str) -> Callable[[str], None]:
@@ -189,9 +189,10 @@ _COLORS = [
     (re.compile(r"^check pass\b|^  ok\b"), "green", False),
     (re.compile(r"^check warn\b|^  warn\b"), "yellow", False),
     (re.compile(r"^check fail\b|^  FAIL\b|^  ERROR\b|FAILED|NOT FIXED|^  [A-Z ]{8,}:"), "red", True),
-    (re.compile(r"^passed\b"), "green", True),  # the status of the run
-    (re.compile(r"^incomplete\b"), "yellow", True),
-    (re.compile(r"^(failed|error)\b"), "red", True),
+    (re.compile(r"^━━ .*|^summary:"), "", True),  # a run in a sweep, and the summary
+    (re.compile(r"^(  )?passed\b"), "green", True),  # the status of a run
+    (re.compile(r"^(  )?(incomplete|not run)\b"), "yellow", True),
+    (re.compile(r"^(  )?(failed|error)\b"), "red", True),
 ]
 
 
@@ -207,7 +208,7 @@ def paint(text: str) -> str:
     return "\n".join(lines)
 
 
-def _is_terminal(out: TextIO) -> bool:
+def is_terminal(out: TextIO) -> bool:
     """Colors only for a terminal, and not if NO_COLOR is set (no-color.org)."""
     return not os.environ.get("NO_COLOR") and hasattr(out, "isatty") and out.isatty()
 

@@ -15,7 +15,7 @@ ktest needs three things: a kubeconfig, SSH access to the nodes, and
 git clone <this repo> && cd ktest
 uv run ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519
 uv run ktest doctor                     # checks the API and each node (SSH, sudo, clock, tools)
-uv run ktest run scenarios/smoke.py     # a safe first test
+uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 ```
 
 `ktest init` writes `site.yaml`. This file describes your cluster. To get the
@@ -39,8 +39,8 @@ pip install --break-system-packages uv && uv tool install git+https://github.com
 ### Use a temporary cluster
 
 ```sh
-make kind                               # a local kind cluster with SSH to its nodes
-uv run ktest run scenarios/smoke.py --site .cache/kind/site.yaml
+make kind                               # a local kind cluster with SSH, and an inventory with the groups
+uv run ktest run scenarios/cluster --site .cache/kind/site.yaml
 make kind-down
 ```
 
@@ -48,9 +48,10 @@ make kind-down
 
 | File | What it checks |
 |---|---|
-| `basics/pods.py` | pods start, run, and go away |
-| `basics/cordon.py` | a cordoned node gets no new pods until it is uncordoned |
-| `basics/daemonset.py` | a DaemonSet runs one pod on each node |
+| `cluster/smoke.py` | each node answers over SSH; the API accepts an object |
+| `cluster/pods.py` | pods start, run, and go away |
+| `cluster/cordon.py` | a cordoned node gets no new pods until it is uncordoned |
+| `cluster/daemonset.py` | a DaemonSet runs one pod on each node |
 | `examples/restart_kubelet.py` | a node and its pods recover after a kubelet restart |
 | `examples/pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path, MTU) |
 | `examples/vlan_connectivity.py` | the same VLAN connects; different VLANs stay isolated |
@@ -122,13 +123,24 @@ uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set 
 uv run ktest describe scenarios/examples/restart_kubelet.py     # the docstring and params
 ```
 
-`ktest run` also takes more than one file, and directories. For a directory, it
-runs each `.py` file in it:
+`ktest run` also takes more than one file, and directories. A directory gives
+each test in it and in its subdirectories: each `.py` file with a `@scenario`
+function. ktest finds them without importing the files, so `lib/` code is not a
+test. The order is the order of the paths; in a directory, its files come first,
+then each subdirectory, sorted by name.
 
 ```sh
-uv run ktest run scenarios/basics                  # each test in scenarios/basics
-uv run ktest run scenarios/basics --set node=beelink   # node goes to each test that has it
+uv run ktest run scenarios/cluster                       # each test in scenarios/cluster
+uv run ktest run scenarios/examples --set node=beelink   # node goes to each test that has it
 ```
+
+Before the first test starts, ktest checks the params of all tests. If a test
+needs a param that `--set` does not give, no test runs. Each test starts with a
+heading, and a summary at the end gives the status of each test.
+
+`scenarios/cluster/` has the Kubernetes sanity tests. They take no params: each
+test selects its nodes from inventory groups (`coords`, `infra`, `workers`). Thus
+`ktest run scenarios/cluster` needs no `--set`. A unit test makes sure of this.
 
 Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
 a temporary cluster first (`make kind`).
@@ -153,6 +165,8 @@ node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.interfaces()                           # name, kind, vlan_id, mtu, up, addresses
 node.pods()                                 # the pods on this node
 node.k8s_object()                           # the Node object from the API
+node.cordon()                               # no new pods on the node; the undo uncordons it
+node.uncordon()
 sandboxes = node.run("crictl pods -o json").json().objs("items")
 sandboxes[0].str("metadata", "name")
 ```
@@ -180,8 +194,8 @@ To run on all nodes at the same time, give `t.nodes.run` a function:
 
 ```python
 uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)
-workers = [n for n in t.nodes if "k8s_workers" in n.groups]
-port = workers[0].hostvars["api_port"]
+target = t.nodes.group("workers")[0]     # the first node of an inventory group, by name
+port = target.hostvars["api_port"]
 ```
 
 `t.nodes.run` returns the results in node order. If a function raises an
@@ -189,6 +203,8 @@ exception, `t.nodes.run` raises the first error. The error lists all failed node
 
 `groups` and `hostvars` come from the Ansible inventory in the site file
 (`ansible.inventory`). ktest matches inventory hosts to nodes by name.
+`t.nodes.group(name)` sorts the nodes by name. If the group has no node, the
+test fails.
 
 ### The cluster
 
@@ -196,6 +212,7 @@ exception, `t.nodes.run` raises the first error. The error lists all failed node
 t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "default"}})
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="default")   # None if it does not exist
 pods = t.k8s.pods(node=node)
+running = t.k8s.running_pods("default", selector="app=web")   # the same filters as pods()
 t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {"demo": "yes"}}},
             undo={"metadata": {"labels": {"demo": None}}})
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")
@@ -488,7 +505,7 @@ from ktest.health import recipe
 
 def uncordon(t: Test, problem: str) -> None:
     for node in t.nodes:
-        t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": False}}, undo=False)
+        node.uncordon()
 
 
 @recipe("no node is cordoned", fix=uncordon)

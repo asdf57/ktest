@@ -29,9 +29,7 @@ with KtestClient(config()) as api:
             }]
         },
     })
-    pod = api.wait.until(lambda: next((p for p in api.k8s.pods(namespace) if p.running), None),
-                         timeout="3m",
-                         what="pod running")
+    pod = api.wait.until(lambda: next(iter(api.k8s.running_pods(namespace)), None), timeout="3m", what="pod running")
     assert pod is not None  # until() returns the first truthy value
 
     eth0 = next(i for i in pod.interfaces() if i.name == "eth0")
