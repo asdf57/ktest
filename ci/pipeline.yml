@@ -1,0 +1,39 @@
+# Test ktest and build the wheel on each push to main. The wheel contains the agents and cmd/.
+# GitHub Actions publishes the releases (.github/workflows/release.yml), not this pipeline.
+#   fly -t <target> set-pipeline -p ktest -c ci/pipeline.yml
+resources:
+  - name: ktest
+    type: git
+    icon: github
+    source:
+      uri: https://github.com/asdf57/ktest.git
+      branch: main
+
+jobs:
+  - name: wheel
+    plan:
+      - get: ktest
+        trigger: true
+      - task: test-and-build
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: golang
+              tag: "1.27"
+          inputs:
+            - name: ktest
+          outputs:
+            - name: dist
+          run:
+            path: sh
+            args:
+              - -exc
+              - |
+                curl -LsSf https://astral.sh/uv/install.sh | sh
+                export PATH="$HOME/.local/bin:$PATH"
+                cd ktest
+                make test
+                make wheel
+                cp dist/*.whl ../dist/

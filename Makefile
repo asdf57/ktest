@@ -10,7 +10,8 @@ PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:demos
 # The node agent for both architectures (the engine also builds one on demand when Go is around).
 agent:
 	for arch in amd64 arm64; do \
-		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "-s -w" -o .cache/ktest-agent-linux-$$arch ./agent; \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags "-s -w" \
+			-o .cache/ktest-agent-linux-$$arch ./agent || exit 1; \
 	done
 
 # The release wheel in dist/: the package, the agents and cmd/. An installed package has no

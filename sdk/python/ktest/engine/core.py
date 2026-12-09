@@ -1243,7 +1243,7 @@ def agent_binary(arch: str) -> bytes:
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
-    proc = subprocess.run(["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", tmp, "./agent"],
+    proc = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "./agent"],
                           cwd=home,
                           env=env,
                           capture_output=True,
