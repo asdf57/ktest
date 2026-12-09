@@ -383,6 +383,17 @@ task.stop()    # optional: the end of the test also stops it
 Use `stopping.wait(seconds)`, not `time.sleep`. If the task raises an exception,
 the test ends with an error.
 
+To do something at a time in the next boot of a node, call `t.after_new_boot`
+before the reboot:
+
+```python
+t.after_new_boot("release-flannel", node, lambda: t.k8s.patch("v1", "Node", node.name, on), delay=120)
+node.reboot()
+```
+
+The task waits until the API reports a new boot ID, then waits `delay`
+seconds, then runs the function.
+
 ### Network endpoints
 
 Nodes and pods are network endpoints. `pod.run(cmd)` runs in the network

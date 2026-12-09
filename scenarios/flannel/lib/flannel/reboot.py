@@ -3,7 +3,6 @@ the recovery, and check the result."""
 
 import threading
 import time
-from collections.abc import Callable
 
 from ktest import JSON, Json, Observation, Test, reboot
 
@@ -151,27 +150,18 @@ class Trial:
         """Start the tasks that run during the reboot. Each task runs in its own thread until the trial
         ends."""
         t, node, conditions = self.t, self.node, self.case.conditions
-        old_boot = t.k8s.boot_id(node)
         if delay := conditions.flannel_delay:
             # The undo puts the label back if the run stops.
             t.k8s.patch("v1", "Node", node.name, FLANNEL_OFF, undo=FLANNEL_ON)
-            t.background("keep-flannel-off",
-                         lambda stop: self._after_new_boot(old_boot, delay, stop, self._allow_flannel))
+            t.after_new_boot("keep-flannel-off", node, self._allow_flannel, delay=delay)
         else:
             t.k8s.patch("v1", "Node", node.name, FLANNEL_ON, undo=False)
         if conditions.delete_kube_proxy_while_held:
-            t.background("delete-kube-proxy",
-                         lambda stop: self._after_new_boot(old_boot, 0, stop, self._delete_kube_proxy))
+            t.after_new_boot("delete-kube-proxy", node, self._delete_kube_proxy)
         if conditions.delete_pods_before_flannel:
-            t.background("delete-pods-before-flannel",
-                         lambda stop: self._after_new_boot(old_boot, 45, stop, self._delete_work_pods))
+            t.after_new_boot("delete-pods-before-flannel", node, self._delete_work_pods, delay=45)
         if every := conditions.endpoint_churn_every:
             t.background("churn", lambda stop: churn(t, every, stop))
-
-    def _after_new_boot(self, old_boot: str, delay: float, stopping: threading.Event, action: Callable[[],
-                                                                                                       None]) -> None:
-        if self.t.wait.new_boot(self.node, old_boot, interval=1, stopping=stopping) and not stopping.wait(delay):
-            action()
 
     def _allow_flannel(self) -> None:
         self.t.k8s.patch("v1", "Node", self.node.name, FLANNEL_ON, undo=False)

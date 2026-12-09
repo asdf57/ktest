@@ -1254,6 +1254,21 @@ class Test:
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
         return call(engine().write_artifact, name=name, content=text)
 
+    def after_new_boot(self,
+                       name: str,
+                       node: "Node | str",
+                       action: Callable[[], object],
+                       delay: Duration = 0) -> Background:
+        """Run action() in the background `delay` seconds after the API reports a new boot of the node.
+        Call it before the reboot. The task stops without the action if the scenario ends first."""
+        old_boot = self.k8s.boot_id(node)
+
+        def run(stopping: threading.Event) -> None:
+            if self.wait.new_boot(node, old_boot, interval=1, stopping=stopping) and not stopping.wait(seconds(delay)):
+                action()
+
+        return self.background(name, run)
+
     def background(self, name: str, fn: Callable[[threading.Event], object]) -> Background:
         """Run fn(stopping) in a thread named `name`; `stopping` is set when the scenario ends (or on
         .stop()). Pass arguments with a lambda: t.background("churn", lambda stopping: churn(t, ..., stopping))."""

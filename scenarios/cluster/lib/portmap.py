@@ -58,6 +58,12 @@ DEFAULTS: JSON = {
     "cni_bin_dir": "/opt/cni/bin",
     "cni_conf_dir": "/etc/cni/net.d",
     "reboot_command": "",  # a command for reboot.Command; empty: systemctl reboot over SSH
+    # A node label "key=value" that the CNI DaemonSet needs (for example lab/flannel=yes). The reboot
+    # test removes it before the reboot and sets it again cni_hold seconds after the new boot. Then
+    # the CNI is not ready while the pods start, each sandbox ADD fails, and kubelet runs a DEL for
+    # it: this is the work that piles up. Empty: no hold; then a race decides if the CNI is late.
+    "cni_hold_label": "",
+    "cni_hold": 120,
 }
 
 PAUSE = "registry.k8s.io/pause:3.10"
@@ -490,6 +496,8 @@ def reboot_test(t: Test, version: Version) -> None:
 
     def reboot_node() -> None:  # the errors of the whole new boot count
         node = setup.node
+        if label := setup.settings.str("cni_hold_label"):
+            hold(t, node, label, setup.settings.int("cni_hold"))
         with t.step("reboot the node", node=node):
             boot = node.reboot(via=method, timeout="20m")
             returned = time.monotonic()
@@ -515,3 +523,17 @@ def reboot_test(t: Test, version: Version) -> None:
                 })
 
     watch(t, setup, reboot_node)
+
+
+def hold(t: Test, node: Node, label: str, delay: int) -> None:
+    """Remove the label now and set it again `delay` seconds after the new boot."""
+    key, _, value = label.partition("=")
+    on: JSON = {"metadata": {"labels": {key: value}}}
+    t.k8s.patch("v1", "Node", node.name, {"metadata": {"labels": {key: None}}}, undo=on)
+
+    def release() -> None:
+        t.k8s.patch("v1", "Node", node.name, on, undo=False)
+        t.log(f"{node.name}: the label {label} is set again; the CNI can start")
+
+    t.after_new_boot("release-the-cni", node, release, delay=delay)
+    t.log(f"{node.name}: the label {label} is removed until {delay}s after the new boot")
