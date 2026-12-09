@@ -1,6 +1,8 @@
 # ktest design
 
 This file is for changes to ktest. It describes only what exists. README.md is the user guide.
+Write all documents, comments and commit messages in Simplified Technical English: short
+sentences, active voice, present tense, one instruction in each sentence.
 
 ## 1. Purpose
 
@@ -10,8 +12,8 @@ state (iptables, tc, interfaces). It needs a kubeconfig and SSH access to the no
 A test is a Python file (a scenario). The engine does the work that a test must not skip: undo,
 guards, collectors, and results.
 
-ktest does not build clusters (Ansible does; a test can run a play), run conformance tests, or
-run as a service.
+ktest does not build clusters, run conformance tests, or run as a service. Ansible builds
+clusters, and a test can run an Ansible play.
 
 ## 2. Parts
 
@@ -24,44 +26,46 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
                                   └──REST──► kube API
 ```
 
-- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the undo
-  journal, SSH, a small kube REST client, Ansible plays, and results. SSH uses the system OpenSSH
-  client, so `~/.ssh/config`, agents, certificates and jump hosts apply.
+- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the undo journal, SSH, a
+  small kube REST client, Ansible plays, and results. SSH uses the OpenSSH client of the system.
+  Thus `~/.ssh/config`, agents, certificates and jump hosts apply.
 - **SDK** (`sdk/python/ktest/`): the API that tests import (`Test`, `Node`, `Pod`, `Json`,
   `KtestClient`). Each SDK call is a method call on the current run (`Run` in
   `engine/core.py`), through `call(engine().exec, node=..., cmd=...)` in `ktest/_engine.py`. The
   method has typed parameters and returns plain dicts. There is no JSON layer between the SDK and
-  the engine. `Run.connect` sets the current run; without one, `engine()` raises an error.
+  the engine. `Run.connect` sets the current run. If there is no current run, `engine()` raises an
+  error.
 - **Errors:** the engine raises `KtestError` or `GuardRefused`. `call` raises `Cancelled` if the
   run stops. Other exceptions from the engine become `KtestError`.
 - **One process:** the scenario and the engine run in the same Python process. An interrupt
-  (SIGINT, SIGTERM) raises `Cancelled` in the scenario code, at the point where it is. Then the
-  engine runs the collectors and the undo journal. Each command and each wait has a timeout, so a
-  node or a command cannot stop the run. If the process is killed (SIGKILL), the undo journal stays
-  on disk: `ktest recover <run dir>` runs it.
+  (SIGINT or SIGTERM) raises `Cancelled` in the scenario code, at the line that runs. Then the
+  engine runs the collectors and the undo journal. Each command and each wait has a timeout. Thus
+  a node or a command cannot stop the run. If the process is killed (SIGKILL), the undo journal
+  stays on disk, and `ktest recover <run dir>` runs it.
 - **KtestClient:** runs the engine in the process of the caller, without a run directory. The run
   ends when the client closes.
 - **CLI** (`engine/cli.py`, click): the built-in commands, and one command for each file in
-  `cmd/`. ktest imports a file in `cmd/` only when it needs that command, so an error in one file
+  `cmd/`. ktest imports a file in `cmd/` only when it needs that command. Thus an error in one file
   does not stop the other commands. A command in `cmd/` uses `KtestClient` (`ktest/cli.py`).
-- **ktest-agent** (`agent/`, Go): one static binary. The engine copies
-  it to a node over SSH. It runs the samplers that need sub-second intervals (section 6).
+- **ktest-agent** (`agent/`, Go): one static binary. The engine copies it to a node over SSH. It
+  runs the samplers that need intervals of less than one second (section 6).
 
 ## 3. A run
 
 1. `ktest run x.py` loads the site file. It imports the scenario file, reads the params, and
-   converts the `--set` values to their types.
+   converts the `--set` values to the types of the params.
 2. The engine opens `runs/<id>/`. The scenario output (print) goes to `log.txt`.
 3. The health recipes run. If a problem stays, the scenario does not run.
 4. The scenario runs.
-5. At the end (return, exception or interrupt): after a failure, the collectors and the health
-   recipes run. Then the collectors run (if they did not run yet), the engine runs the undo
-   journal, newest entry first, and writes the verdicts.
+5. The scenario ends with a return, an exception or an interrupt. After a failure, the collectors
+   and the health recipes run. Then the collectors run, if they did not run before. The engine
+   runs the undo journal, newest entry first, and writes the verdicts.
 
 The exit code is the status: 0 passed, 1 failed, 2 error, 3 cleanup incomplete.
 
-`ktest sweep` runs scenarios `--repeat` times in alternating order, so drift affects all variants
-equally. It stops while the system is unhealthy or cleanup is incomplete. `ktest compare` prints
+`ktest sweep` runs the scenarios `--repeat` times in alternating order. Thus a slow change in the
+system has the same effect on each scenario. A sweep stops if the system is unhealthy or if the
+cleanup is incomplete. `ktest compare` prints
 each metric for each scenario over the runs of a sweep.
 
 ## 4. Site file
@@ -80,7 +84,7 @@ health: [health.py]                    # health recipe files
 ```
 
 Paths are relative to the site file. An unknown key is an error. `ktest init` writes a site file
-(from flags, the API, or an Ansible inventory). `ktest doctor` checks SSH, sudo, clocks and tools
+from its flags, the API, or an Ansible inventory. `ktest doctor` checks SSH, sudo, clocks and tools
 on each node.
 
 ## 5. Safety
@@ -88,17 +92,18 @@ on each node.
 - **Undo journal:** ktest writes each change (`node.run(undo=...)`, `t.k8s.apply`,
   `t.k8s.patch(undo=...)`, `t.ansible.play(undo_vars=...)`, agent files, boot units) to
   `runs/<id>/undo.jsonl` before the change runs. At the end, it undoes the entries, newest first.
-  A failed undo stays pending; `ktest recover <run dir>` runs the pending entries. An undo must
+  A failed undo stays pending, and `ktest recover <run dir>` runs the pending entries. An undo must
   succeed when there is nothing to undo. Applied objects have the label `ktest.io/run=<id>`.
-- **Guards:** ktest reboots one node at a time. It refuses a reboot while another node is down
-  (until `wait.node_ready` sees that node). With `confirm_reboot`, it asks before a reboot unless
-  `--yes` is set.
-- **Reboots:** the engine checks the guards and reads the boot ID (`node.reboot.begin`), the
-  reboot method (a `RebootMethod` subclass in the test) starts the reboot, and the engine waits for a new boot ID
-  (`node.reboot.end`). A reboot returns only when the node has a new boot ID. Otherwise it fails.
+- **Guards:** ktest reboots one node at a time. It refuses a reboot while another node is down,
+  until `wait.node_ready` sees that node. With `confirm_reboot`, ktest asks before a reboot. With
+  `--yes`, it does not ask.
+- **Reboots:** a reboot has three steps. The engine checks the guards and reads the boot ID
+  (`Run.reboot_begin`). The reboot method (a `RebootMethod` subclass in the test) starts the
+  reboot. The engine waits for a new boot ID (`Run.reboot_end`). If the boot ID does not change,
+  the reboot fails.
 - **Verdicts come from state:** a wait that times out fails with the observed state.
 - **Health recipes** (`ktest.health`): a check that does not change the system, and an optional
-  fix. A fix runs one time. It counts only if the check is clean after it. Recipes run before each
+  fix. A fix runs one time. The problem is fixed only if the check finds no problem after the fix. Recipes run before each
   scenario, after a failed scenario, and with `ktest health`. A recovery never changes a failed run
   into a passed run.
 - Each SSH command and each wait has a timeout. Run directories never contain keys or tokens.
@@ -111,15 +116,17 @@ samplers on the node during the block:
 | Sampler | Records |
 |---|---|
 | `xtables_lock` | holders and waiters of `/run/xtables.lock` from `/proc/locks`, each 100 ms |
-| `cni_exec` | each CNI plugin and iptables/nft process: start, end, argv (proc connector; reads `/proc` if the connector is refused, as in kind) |
+| `cni_exec` | each CNI plugin and iptables/nft process: start, end, argv. The source is the proc connector. If the kernel refuses the connector (as in kind), the source is `/proc`. |
 | `pressure` | PSI cpu/memory/io and load, each second |
 | `kube_proxy` | kube-proxy metrics (`:10249`), each 5 s |
 
 The engine copies the agent to a tmpfs at `/run/ktest`. Samplers run as transient systemd units
-with `RuntimeMaxSec`. All commands to a node share one OpenSSH master connection. During a reboot
-by ktest, the observation continues: the engine gets the data of the current boot, and a one-boot
-unit (before containerd and kubelet, removed by undo) samples the new boot from its start. Each
-boot is a segment. Times are seconds since boot, as in the journal.
+with `RuntimeMaxSec`. All commands to a node share one OpenSSH master connection.
+
+During a reboot by ktest, the observation continues. The engine gets the data of the current
+boot. A unit for one boot samples the new boot from its start. This unit starts before containerd
+and kubelet, and the undo removes it. Each boot is a segment. Times are seconds since boot, as in
+the journal.
 
 Other node state (interfaces, tc, routes, units, journals, files) comes from plain commands over
 SSH in the SDK, not from the agent.
@@ -144,13 +151,13 @@ runs/<UTC time>-<scenario>-<id>/
 
 - Add a feature only when a test needs it now. Remove code that nothing calls.
 - Put a method on the object that it concerns (`Node`, `Pod`, `Test`, `t.k8s`, `t.wait`). An action
-  or measurement returns a result. Checks (`t.check`, `expect_*` methods) judge results. Thus a
-  test can also only record numbers.
-- Put methods that a site adds to a node in an extension (`ktest/ext/`): a class that wraps the
-  node. Put reboot methods there or next to the tests that use them.
+  or a measurement returns a result. Checks (`t.check`, the `expect_*` methods) judge the results.
+  Thus a test can record numbers without checks.
+- Put the methods that a site adds to a node in an extension (`ktest/ext/`). An extension is a
+  class that wraps the node. Put reboot methods there or next to the tests that use them.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
-- All Python code passes ty (types), pylint (lint) and yapf (format); `make test` runs all three, and
-  `make fmt` formats. Each test has types. `make test` also runs real `ktest run`
+- All Python code passes ty (types), pylint (lint) and yapf (format). `make test` runs all three,
+  and `make fmt` formats the code. Each test has types. `make test` also runs real `ktest run`
   commands against fake nodes (`sdk/python/tests/test_run.py`). `make kind` makes a temporary
   cluster.
