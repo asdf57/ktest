@@ -351,16 +351,42 @@ The play path is relative to `ansible.project_dir` in the site file. With
 
 ### Node samplers
 
-Samplers record node events at short intervals, for example the holder of the
-iptables lock or the start of each CNI plugin:
+A sampler records node data at short intervals, for example the holder of the
+iptables lock or the start of each CNI plugin. The samplers are part of
+`ktest-agent`, a small program that ktest copies to the node and runs there.
+Use them for data that SSH commands cannot get:
+
+- data from early in a boot, before SSH is available
+- short processes: the agent gets each process start from the kernel, and
+  misses none
+- data while the node is under load: the agent writes on the node, so a slow
+  SSH connection loses no data
+
+For other node data, use `node.run`, `node.file` or `node.journal`.
 
 ```python
-with t.observe(node, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
+with t.observe(node, "xtables_lock", "cni_exec", "procs") as obs:
     node.reboot()            # the samplers continue in the new boot, before containerd starts
     t.wait.pods_settled(node)
-lock = obs.summary("xtables_lock", node)    # held_seconds, max_waiters, longest_hold
+lock = obs.summary("xtables_lock", node)
+t.check("no queue on the iptables lock", lock.float("max_waiters", default=0.0) <= 5, evidence=lock)
 ```
 
+The samplers stop at the end of the `with` block. Then `obs.summary(sampler, node)`
+gives the summary of the latest boot of the node:
+
+| Sampler | Records | Summary fields |
+|---|---|---|
+| `xtables_lock` | holders and waiters of `/run/xtables.lock`, each 100 ms | `held_seconds`, `held_by_comm`, `waiting_seconds`, `max_waiters`, `max_waiters_by_comm`, `longest_hold` |
+| `cni_exec` | each CNI plugin and iptables/nft process: start, end, command line, parent | `processes`, `by_program` and `by_cni_command` (count, total, p50, p90, max seconds), `by_parent`, `max_concurrent`, `max_concurrent_by_program`, `longest`, `lost_events` |
+| `procs` | the number of the same processes, by program and by parent, each 100 ms | `max_count`, `max_orphaned` (parent is PID 1), `oldest`, `max_by_parent`, `last`, `peaks` (the maximum of each 5 s) |
+| `pressure` | PSI for cpu, memory and io, and the load average, each 1 s | `max` |
+| `kube_proxy` | the kube-proxy metrics on `:10249`, each 5 s | `syncs`, `sync_seconds`, `max_mean_sync_seconds`, `restore_failures`, `first_reachable`, `unreachable_samples` |
+
+Each summary also has `records` and `window` (the first and last time, in
+seconds since the boot). `obs.segments[node.name]` has one segment for each
+boot, with the summaries of that boot and `path`, the file of the raw records
+(JSON lines), relative to the run directory.
 ### Background tasks
 
 A background task runs during the test, for example a loop that restarts a
