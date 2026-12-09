@@ -244,7 +244,8 @@ error. Two options change this:
 
 `t.wait.until` returns the first true value that the function returns.
 
-A wait that takes longer than 60 s logs a "still waiting" line each 60 s. Give
+A wait that takes longer than 60 s logs a "still waiting" line each 60 s (not a
+wait in a background task). Give
 `t.wait.until` a `status` function to add the current state to the line:
 `status=lambda: f"{len(left)} pods left"`. A step that takes 10 s or longer
 logs its duration when it ends.

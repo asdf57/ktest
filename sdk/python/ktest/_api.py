@@ -1124,7 +1124,8 @@ class Wait:
               status: Callable[[], object] | None = None) -> T | None:
         """Poll fn() every `interval` until it returns a truthy value, and return that value. After
         `timeout`: raise WaitTimeout, or with on_timeout="return" return None. If `stopping` is set
-        first, return None. Each PROGRESS_EVERY seconds the log shows that the wait continues, with
+        first, return None. Each PROGRESS_EVERY seconds the log shows that the wait continues (not for a
+        wait with `stopping`: it runs in a background task), with
         status() if given (for example "40 of 99 pods run")."""
         started = time.monotonic()
         reported = started
@@ -1134,7 +1135,7 @@ class Wait:
             if value:
                 return value
             elapsed = time.monotonic() - started
-            if time.monotonic() - reported >= PROGRESS_EVERY:
+            if stopping is None and time.monotonic() - reported >= PROGRESS_EVERY:
                 reported = time.monotonic()
                 self._t.log(progress_line(what, elapsed, seconds(timeout), status() if status else None))
             if elapsed > seconds(timeout):
