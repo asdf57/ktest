@@ -25,15 +25,20 @@ The setup:
 Then the test stops the pods (delete test) or reboots the node (reboot test), and looks for a
 pile-up of portmap and iptables processes.
 
+After a reboot, the pile-up comes from the DELs: each sandbox ADD that fails because the CNI is not
+ready yet causes a DEL. If the CNI is ready before the pods start, no DEL runs and v0.8.6 passes.
+Thus the reboot test holds the CNI for `cni_hold` seconds after the boot (see `cni_hold_label`).
+
 The site file can change the defaults in `vars.portmap` (see DEFAULTS).
 
 Results on the lab node (beelink: cgroup v1, iptables-legacy, 124,852 NAT lines, 99 pods), 2026-12-09:
   v0.8.6 delete  FAIL: 99 portmap processes at once, portmap DEL median 112 s, 102 lock waiters,
-                 DeadlineExceeded.
+                 DeadlineExceeded. The pods are gone after 179 s.
   v0.8.7 delete  pass: all pods gone in 78 s.
-  v0.8.6 reboot  FAIL: 100 portmap processes, Flannel not ready for about 4 min (its iptables commands
-                 wait in the same queue), orphaned portmap, all pods run again only after about 5 min.
-  v0.8.7 reboot  pass: all pods run again about 1.5 min after the boot, 2 lock waiters at most.
+  v0.8.6 reboot  FAIL (Flannel held 120 s): 101 portmap processes and 89 iptables processes at once.
+                 All pods run again only 3 min after Flannel starts.
+  v0.8.7 reboot  pass (Flannel held 120 s): all pods run again 54 s after Flannel starts.
+Without the hold, v0.8.6 failed once (Flannel was late by chance) and passed once.
 The reboot tests ran without the startup hold script (flannel-first), as in prod.
 """
 
