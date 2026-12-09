@@ -29,9 +29,17 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import TextIO, TypedDict, Unpack
 
+import yaml
+
 from . import _engine
 from ._api import Test
 from ._json import Json, JSONValue
+from .engine import core
+from .engine.ansible import Runner
+from .engine.journal import Journal
+from .engine.proc import background
+from .engine.results import Results, timestamp
+from .engine.site import SiteError, inventory_nodes
 
 
 class KtestConfig(TypedDict, total=False):
@@ -116,14 +124,6 @@ class KtestClient(Test):
 def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
     """Load the site, open the state dir and make the run the engine of the SDK calls. Return the run info and
     the closer."""
-    # The engine loads only here: `import ktest` in a scenario process needs the standard library only.
-    # pylint: disable=import-outside-toplevel
-    from .engine import core
-    from .engine.ansible import Runner
-    from .engine.journal import Journal
-    from .engine.proc import background
-    from .engine.results import Results, timestamp
-
     # No run dir: the engine's files (undo journal, log, timeline) go to a state dir that close()
     # removes, unless cleanup is incomplete. Nothing goes to the terminal unless `out` is given.
     state = tempfile.mkdtemp(prefix="ktest-session-")
@@ -188,11 +188,6 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
 
 def _write_site(cfg: KtestConfig, state: str) -> str:
     """The site file a session runs with, from the config: <state dir>/session.yaml."""
-    # pylint: disable=import-outside-toplevel  # see _start
-    import yaml
-
-    from .engine.site import SiteError, inventory_nodes
-
     kubeconfig = cfg.get("kubeconfig") or os.environ.get("KUBECONFIG") or ""
     if not kubeconfig and os.path.exists(os.path.expanduser("~/.kube/config")):
         kubeconfig = "~/.kube/config"

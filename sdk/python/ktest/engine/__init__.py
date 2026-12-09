@@ -1,2 +1,1 @@
-"""The ktest engine in Python: runs scenarios, serves their SDK calls, undoes their changes.
-Needs PyYAML; the scenario SDK (the rest of ktest) stays standard library only."""
+"""The ktest engine: it runs the scenarios, does their SDK calls, and undoes their changes."""

@@ -1,4 +1,4 @@
-# Python side of ktest: the SDK (standard library only) and the scenarios.
+# ktest: the engine, the SDK and the scenarios.
 # Type checking: `make typecheck` (ty, through uv); warnings fail it too.
 [project]
 name = "ktest"
@@ -6,7 +6,6 @@ version = "0.1.0"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-# The scenario SDK is standard library only; the engine (ktest.engine) also needs PyYAML.
 dependencies = [
     "click>=8.5.1",
     "pyyaml>=6",
@@ -51,8 +50,8 @@ const-naming-style = "any"
 good-names = ["JSON", "do_GET"]
 
 [tool.pylint.variables]
-# RPC handlers and signal handlers have a fixed signature.
-ignored-argument-names = "_.*|ctx|raw|signum|frame"
+# Signal handlers have a fixed signature.
+ignored-argument-names = "_.*|signum|frame"
 
 [tool.pylint.design]
 # Json.str() and similar read like the type they return; type= and vars= are the API's words.

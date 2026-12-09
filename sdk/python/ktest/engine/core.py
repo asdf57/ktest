@@ -98,7 +98,7 @@ def truncate(s: str, n: int) -> str:
 
 @dataclass
 class Meta:
-    """What a scenario declares, as printed by `python -m ktest.runner describe`."""
+    """What a scenario declares: its name, its docstring and its params (`ktest describe`)."""
     name: str
     doc: str = ""
     params: dict[str, dict[str, Any]] = field(default_factory=dict)

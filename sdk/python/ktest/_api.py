@@ -686,7 +686,7 @@ def _usec(value: str | None) -> float | None:
 
 
 class NodeGroup(builtins.list[Node]):
-    """A list of nodes (t.nodes.filter_by_group) that can run a function on all of them at once."""
+    """A list of nodes that can run a function on all of them at the same time."""
 
     def run(self, fn: Callable[[Node], T]) -> builtins.list[T]:
         """Call fn(node) on every node at the same time, one thread each, and return

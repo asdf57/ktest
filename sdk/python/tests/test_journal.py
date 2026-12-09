@@ -15,7 +15,7 @@ class JournalTest(unittest.TestCase):
         self.ran: list[str] = []
         self.broken: set[str] = set()
 
-    def undo(self, ctx: object, action: Any) -> None:
+    def undo(self, _ctx: object, action: Any) -> None:
         cmd = action["exec"]["cmd"]
         self.ran.append(cmd)
         if cmd in self.broken:
