@@ -27,6 +27,15 @@ binary. If Go is installed, ktest builds the agent when a node first needs it.
 If Go is not installed, run `make agent` on a different machine and copy
 `.cache/ktest-agent-linux-*` into `.cache/`.
 
+### Container installation
+
+To install ktest in a container without uv, use this command. uv downloads its own Python 3.12+ for
+ktest, so an older system Python is satisfactory.
+
+```sh
+pip install --break-system-packages uv && uv tool install git+https://github.com/asdf57/ktest
+```
+
 ### Use a temporary cluster
 
 ```sh
