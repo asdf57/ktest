@@ -1,4 +1,6 @@
 # Test ktest and build the wheel on each push to main. The wheel contains cmd/, scenarios/ and the agents.
+# The job ktest-api-main tests ktest with the newest ktest-api main: uv.lock pins a commit of
+# ktest-api, so this job finds a ktest-api change that breaks ktest before the next relock.
 # GitHub Actions publishes the releases (.github/workflows/release.yml), not this pipeline.
 #   fly -t <target> set-pipeline -p ktest -c ci/pipeline.yml
 resources:
@@ -7,6 +9,12 @@ resources:
     icon: github
     source:
       uri: https://github.com/asdf57/ktest.git
+      branch: main
+  - name: ktest-api
+    type: git
+    icon: github
+    source:
+      uri: https://github.com/asdf57/ktest-api.git
       branch: main
 
 jobs:
@@ -37,3 +45,29 @@ jobs:
                 make test
                 make wheel
                 cp dist/*.whl ../dist/
+
+  - name: ktest-api-main
+    plan:
+      - get: ktest
+      - get: ktest-api
+        trigger: true
+      - task: test-with-ktest-api-main
+        config:
+          platform: linux
+          image_resource:
+            type: registry-image
+            source:
+              repository: golang
+              tag: "1.27"
+          inputs:
+            - name: ktest
+          run:
+            path: sh
+            args:
+              - -exc
+              - |
+                curl -LsSf https://astral.sh/uv/install.sh | sh
+                export PATH="$HOME/.local/bin:$PATH"
+                cd ktest
+                uv lock --upgrade-package ktest-api
+                make test

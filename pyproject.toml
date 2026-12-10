@@ -8,14 +8,10 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "click>=8.5.1",
-    "ktest-api",
+    "ktest-api @ git+https://github.com/asdf57/ktest-api@main",
     "pyyaml>=6",
 ]
 
-# The branch platform-api uses the checkout of ktest-api next to this one. Before the merge, this
-# becomes a git tag of github.com/asdf57/ktest-api.
-[tool.uv.sources]
-ktest-api = { path = "../ktest-api", editable = true }
 
 [project.scripts]
 ktest = "ktest.engine.cli:main"   # uv run ktest ...
@@ -28,6 +24,10 @@ build-backend = "hatchling.build"
 
 # An installed package has no checkout, so the wheel contains cmd/ and scenarios/ (ktest/_bundle).
 # `make wheel` also adds the agents; a wheel without them builds the agent on demand (needs Go).
+# ktest-api comes from git (the branch main), not from PyPI.
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["sdk/python/ktest"]
 artifacts = ["sdk/python/ktest/_bundle/ktest-agent-*"]

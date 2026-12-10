@@ -427,7 +427,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
-    { name = "ktest-api", editable = "../ktest-api" },
+    { name = "ktest-api", git = "https://github.com/asdf57/ktest-api?rev=main" },
     { name = "pyyaml", specifier = ">=6" },
 ]
 
@@ -444,29 +444,9 @@ dev = [
 [[package]]
 name = "ktest-api"
 version = "0.1.0"
-source = { editable = "../ktest-api" }
+source = { git = "https://github.com/asdf57/ktest-api?rev=main#6655bd96c9a437049a3e25b48bc29f0aa2b6cf13" }
 dependencies = [
     { name = "pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
-    { name = "pyyaml", specifier = ">=6" },
-    { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.30" },
-]
-provides-extras = ["server"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "coverage", specifier = ">=7.18.0" },
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "pylint", specifier = ">=4.1.5" },
-    { name = "ty", specifier = "==0.0.104" },
-    { name = "types-pyyaml" },
-    { name = "uvicorn", specifier = ">=0.30" },
-    { name = "yapf", specifier = ">=0.43.0" },
 ]
 
 [[package]]
