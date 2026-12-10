@@ -57,5 +57,4 @@ kind-down:
 KIND := .cache/kind
 kind-api:
 	uv run --with fastapi --with uvicorn ktest-api serve --kubeconfig $(KIND)/kubeconfig \
-		--inventory $(KIND)/inventory.yaml --ssh-user root --ssh-key $(KIND)/id_ed25519 \
-		--known-hosts $(KIND)/known_hosts
+		--inventory $(KIND)/inventory.yaml --ssh-key $(KIND)/id_ed25519

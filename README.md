@@ -495,8 +495,9 @@ observations. Those are ktest functions. A session prints nothing; pass
 If an undo fails, or if the process stops before the end, the session keeps
 the directory. Then run `ktest-api recover <that directory>`.
 
-ktest-api reads no site file: `connect()` takes keywords (`nodes`, `inventory`,
-`kubeconfig`, `ssh_key`...). See the ktest-api README. To use a ktest site file,
+ktest-api reads no site file. `connect()` takes three items: `kubeconfig`,
+`inventory` (required: the nodes come from it) and `ssh_key`. See the ktest-api
+README. To use a ktest site file,
 ktest reads it and gives the `Site` to ktest-api:
 
 ```python
