@@ -60,6 +60,7 @@ directory replaces the tests of ktest.
 ```sh
 make kind                               # a local kind cluster with SSH, and an inventory with the groups
 uv run ktest run scenarios/cluster --site .cache/kind/site.yaml
+make kind-api                           # the ktest-api server with Swagger: http://127.0.0.1:8765/docs
 make kind-down
 ```
 
