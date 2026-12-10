@@ -1,13 +1,13 @@
-"""The keys of the site file that belong to ktest: confirm_reboot, results and health. ktest_api
-reads the other keys (the nodes, SSH, the kubeconfig, Ansible). This module also writes the site
-file of `ktest init`."""
+"""The ktest site file. ktest reads it and removes its own keys: confirm_reboot, results and
+health. ktest_api parses the other keys (the nodes, SSH, the kubeconfig, Ansible). This module
+also writes the site file of `ktest init`."""
 
 import json
 import os
 from dataclasses import dataclass, field
 
-from ktest_api.engine.engine import Env
-from ktest_api.engine.site import fill, inventory_nodes, resolve_path
+import yaml
+from ktest_api.engine.site import Site, SiteError, fill, inventory_nodes, parse, read, resolve_path
 
 KEYS = ("confirm_reboot", "results", "health")
 
@@ -24,14 +24,20 @@ class Settings:
     health: list[str] = field(default_factory=list)
 
 
-def settings(env: Env) -> Settings:
-    """The ktest keys of the site file of env (load_env with keep=KEYS), with the defaults. Paths
-    are relative to the site file."""
-    s = fill(Settings, env.kept, "")
-    base = os.path.dirname(env.site.path)
+def load(path: str) -> tuple[Site, Settings]:
+    """Read a site file: the site for ktest_api, and the ktest keys with the defaults. Paths are
+    relative to the site file."""
+    try:
+        data = read(path)
+        own = {k: data.pop(k) for k in KEYS if k in data}
+        site = parse(data, path)
+        s = fill(Settings, own, "")
+    except (OSError, yaml.YAMLError, SiteError) as e:
+        raise SiteError(f"{path}: {e}") from None
+    base = os.path.dirname(site.path)
     s.results.dir = resolve_path(base, s.results.dir or "runs")
     s.health = [resolve_path(base, h) for h in s.health]
-    return s
+    return site, s
 
 
 class InitOptions:

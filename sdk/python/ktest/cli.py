@@ -26,6 +26,8 @@ import click
 
 from ktest_api import connect
 
+from .engine.site import load
+
 site_option = click.option("--site",
                            default=lambda: os.environ.get("KTEST_SITE") or "site.yaml",
                            show_default="$KTEST_SITE or ./site.yaml",
@@ -46,7 +48,7 @@ def command(fn: Callable[..., None]) -> click.Command:
     @functools.wraps(fn)
     def run(site: str, yes: bool, **params: Any) -> None:
         try:
-            with connect(site=site, yes=yes) as api:
+            with connect(site=load(site)[0], yes=yes) as api:
                 fn(api, **params)
         except Exception as e:  # the same output as the built-in commands
             fail(e)

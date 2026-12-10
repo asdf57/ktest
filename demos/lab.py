@@ -13,6 +13,8 @@ import sys
 from ktest_api import Config, JSONInput, Node, RebootMethod, reboot
 from ktest_api._json import plain
 
+from ktest.engine.site import load
+
 NODE = os.environ.get("KTEST_NODE", "beelink")
 
 # In the lab, the platform operator controls the power of the nodes. This script asks the operator
@@ -21,14 +23,14 @@ OPERATOR_SCRIPT = "/work/ktest-site/reboot-via-operator.sh"
 
 
 def config() -> Config:
-    """The Session settings. A demo adds keywords: connect(config(), yes=True)."""
+    """The settings of the session. A demo adds keywords: connect(config(), yes=True)."""
     cfg: Config = {
         "inventory": "/homelab/inventory/inventory.yaml",
         "ssh_key": "~/.ssh/id_ansible_mgmt",  # or {"beelink": "~/.ssh/a", "zima": "~/.ssh/b"} for a key per node
         "out": sys.stderr,  # the ktest log; the report of the demo goes to stdout
     }
     if site := os.environ.get("KTEST_SITE"):
-        cfg = {"site": site, "out": sys.stderr}
+        cfg = {"site": load(site)[0], "out": sys.stderr}  # ktest reads its site file and gives the site to ktest_api
     return cfg
 
 

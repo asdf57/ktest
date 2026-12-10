@@ -24,7 +24,7 @@ from ..cli import fail, site_option, yes_option
 from .core import (Options, ParamError, Run, describe, health, interrupted, is_terminal, load_env, paint,
                    resolve_params, run, run_scenario, stamp)
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
-from .site import InitOptions, render, settings
+from .site import InitOptions, render
 
 
 class Commands(click.Group):
@@ -284,7 +284,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
         raise ParamError(f"{len(problems)} of {len(scenarios)} scenarios cannot run, so none runs:\n" +
                          "\n".join(problems))
     env = load_env(ctx, site_path, out)
-    directory = resume or os.path.join(settings(env).results.dir, "sweep-" + stamp())
+    directory = resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)
     ledger = os.path.join(directory, "trials.jsonl")
     done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}

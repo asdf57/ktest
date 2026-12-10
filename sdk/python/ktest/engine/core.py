@@ -34,7 +34,8 @@ from .. import _run, runner
 from .._paths import sdk_path
 from .._scenario import Scenario, _Missing
 from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
-from .site import KEYS, settings
+from .site import Settings
+from .site import load as load_site
 
 # Set when a run was stopped by a signal, so a sweep stops instead of going on.
 interrupted = threading.Event()
@@ -179,9 +180,17 @@ def is_terminal(out: TextIO) -> bool:
 # --- environment --------------------------------------------------------------------------------
 
 
-def load_env(ctx: Context, site_path: str, warn: TextIO) -> Env:
-    """Load the site (with the ktest keys), connect to the cluster and resolve the nodes."""
-    return api_load_env(ctx, site_path, warn, keep=KEYS)
+@dataclass
+class RunEnv(Env):
+    """The environment of a run: the ktest_api environment and the ktest settings."""
+    settings: Settings
+
+
+def load_env(ctx: Context, site_path: str, warn: TextIO) -> RunEnv:
+    """Load the site file, connect to the cluster and resolve the nodes."""
+    site, settings = load_site(site_path)
+    env = api_load_env(ctx, site, warn)
+    return RunEnv(env.site, env.kube, env.ssh, env.nodes, settings)
 
 
 # --- the run -----------------------------------------------------------------------------------
@@ -221,7 +230,7 @@ class Run:
     directory, runs/<id>, with runs/latest)."""
 
     def __init__(self,
-                 env: Env,
+                 env: RunEnv,
                  scenario: Scenario | str,
                  out: TextIO | None,
                  directory: str = "",
@@ -233,7 +242,7 @@ class Run:
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
         self.site = env.site
-        self.settings = settings(env)
+        self.settings = env.settings
         self.nodes = env.nodes
         self.kube = env.kube
         self.ssh = env.ssh
@@ -544,7 +553,7 @@ class _LineWriter(io.TextIOBase):
 # --- entry points -----------------------------------------------------------------------------
 
 
-def run_scenario(ctx: Context, env: Env, path: str, scenario: Scenario, params: dict[str, Any],
+def run_scenario(ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any],
                  opts: Options) -> tuple[int, str]:
     """A described scenario against a loaded environment: the exit code and run dir."""
     r = Run(env, scenario, opts.out, path=path, params=params, yes=opts.yes)

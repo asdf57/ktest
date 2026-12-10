@@ -491,9 +491,20 @@ observations. Those are ktest functions. A session prints nothing; pass
 If an undo fails, or if the process stops before the end, the session keeps
 the directory. Then run `ktest-api recover <that directory>`.
 
-`connect(site="site.yaml")` uses a ktest site file. The ktest keys
-(`results`, `health`, `confirm_reboot`) are not errors for a session. See the
-ktest-api README for the other keys.
+`connect(site=...)` takes a ktest-api site file or a `Site` object. ktest-api
+does not know the ktest keys (`results`, `health`, `confirm_reboot`). Thus a
+ktest site file is an error for `connect(site="site.yaml")`. ktest reads its
+site file and gives the `Site` to ktest-api:
+
+```python
+from ktest.engine.site import load
+
+site, _ = load("site.yaml")          # the Site, and the ktest settings
+with ktest_api.connect(site=site) as api:
+    ...
+```
+
+The `cmd/` commands do this.
 
 ### Demos
 

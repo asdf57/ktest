@@ -8,3 +8,5 @@ ktest-runs/
 demo-runs/
 .claude/
 /sdk/python/ktest/_bundle/
+.coverage
+.coverage.*

@@ -1,5 +1,5 @@
-# Python tools through uv: ty (types), pylint (lint), yapf (format), and the tests on the oldest
-# Python that ktest supports.
+# Python tools through uv: ty (types), pylint (lint), yapf (format), and the tests with coverage on
+# the oldest Python that ktest supports.
 TY := uv run --python 3.12 ty
 PYTHON := uv run --python 3.12 python
 PY_SRC := sdk/python scenarios demos hack cmd
@@ -27,7 +27,10 @@ wheel: agent
 test: typecheck lint
 	go vet ./...
 	go test ./...
-	$(PYTHON) -m unittest discover -s sdk/python/tests
+	$(PYTHON) -m coverage erase
+	$(PYTHON) -m coverage run -m unittest discover -s sdk/python/tests
+	$(PYTHON) -m coverage combine -q
+	$(PYTHON) -m coverage report
 
 typecheck:
 	$(TY) check
