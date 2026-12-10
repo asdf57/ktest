@@ -3,7 +3,8 @@
 import json
 import shlex
 
-from ktest import JSON, Json, Node, Test
+from ktest_api import JSON, Json, Node
+from ktest import Test
 
 from .manifests import not_on, pause_set, service
 from .versions import Version, portmap_binary

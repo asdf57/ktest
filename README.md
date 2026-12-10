@@ -7,6 +7,11 @@ for each change that a test makes. When the test ends, ktest undoes the changes.
 ktest needs three things: a kubeconfig, SSH access to the nodes, and
 [uv](https://docs.astral.sh/uv/).
 
+ktest is built on [ktest-api](https://github.com/asdf57/ktest-api), the library
+for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots, the undo
+journal). A test imports `Test`, `scenario` and `param` from `ktest`, and the
+platform types (`Json`, `Node`, `reboot`...) from `ktest_api`.
+
 [DESIGN.md](DESIGN.md) is for changes to ktest itself.
 
 ## Quick start
@@ -91,21 +96,21 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     target = t.node(node)
 
     with t.step("the node is healthy before the test", node=target):
-        t.wait.pods_settled(target, timeout="5m", record="pods settled before the restart")
+        t.check("pods settled before the restart", t.wait.pods_settled(target, timeout="5m"))
 
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
             target.run("systemctl restart kubelet")
             # If the node is not Ready in time, this raises an exception, and the test stops.
-            t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")
+            t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.
             settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
             t.check("pods settled after the restart", settled, node=target)
             t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=target)
 
     # ktest collects this when the test ends: after a pass and after a failure.
-    target.collect("kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
+    t.collect(target, "kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
 ```
 
 - **Docstring:** the question that the test answers. `ktest describe` shows it.
@@ -239,11 +244,10 @@ t.wait.until(lambda: node.has_file("/run/flannel/subnet.env"), timeout="10m", wh
 ```
 
 If the time ends, a wait raises `WaitTimeout`, and the test ends with an
-error. Two options change this:
-
-- `on_timeout="return"`: the wait returns a false result. The test decides what to do.
-- `record="name"`: the wait records the result as a check. Only `node_ready` and
-  `pods_settled` have this option.
+error. With `on_timeout="return"`, the wait returns a false result, and the test
+decides what to do. To record a wait as a check, give its result to `t.check`:
+`t.check("node Ready", t.wait.node_ready(node))`. The evidence is the time and
+the last state of the wait.
 
 `t.wait.until` returns the first true value that the function returns.
 
@@ -291,7 +295,7 @@ the restart". ktest shows `evidence` next to a failed check.
 ### Evidence
 
 ```python
-node.collect("kubelet.log", "journalctl -u kubelet -b --no-pager")   # runs when the test ends
+t.collect(node, "kubelet.log", "journalctl -u kubelet -b --no-pager")   # runs when the test ends
 t.artifact("summary.json", {"pods": len(pods)})                      # writes a file now
 ```
 
@@ -319,7 +323,7 @@ The default reboot method is `Ssh`: `systemctl reboot` over SSH. Use `via=` to
 select a different one:
 
 ```python
-from ktest import reboot
+from ktest_api import reboot
 
 node.reboot(via=reboot.Command("./bmc-cycle.sh"))   # runs on this machine, with KTEST_NODE,
                                                     # KTEST_NODE_ADDRESS and KTEST_BOOT_ID set
@@ -336,23 +340,23 @@ class PowerCycle(reboot.RebootMethod):
         shell(f"ipmitool -H {node.address}-bmc chassis power cycle")
 ```
 
-`ktest.reboot` has the built-in reboot methods. `IpmiPowerCycle` and
+`ktest_api.reboot` has the built-in reboot methods. `IpmiPowerCycle` and
 `IloColdBoot` are stubs. Select the reboot method in the test, not in the site
 file.
 
 ### Extensions
 
-An extension adds methods to a node. It is a class in `ktest/ext/` that wraps
+An extension adds methods to a node. It is a class in `ktest_api/ext/` (ktest-api) that wraps
 the node:
 
 ```python
-from ktest.ext.osb import Osb, OsbColdBoot
+from ktest_api.ext.osb import Osb, OsbColdBoot
 
 Osb(node).entry().lom              # the LOM address of the node, from the OSB API
 node.reboot(via=OsbColdBoot())     # a cold boot through the LOM
 ```
 
-`ktest/ext/__init__.py` and `demos/extension.py` show how to write an extension.
+`ktest_api/ext/__init__.py` and `demos/extension.py` show how to write an extension.
 
 ### Ansible plays
 
@@ -438,10 +442,13 @@ Nodes and pods are network endpoints. `pod.run(cmd)` runs in the network
 namespace of the pod, with the tools of its node.
 
 ```python
-a.probe(b).count(5).run().expect_reachable()
-a.probe(b).run().expect_mtu(1450)
-node.tc("eth0").expect_filter("ingress", "flower", offloaded=True)
+t.check(a.probe(b).count(5).run().expect_reachable())
+t.check(a.probe(b).run().expect_mtu(1450))
+t.check(node.tc("eth0").expect_filter("ingress", "flower", offloaded=True))
 ```
+
+An `expect_*` method returns an `Expectation`: a name, a result, the node and
+the evidence. It records nothing. `t.check(expectation)` records it.
 
 See `scenarios/examples/` for more.
 
@@ -461,36 +468,32 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 6. The test collects the logs that you need after a failure.
 7. `make test` passes (ty, pylint and yapf).
 
-## Use ktest from Python
+## Use the platform from Python
 
-`KtestClient` gives the same API as `t`, without a test file:
+ktest-api gives the same platform objects as `t`, without a test file:
 
 ```python
-from ktest import KtestClient
+import ktest_api
 
-with KtestClient({
-    "inventory": "/homelab/inventory/inventory.yaml",
-    "ssh_key": "~/.ssh/id_ansible_mgmt",       # or one key per node: {"beelink": "..."}
-}) as api:
+with ktest_api.connect(
+    inventory="/homelab/inventory/inventory.yaml",
+    ssh_key="~/.ssh/id_ansible_mgmt",          # or one key per node: {"beelink": "..."}
+) as api:
     node = api.node("beelink")
     print([i.name for i in node.interfaces()])
     node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
-# At the end of the block, ktest undoes the changes.
+# At the end of the block, the session undoes the changes.
 ```
 
-A `KtestClient` session is different from a test run in three ways:
+A session has the platform objects only: no checks, metrics, collectors or
+observations. Those are ktest functions. A session prints nothing; pass
+`out=sys.stderr` to see the log. Its undo journal is in a temporary directory.
+If an undo fails, or if the process stops before the end, the session keeps
+the directory. Then run `ktest-api recover <that directory>`.
 
-- It prints nothing. Pass `"out": sys.stderr` to see the log.
-- It has no collectors.
-- It keeps no run directory. The undo journal is in a temporary directory.
-  ktest deletes this directory at the end. If an undo fails, or if the process
-  stops before the end, ktest keeps the directory. Then run
-  `uv run ktest recover <that directory>`.
-
-`KtestConfig` in `ktest/session.py` lists the keys. The default kubeconfig is
-`$KUBECONFIG`, then `~/.kube/config`. ktest does not check host keys unless
-`strict_host_keys` is true. It reads
-`ansible_ssh_private_key_file` and `ansible_ssh_common_args` from the inventory.
+`connect(site="site.yaml")` uses a ktest site file. The ktest keys
+(`results`, `health`, `confirm_reboot`) are not errors for a session. See the
+ktest-api README for the other keys.
 
 ### Demos
 
@@ -518,18 +521,18 @@ different cluster.
 Each Python file in `cmd/` is a `ktest` command. `cmd/drain_and_reboot.py` gives
 `ktest drain-and-reboot`. ktest uses [click](https://click.palletsprojects.com) for
 the arguments and options. `@command` adds `--site` and `--yes`, opens a
-`KtestClient` and gives it to the function. When the function ends, the client
-closes and runs the undo entries.
+ktest-api session (`ktest_api.connect`) and gives it to the function. When the
+function ends, the session closes and runs the undo entries.
 
 ```python
 # cmd/uptime.py: `ktest uptime [NODE...]`
 import click
-from ktest import KtestClient, Node, NodeGroup
+from ktest_api import Node, NodeGroup, Session
 from ktest.cli import command
 
 @command
 @click.argument("nodes", nargs=-1)
-def uptime(api: KtestClient, nodes: tuple[str, ...]) -> None:
+def uptime(api: Session, nodes: tuple[str, ...]) -> None:
     """Show the time since the last boot of each node (default: all nodes)."""
     group = NodeGroup(api.node(n) for n in nodes) if nodes else NodeGroup(api.nodes)
     ...

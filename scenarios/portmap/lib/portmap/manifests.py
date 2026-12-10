@@ -1,6 +1,6 @@
 """The Kubernetes objects of the load: pause pods in a Deployment or StatefulSet, and Services."""
 
-from ktest import JSON
+from ktest_api import JSON
 
 PAUSE = "registry.k8s.io/pause:3.10"
 

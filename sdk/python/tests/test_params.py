@@ -1,7 +1,8 @@
 import unittest
 from collections.abc import Callable
 
-from ktest import Json, param, seconds
+from ktest_api import Json, seconds
+from ktest import param
 from ktest._scenario import Param, Scenario, Value
 from ktest.engine.core import ParamError, resolve_params
 

@@ -4,7 +4,8 @@ the recovery, and check the result."""
 import threading
 import time
 
-from ktest import Json, Observation, Test, reboot
+from ktest_api import Json, reboot
+from ktest import Observation, Test
 
 from .cases import Case
 from .conditions import SETTLE_MAX, SUBNET_ENV, TRIAL_MAX, Lab, apply
@@ -40,10 +41,10 @@ class Trial:
             apply(t, self.lab, self.case.conditions, self.script)
             self._start_background()
         for unit in ("kubelet", "containerd", "flannel-first"):
-            node.collect(f"journal-{unit}.log", f"journalctl -b -u {unit} -o short-monotonic --no-pager")
-        node.collect("journal-kernel.log", "journalctl -b -k -o short-monotonic --no-pager")
-        node.collect("boot-chaos.log",
-                     "journalctl -b -t homelab-boot-chaos --no-pager; cat /var/log/homelab-boot-chaos.log 2>/dev/null")
+            t.collect(node, f"journal-{unit}.log", f"journalctl -b -u {unit} -o short-monotonic --no-pager")
+        t.collect(node, "journal-kernel.log", "journalctl -b -k -o short-monotonic --no-pager")
+        t.collect(node, "boot-chaos.log",
+                  "journalctl -b -t homelab-boot-chaos --no-pager; cat /var/log/homelab-boot-chaos.log 2>/dev/null")
 
         with t.step("the node settles", node=node):
             # The reboot occurs also if the node does not settle.

@@ -6,7 +6,8 @@ segment from the start of the new boot. The second segment starts before contain
 
 import time
 
-from ktest import Json, Test, param, scenario
+from ktest_api import Json
+from ktest import Test, param, scenario
 
 PARAMS = {"node": param(str, doc="the node to reboot")}
 
@@ -17,7 +18,7 @@ def observe_reboot(t: Test, node: str) -> None:
     with t.observe(target, "pressure", "kube_proxy", "xtables_lock", max_duration="30m") as obs:
         time.sleep(5)
         boot = target.reboot()
-        t.wait.node_ready(target, boot_id=boot.new_boot_id, timeout="15m", record="node Ready after the reboot")
+        t.check("node Ready after the reboot", t.wait.node_ready(target, boot_id=boot.new_boot_id, timeout="15m"))
         time.sleep(10)
     segments = obs.segments[node]
     t.check("there are two segments",

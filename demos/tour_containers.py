@@ -7,11 +7,11 @@ pods the two views disagree on. Read-only.
 
 from collections import Counter
 
-from lab import NODE, config
+from lab import NODE, config, report
 
-from ktest import KtestClient
+from ktest_api import connect
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     node = api.node(NODE)
 
     # containerd's view: crictl prints JSON; read it with the typed accessors.
@@ -38,7 +38,4 @@ with KtestClient(config()) as api:
     orphans = ready - {p.uid for p in pods}
     print(f"running in the API without a ready sandbox: {[p.label for p in no_sandbox] or 'none'}")
     print(f"ready sandboxes the API does not know: {len(orphans)}")
-    api.check("every running pod has a ready sandbox",
-              not no_sandbox,
-              node=node,
-              evidence=[p.label for p in no_sandbox])
+    report("every running pod has a ready sandbox", not no_sandbox, node=node, evidence=[p.label for p in no_sandbox])

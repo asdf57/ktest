@@ -6,7 +6,8 @@ wait until they are gone. Record the time of each part.
 
 import time
 
-from ktest import JSON, Test, param, scenario
+from ktest_api import JSON
+from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
 PARAMS = {"count": param(int, 10, doc="the number of pods")}

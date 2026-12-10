@@ -7,9 +7,9 @@ itself.
 
 from lab import NODE, config
 
-from ktest import Json, KtestClient
+from ktest_api import Json, connect
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     node = api.node(NODE)
 
     # Files (sysctls are files under /proc/sys).
@@ -37,5 +37,5 @@ with KtestClient(config()) as api:
     node.run("touch /run/ktest-tour", undo="rm -f /run/ktest-tour")
     print("marker while open:", node.has_file("/run/ktest-tour"))
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     print("marker after close:", api.node(NODE).has_file("/run/ktest-tour"))

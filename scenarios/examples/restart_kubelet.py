@@ -19,18 +19,18 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     target = t.node(node)
 
     with t.step("the node is healthy before the test", node=target):
-        t.wait.pods_settled(target, timeout="5m", record="pods settled before the restart")
+        t.check("pods settled before the restart", t.wait.pods_settled(target, timeout="5m"))
 
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
             target.run("systemctl restart kubelet")
             # If the node is not Ready in time, this raises an exception, and the test stops.
-            t.wait.node_ready(target, timeout="3m", record="node Ready after the restart")
+            t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.
             settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
             t.check("pods settled after the restart", settled, node=target)
             t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=target)
 
     # ktest collects this when the test ends: after a pass and after a failure.
-    target.collect("kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")
+    t.collect(target, "kubelet.log", "journalctl -u kubelet -b --no-pager -n 300")

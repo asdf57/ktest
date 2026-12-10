@@ -1,7 +1,7 @@
 """The load objects of the lab on the node, in the namespace reboot-load. They are the same as the
 objects of gen-load.sh and hostport-ds.yaml."""
 
-from ktest import JSON, JSONValue
+from ktest_api import JSON, JSONValue
 
 NS = "reboot-load"
 PAUSE = "registry.k8s.io/pause:3.10"

@@ -26,17 +26,19 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
                                   └──REST──► kube API
 ```
 
-- **Engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle, the undo journal, SSH, a
-  small kube REST client, Ansible plays, and results. SSH uses the OpenSSH client of the system.
-  Thus `~/.ssh/config`, agents, certificates and jump hosts apply.
-- **SDK** (`sdk/python/ktest/`): the API that tests import (`Test`, `Node`, `Pod`, `Json`,
-  `KtestClient`). Each SDK call is a method call on the current run (`Run` in
-  `engine/core.py`), through `call(engine().exec, node=..., cmd=...)` in `ktest/_engine.py`. The
-  method has typed parameters and a typed result (`Result`, `Boot`, `WaitResult`, or a plain
-  value). Durations are in seconds: the SDK converts "10m" before the call. Only data that is JSON
-  (Kubernetes objects, the inventory, sampler data) stays a dict. There is no JSON layer between
-  the SDK and the engine. `Run.connect` sets the current run. If there is no current run, `engine()` raises an
-  error.
+- **ktest-api** (a separate repository, `github.com/asdf57/ktest-api`): the platform. Its engine
+  (`ktest_api.engine.Engine`) has SSH, a small kube REST client, Ansible plays and the undo
+  journal. Its objects (`Platform`, `Node`, `Pod`, `k8s`, `wait`) call the current engine through
+  `call(engine().exec, node=..., cmd=...)`. It knows nothing about tests: the engine reports
+  through log, event and confirm functions that its caller gives. SSH uses the OpenSSH client of
+  the system. Thus `~/.ssh/config`, agents, certificates and jump hosts apply.
+- **ktest engine** (`sdk/python/ktest/engine/`): the CLI, the run lifecycle (`Run` in
+  `engine/core.py`) and the results. A `Run` makes an `Engine` and gives it its log, its event
+  recorder and the reboot confirmation. `Run.connect` makes the run and its engine current
+  (`ktest/_run.py`).
+- **ktest SDK** (`sdk/python/ktest/`): `Test` is a `ktest_api.Platform` with the functions of a
+  test (checks, metrics, artifacts, collectors, steps, background tasks, observations). The test
+  calls go to the current run. Durations are in seconds: the SDK converts "10m" before the call.
 - **Errors:** the engine raises `KtestError` or `GuardRefused`. `call` raises `Cancelled` if the
   run stops. Other exceptions from the engine become `KtestError`.
 - **One process:** the scenario and the engine run in the same Python process. An interrupt
@@ -44,11 +46,9 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
   engine runs the collectors and the undo journal. Each command and each wait has a timeout. Thus
   a node or a command cannot stop the run. If the process is killed (SIGKILL), the undo journal
   stays on disk, and `ktest recover <run dir>` runs it.
-- **KtestClient:** runs the engine in the process of the caller, without a run directory. The run
-  ends when the client closes.
 - **CLI** (`engine/cli.py`, click): the built-in commands, and one command for each file in
   `cmd/`. ktest imports a file in `cmd/` only when it needs that command. Thus an error in one file
-  does not stop the other commands. A command in `cmd/` uses `KtestClient` (`ktest/cli.py`).
+  does not stop the other commands. A command in `cmd/` gets a ktest-api session (`ktest/cli.py`).
   The wheel copies `cmd/` and `scenarios/` into `ktest/_bundle` (hatchling `force-include`).
   `shipped()` gives the directory in the checkout or in the installed package. A scenario path
   that is not in the current directory is a path in `shipped("scenarios")`.
@@ -161,9 +161,10 @@ runs/<UTC time>-<scenario>-<id>/
 
 - Add a feature only when a test needs it now. Remove code that nothing calls.
 - Put a method on the object that it concerns (`Node`, `Pod`, `Test`, `t.k8s`, `t.wait`). An action
-  or a measurement returns a result. Checks (`t.check`, the `expect_*` methods) judge the results.
+  or a measurement returns a result. Checks (`t.check`) judge the results. An `expect_*` method returns an
+  `Expectation` and records nothing; `t.check` records it.
   Thus a test can record numbers without checks.
-- Put the methods that a site adds to a node in an extension (`ktest/ext/`). An extension is a
+- Put the methods that a site adds to a node in an extension (`ktest_api/ext/` in ktest-api). An extension is a
   class that wraps the node. Put reboot methods there or next to the tests that use them.
 - Put the quick sanity tests with no params in `scenarios/cluster/`. They select their nodes from
   inventory groups (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no

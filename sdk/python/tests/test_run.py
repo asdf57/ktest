@@ -8,7 +8,8 @@ from typing import override
 
 from fake.cluster import Cluster
 
-HEADER = "from ktest import GuardRefused, Test, reboot, scenario\n\n@scenario\ndef s(t: Test) -> None:\n"
+HEADER = ("from ktest_api import GuardRefused, reboot\nfrom ktest import Test, scenario\n\n"
+          "@scenario\ndef s(t: Test) -> None:\n")
 
 
 def body(*lines: str) -> str:
@@ -56,7 +57,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.verdicts().str("status"), "cleanup-incomplete")
 
     def test_collect_saves_command_output_in_the_run_dir(self) -> None:
-        run = self.cluster.run(body('t.node("a").collect("hello.txt", "echo hello")'))
+        run = self.cluster.run(body('t.collect("a", "hello.txt", "echo hello")'))
         self.assertEqual((run.dir / "collect" / "a" / "hello.txt").read_text(), "hello\n")
 
     def test_params_reach_the_scenario(self) -> None:
@@ -92,7 +93,7 @@ class RunTest(unittest.TestCase):
     def test_a_failed_reboot_method_fails_the_reboot(self) -> None:
         run = self.cluster.run(
             body(
-                "from ktest import CommandFailed",
+                "from ktest_api import CommandFailed",
                 "try:",
                 '    t.node("a").reboot(via=reboot.Command("exit 1"))',
                 '    t.check("exit code 1 fails", False)',

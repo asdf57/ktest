@@ -4,7 +4,8 @@ Each node answers over SSH, and sudo works. The API accepts an object and return
 changes nothing that stays after the run.
 """
 
-from ktest import Json, Node, Test, scenario
+from ktest_api import Json, Node
+from ktest import Test, scenario
 
 
 def check_node(t: Test, node: Node) -> None:
@@ -12,7 +13,7 @@ def check_node(t: Test, node: Node) -> None:
     t.check("the node answers over SSH", answer.ok, node=node, evidence=answer)
     uid = node.run("id -u", check=False)
     t.check("sudo works", uid.ok and uid.stdout.strip() == "0", severity="warn", node=node, evidence=uid)
-    node.collect("uname.txt", "uname -a", sudo=False)
+    t.collect(node, "uname.txt", "uname -a", sudo=False)
 
 
 @scenario

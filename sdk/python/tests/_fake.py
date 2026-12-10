@@ -1,12 +1,15 @@
-"""A fake engine for SDK tests: SDK calls go to plain Python functions instead of an engine."""
+"""A fake run for Test: the calls of Test and of its platform objects go to plain Python functions
+instead of a run and an engine."""
 
 import unittest
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
 from unittest import mock
 
-from ktest import Json, Test, _engine
-from ktest.engine.proc import background
+from ktest_api import Json, _current
+from ktest_api.engine.proc import background
+
+from ktest import Test, _run
 
 Handler: TypeAlias = Callable[..., Any]
 
@@ -18,11 +21,13 @@ class FakeEngine:
         self.ctx = background()
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.answers: dict[str, Handler] = {}
-        self.platform = self  # the platform calls go to the same fake
+        self.engine = self  # the platform calls go to the same fake
 
     def __getattr__(self, method: str) -> Handler:
 
-        def handle(**params: Any) -> Any:
+        def handle(*args: Any, **params: Any) -> Any:
+            if args:  # a function attribute of the engine (log) takes its value without a name
+                params["args"] = list(args)
             self.calls.append((method, dict(params)))
             handler = self.answers.get(method)
             return handler(**params) if handler else {}
@@ -38,9 +43,11 @@ class SDKTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = FakeEngine()
         self.calls = self.engine.calls
-        patcher = mock.patch.object(_engine._Current, "run", self.engine)  # pylint: disable=protected-access
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        runs = mock.patch.object(_run._Current, "run", self.engine)  # pylint: disable=protected-access
+        engines = mock.patch.object(_current._Current, "engine", self.engine)  # pylint: disable=protected-access
+        for patcher in (runs, engines):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.t = Test(Json({"run_id": "r1", "run_label": "l1", "run_dir": "/tmp", "params": {}}))
 
     def answer(self, method: str, value: Any) -> None:

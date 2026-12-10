@@ -8,8 +8,14 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "click>=8.5.1",
+    "ktest-api",
     "pyyaml>=6",
 ]
+
+# The branch platform-api uses the checkout of ktest-api next to this one. Before the merge, this
+# becomes a git tag of github.com/asdf57/ktest-api.
+[tool.uv.sources]
+ktest-api = { path = "../ktest-api", editable = true }
 
 [project.scripts]
 ktest = "ktest.engine.cli:main"   # uv run ktest ...

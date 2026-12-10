@@ -6,10 +6,12 @@ To use the demos with a different cluster, set these environment variables:
     KTEST_NODE=<node name>       the node that the demos use (default: beelink)
 """
 
+import json
 import os
 import sys
 
-from ktest import KtestConfig, RebootMethod, reboot
+from ktest_api import Config, JSONInput, Node, RebootMethod, reboot
+from ktest_api._json import plain
 
 NODE = os.environ.get("KTEST_NODE", "beelink")
 
@@ -18,9 +20,9 @@ NODE = os.environ.get("KTEST_NODE", "beelink")
 OPERATOR_SCRIPT = "/work/ktest-site/reboot-via-operator.sh"
 
 
-def config() -> KtestConfig:
-    """The KtestClient settings. A demo adds keywords: KtestClient(config(), yes=True)."""
-    cfg: KtestConfig = {
+def config() -> Config:
+    """The Session settings. A demo adds keywords: connect(config(), yes=True)."""
+    cfg: Config = {
         "inventory": "/homelab/inventory/inventory.yaml",
         "ssh_key": "~/.ssh/id_ansible_mgmt",  # or {"beelink": "~/.ssh/a", "zima": "~/.ssh/b"} for a key per node
         "out": sys.stderr,  # the ktest log; the report of the demo goes to stdout
@@ -36,3 +38,18 @@ def reboot_method() -> RebootMethod:
     if os.environ.get("KTEST_SITE"):
         return reboot.Ssh()
     return reboot.Command(OPERATOR_SCRIPT)
+
+
+def report(name: str,
+           ok: object,
+           node: Node | str | None = None,
+           evidence: JSONInput = None,
+           severity: str = "fail") -> bool:
+    """Print a result line: "ok", "FAIL" or "warn", the name and the node. A result that is not ok
+    also prints the evidence. The arguments are those of t.check in a ktest scenario."""
+    word = "ok  " if ok else ("warn" if severity == "warn" else "FAIL")
+    where = f" [{node.name if isinstance(node, Node) else node}]" if node else ""
+    print(f"{word} {name}{where}")
+    if not ok and evidence is not None:
+        print("     " + json.dumps(plain(evidence)))
+    return bool(ok)

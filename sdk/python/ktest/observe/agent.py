@@ -8,8 +8,8 @@ import subprocess
 import threading
 from collections.abc import Callable
 
-from .._api import Node
-from .._engine import KtestError
+from ktest_api import KtestError, Node
+
 from .._paths import bundle_path, ktest_home
 
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}

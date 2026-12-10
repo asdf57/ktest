@@ -8,8 +8,8 @@ its methods use the API of the node. ktest/ext/osb.py is a full example. Read-on
 
 from lab import NODE, config
 
-from ktest import KtestClient
-from ktest.ext import NodeExtension
+from ktest_api import connect
+from ktest_api.ext import NodeExtension
 
 
 class Kubelet(NodeExtension):
@@ -27,6 +27,6 @@ class Kubelet(NodeExtension):
         return ""
 
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     kubelet = Kubelet(api.node(NODE))
     print(f"{NODE}: {kubelet.version()}, config {kubelet.config_file() or 'not set'}")

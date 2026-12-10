@@ -13,16 +13,18 @@ from typing import Any, TextIO, override
 
 import click
 
-from .._engine import KtestError
+from ktest_api import KtestError
+from ktest_api.engine.ansible import AnsibleError, Runner
+from ktest_api.engine.engine import Env
+from ktest_api.engine.proc import Context, background
+
+from .._paths import sdk_path, shipped
 from .._scenario import Scenario
 from ..cli import fail, site_option, yes_option
-from .._paths import sdk_path, shipped
-from .ansible import AnsibleError, Runner
-from .core import (Env, Options, ParamError, Run, describe, health, interrupted, is_terminal, load_env, paint,
+from .core import (Options, ParamError, Run, describe, health, interrupted, is_terminal, load_env, paint,
                    resolve_params, run, run_scenario, stamp)
-from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
-from .site import InitOptions, render
+from .site import InitOptions, render, settings
 
 
 class Commands(click.Group):
@@ -282,7 +284,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
         raise ParamError(f"{len(problems)} of {len(scenarios)} scenarios cannot run, so none runs:\n" +
                          "\n".join(problems))
     env = load_env(ctx, site_path, out)
-    directory = resume or os.path.join(env.site.results.dir, "sweep-" + stamp())
+    directory = resume or os.path.join(settings(env).results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)
     ledger = os.path.join(directory, "trials.jsonl")
     done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
@@ -433,8 +435,8 @@ def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
     env = load_env(ctx, site_path, out)
     r = Run(env, "recover", out, directory=run_dir)
     try:
-        r.log.line(f"recover {run_dir}: {len(r.platform.j.pending())} pending undo entries")
-        left = r.platform.undo_all(ctx)
+        r.log.line(f"recover {run_dir}: {len(r.engine.j.pending())} pending undo entries")
+        left = r.engine.undo_all(ctx)
         try:
             update_verdicts(os.path.join(run_dir, "verdicts.json"), left)
         except (OSError, ValueError) as e:

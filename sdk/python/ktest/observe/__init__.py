@@ -17,9 +17,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
-from .._api import Boot, Handle, Hooks, Node, _name
-from .._engine import KtestError
-from .._json import Json
+from ktest_api import Boot, Handle, Hooks, Json, KtestError, Node
+
 from . import agent
 from .summary import summarize
 
@@ -71,7 +70,7 @@ class Observation:
 
     def summary(self, sampler: str, node: "Node | str") -> Json:
         """A sampler's summary for the node's latest boot."""
-        segments = self.segments.get(_name(node)) or []
+        segments = self.segments.get(node.name if isinstance(node, Node) else node) or []
         if not segments:
             return Json()
         return segments[-1].summaries.get(sampler) or Json()

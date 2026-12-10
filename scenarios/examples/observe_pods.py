@@ -7,7 +7,8 @@ does not disrupt the node, so it is a good first test for a new site.
 
 import dataclasses
 
-from ktest import JSON, Test, param, scenario
+from ktest_api import JSON
+from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
 PARAMS = {

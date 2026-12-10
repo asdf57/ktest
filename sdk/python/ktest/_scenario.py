@@ -5,7 +5,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from typing import Final, TypeAlias, TypeVar, overload
 
-from ._json import JSON
+from ktest_api import JSON
 
 F = TypeVar("F", bound=Callable[..., object])
 

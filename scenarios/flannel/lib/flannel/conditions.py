@@ -7,7 +7,8 @@ import shlex
 from dataclasses import dataclass
 from enum import Enum
 
-from ktest import JSON, Json, Node, Test
+from ktest_api import JSON, Json, Node
+from ktest import Test
 
 from .load import NS, hostport_daemonset, work_load
 

@@ -14,8 +14,8 @@ import threading
 from dataclasses import dataclass
 from typing import override
 
-from ktest import Json
-from ktest._json import get_dict, get_str, loads
+from ktest_api import Json
+from ktest_api._json import get_dict, get_str, loads
 
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 

@@ -23,18 +23,18 @@ from typing import Any, TextIO, override
 
 import click
 
-from .. import _engine, runner
-from .._scenario import Scenario, _Missing
-from .._api import seconds
-from .._engine import Cancelled, GuardRefused, KtestError
-from .kube import Client as KubeClient
-from .kube import KubeError, ListOptions
-from .proc import Context, background
-from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
+from ktest_api import Cancelled, KtestError, seconds
+from ktest_api.engine.engine import Engine, Env, ask_on_terminal, is_local
+from ktest_api.engine.engine import load_env as api_load_env
+from ktest_api.engine.kube import KubeError, ListOptions
+from ktest_api.engine.proc import Context, background
+from ktest_api.engine.site import Node
+
+from .. import _run, runner
 from .._paths import sdk_path
-from .platform import Platform, is_local
-from .site import Node, Site, load, resolve
-from .ssh import Client as SSHClient
+from .._scenario import Scenario, _Missing
+from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
+from .site import KEYS, settings
 
 # Set when a run was stopped by a signal, so a sweep stops instead of going on.
 interrupted = threading.Event()
@@ -179,26 +179,9 @@ def is_terminal(out: TextIO) -> bool:
 # --- environment --------------------------------------------------------------------------------
 
 
-@dataclass
-class Env:
-    site: Site
-    kube: KubeClient
-    ssh: SSHClient
-    nodes: list[Node]
-
-
 def load_env(ctx: Context, site_path: str, warn: TextIO) -> Env:
-    """Load the site, connect to the cluster and resolve the nodes."""
-    s = load(site_path)
-    k = KubeClient(s.kubeconfig)
-    discovered = k.discover_nodes(ctx)
-    nodes, warnings = [], []
-    try:
-        nodes, warnings = resolve(s, discovered)
-    finally:
-        for w in warnings:
-            warn.write(f"warning: {w}\n")
-    return Env(s, k, SSHClient(s.ssh), nodes)
+    """Load the site (with the ktest keys), connect to the cluster and resolve the nodes."""
+    return api_load_env(ctx, site_path, warn, keep=KEYS)
 
 
 # --- the run -----------------------------------------------------------------------------------
@@ -250,6 +233,7 @@ class Run:
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
         self.site = env.site
+        self.settings = settings(env)
         self.nodes = env.nodes
         self.kube = env.kube
         self.ssh = env.ssh
@@ -259,31 +243,31 @@ class Run:
         now = stamp()
         self.label = f"{now}-{suffix}"
         self.id = f"{now}-{self.name}-{suffix}"
-        self.dir = directory or _new_run_dir(self.site.results.dir, self.id)
+        self.dir = directory or _new_run_dir(self.settings.results.dir, self.id)
         self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
         self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
         self.r = Results(self.dir)
-        self.platform = Platform(env.site,
-                                 env.kube,
-                                 env.ssh,
-                                 env.nodes,
-                                 os.path.join(self.dir, "undo.jsonl"),
-                                 self.label,
-                                 log=self.log.line,
-                                 event=lambda name, node, attrs: self.r.event("engine", name, node, attrs),
-                                 confirm=self.confirm)
+        self.engine = Engine(env.site,
+                             env.kube,
+                             env.ssh,
+                             env.nodes,
+                             os.path.join(self.dir, "undo.jsonl"),
+                             self.label,
+                             log=self.log.line,
+                             event=lambda name, node, attrs: self.r.event("engine", name, node, attrs),
+                             confirm=self.confirm)
         self._lock = threading.Lock()
-        self.confirmed: dict[str, bool] = {}
+        self._ask = ask_on_terminal(": pass --yes")
         self.collectors: list[Collector] = []
         self.collected = False
 
     @property
     def ctx(self) -> Context:
         """The context of the SDK calls (connect)."""
-        return self.platform.ctx
+        return self.engine.ctx
 
     def node(self, name: str) -> Node:
-        return self.platform.node(name)
+        return self.engine.node(name)
 
     def write_info(self) -> None:
         """Write site.yaml, params.json and run.json to the run directory."""
@@ -310,7 +294,7 @@ class Run:
     def start(self, control: str) -> str:
         """Open the SSH connections (control: a directory for their sockets) and record the start.
         Return the start time."""
-        self.platform.open(control)
+        self.engine.open(control)
         self.r.event("engine", "scenario.start", "", {"params": self.params})
         return timestamp(fraction=False)
 
@@ -321,7 +305,7 @@ class Run:
             collected = self.collected
         if collect and not collected:
             self.collect(ctx)
-        left = self.platform.undo_all(ctx)
+        left = self.engine.undo_all(ctx)
         try:
             verdicts = self.r.finish(self.name, started, left)
         except OSError as e:
@@ -374,7 +358,7 @@ class Run:
             verdicts = self.end(cleanup_ctx.with_timeout(30 * 60), started, collect=True)
             return EXIT_CODES[str(verdicts["status"])]
         finally:
-            self.platform.close()
+            self.engine.close()
             shutil.rmtree(control, ignore_errors=True)
             for s, h in previous.items():
                 signal.signal(s, h)
@@ -383,12 +367,12 @@ class Run:
     def connect(self, ctx: Context) -> Generator[None]:
         """Make this run the engine of the SDK calls in this process, while the block runs. The SDK
         calls use ctx: when ctx ends, the calls raise Cancelled."""
-        self.platform.ctx = ctx
-        _engine.attach(self)
+        self.engine.ctx = ctx
+        _run.attach(self)
         try:
             yield
         finally:
-            _engine.attach(None)
+            _run.attach(None)
 
     def collect(self, ctx: Context) -> None:
         """The registered and default collectors; failures are logged, never fatal."""
@@ -447,7 +431,7 @@ class Run:
         return copy.deepcopy({
             "run_id": self.id,
             "run_label": self.label,
-            "health": self.site.health,
+            "health": self.settings.health,
             "run_dir": self.dir,
             "scenario": self.name,
             "params": self.params
@@ -490,24 +474,8 @@ class Run:
 
     def confirm(self, node: str) -> None:
         """Ask on the terminal before a reboot (confirm_reboot), unless --yes."""
-        if self.yes or not self.site.confirm_reboot:
-            return
-        with self._lock:
-            if self.confirmed.get(node):
-                return
-        try:
-            tty = open("/dev/tty", "r+", encoding="utf-8")  # noqa: SIM115
-        except OSError:
-            raise GuardRefused(f"a reboot of {node} needs confirmation and there is no terminal: pass --yes") from None
-        with tty:
-            tty.write(f"\n>>> reboot node {node}. Proceed? [y/N] ")
-            tty.flush()
-            words = tty.readline().split()
-        answer = words[0] if words else ""
-        if answer not in ("y", "Y", "yes"):
-            raise GuardRefused(f"the reboot of {node} was not confirmed")
-        with self._lock:
-            self.confirmed[node] = True
+        if not self.yes and self.settings.confirm_reboot:
+            self._ask(node)
 
     # --- reboots ---
 

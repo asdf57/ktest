@@ -29,8 +29,10 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import TypeAlias
 
+from ktest_api._current import call
+
+from ._run import run
 from ._test import Test
-from ._engine import call, engine
 
 Check: TypeAlias = Callable[[Test], str | None]
 Fix: TypeAlias = Callable[[Test, str], None]
@@ -109,5 +111,5 @@ def ensure_healthy(t: Test, phase: str) -> list[Finding]:
                 t.log(f"health ({phase}): {r.name}: NOT fixed: {f.after}")
         findings.append(f)
     if findings:
-        call(engine().health_report, phase=phase, findings=[asdict(f) for f in findings])
+        call(run().health_report, phase=phase, findings=[asdict(f) for f in findings])
     return findings

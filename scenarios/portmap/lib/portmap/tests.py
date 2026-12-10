@@ -3,7 +3,8 @@
 import statistics
 import time
 
-from ktest import Node, Test, reboot
+from ktest_api import Node, reboot
+from ktest import Test
 
 from .checks import KUBELET_CNI_LIMIT
 from .observe import watch

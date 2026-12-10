@@ -2,20 +2,50 @@
 and the test functions: checks, metrics, artifacts, steps, background tasks and observations."""
 
 import contextlib
+import dataclasses
 import json
 import threading
 import time
 import traceback
-from collections.abc import Callable, Generator, Iterable, Iterator, Sized
-from typing import TypeVar
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence, Sized
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union
 
-from ._api import (PROGRESS_EVERY, STEP_DURATION_FROM, Ansible, Duration, Evidence, Hooks, K8s, Node, Nodes, Result,
-                   Severity, Wait, WaitResult, _as_json, _optional_name, _plain_map, seconds, shell)
-from ._engine import Cancelled, call, engine
-from ._json import Json, JSONInput
+from ktest_api import Cancelled, Duration, Expectation, JSONInput, JSONValue, Json, Node, Platform, Result, WaitResult
+from ktest_api import seconds
+from ktest_api._api import PROGRESS_EVERY
+from ktest_api._current import call
+from ktest_api._json import loads, plain
+
+from . import _run
 from .observe import Observation, Observer
 
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
+
 T = TypeVar("T")
+
+STEP_DURATION_FROM = 10.0  # seconds: a step that takes this long logs its duration at the end
+
+# What check(evidence=) and artifact() take: JSON-shaped data, with dataclasses (a Pod, an Interface,
+# a BootTimeline...) anywhere in it.
+Evidence: TypeAlias = Union[None, bool, int, float, str, Sequence["Evidence"], Mapping[str, "Evidence"],
+                            "DataclassInstance"]
+Severity: TypeAlias = Literal["fail", "warn"]
+
+
+def _as_json(value: Evidence) -> JSONValue:
+    """Evidence as JSON. A field of a dataclass that is not JSON becomes a string."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Mapping):
+        return {str(k): _as_json(v) for k, v in value.items()}
+    if isinstance(value, Sequence):
+        return [_as_json(v) for v in value]
+    return loads(json.dumps(dataclasses.asdict(value), default=str))
+
+
+def _name(node: Node | str | None) -> str | None:
+    return node.name if isinstance(node, Node) else node
 
 
 class Background:
@@ -36,67 +66,68 @@ class Background:
             pass
         except BaseException as e:
             text = traceback.format_exc()
-            call(engine().error, message=f"background {self.name}: {e}\n{text}")
+            call(_run.run().error, message=f"background {self.name}: {e}\n{text}")
 
     def stop(self, timeout: Duration = 30) -> None:
         self.stopping.set()
         self._thread.join(seconds(timeout))
 
 
-class Test:
-    """The handle a scenario receives as `t`."""
+class Test(Platform):
+    """The handle a scenario receives as `t`: the platform (ktest_api.Platform: nodes, k8s, wait,
+    ansible), and the functions of a test."""
 
     def __init__(self, info: Json) -> None:
+        super().__init__()
         self.run_id: str = info.str("run_id")
         self.run_label: str = info.str("run_label")  # value of the ktest.io/run label on objects this run created
         self.run_dir: str = info.str("run_dir")
         self.params: Json = info.obj("params")
-        self.nodes = Nodes(self)
-        self.k8s = K8s()
-        self.ansible = Ansible()
-        self.wait = Wait(self)
         self._background: list[Background] = []
-        self.hooks: list[Hooks] = []  # extensions add their Hooks here (see Hooks)
         self._observer: Observer | None = None
 
-    def node(self, name: str) -> Node:
-        return self.nodes.get(name)
-
-    def log(self, message: object) -> None:
-        call(engine().log_line, message=str(message))
-
-    def _event(self, name: str, node: "Node | str | None" = None, **attrs: JSONInput) -> None:
-        call(engine().event, name=name, node=_optional_name(node), attrs=_plain_map(attrs) if attrs else None)
+    def _event(self, name: str, node: Node | str | None = None, **attrs: JSONInput) -> None:
+        call(_run.run().event, name=name, node=_name(node), attrs={k: plain(v) for k, v in attrs.items()} or None)
 
     def check(self,
-              name: str,
-              ok: bool | WaitResult,
+              name: str | Expectation,
+              ok: bool | WaitResult | None = None,
               severity: Severity = "fail",
-              node: "Node | str | None" = None,
-              evidence: "Evidence | Result" = None) -> bool:
+              node: Node | str | None = None,
+              evidence: Evidence | Result = None) -> bool:
         """Record a named assertion. severity="warn" never fails the run. `evidence` is anything JSON-like
-        that shows why; a command Result is recorded as its rc, stdout and stderr.
-        Returns ok, so it can be used in conditions."""
+        that shows why; a command Result is recorded as its rc, stdout and stderr, and a WaitResult
+        gives its time and state. An Expectation (probe.expect_reachable()...) gives its name, ok,
+        node and evidence: t.check(probe.expect_reachable()). Returns ok, so it can be used in conditions."""
+        if isinstance(name, Expectation):
+            name, ok, node, evidence = name.name, name.ok, name.node, name.evidence
+        if ok is None:
+            raise TypeError("check needs ok, or an Expectation")
         if isinstance(evidence, Result):
             evidence = {"rc": evidence.rc, "stdout": evidence.stdout.strip(), "stderr": evidence.stderr.strip()}
-        else:
-            evidence = _as_json(evidence)
-        call(engine().check, name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
+        elif evidence is None and isinstance(ok, WaitResult):
+            evidence = {"elapsed": round(ok.elapsed, 1), "state": ok.state}
+        call(_run.run().check, name=name, ok=bool(ok), severity=severity, node=_name(node), evidence=_as_json(evidence))
         return bool(ok)
 
-    def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-        """Run sh -c cmd on this machine (see ktest.shell)."""
-        return shell(cmd, timeout=timeout, check=check, env=env)
-
-    def metric(self, name: str, value: float, unit: str = "", node: "Node | str | None" = None) -> None:
+    def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:
         """Record a number for comparing runs (metrics.json, timeline)."""
-        call(engine().metric, name=name, value=float(value), unit=unit or None, node=_optional_name(node))
+        call(_run.run().metric, name=name, value=float(value), unit=unit or None, node=_name(node))
 
-    def artifact(self, name: str, content: "Evidence") -> str:
+    def artifact(self, name: str, content: Evidence) -> str:
         """Save text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run dir."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
-        return call(engine().write_artifact, name=name, content=text)
+        return call(_run.run().write_artifact, name=name, content=text)
+
+    def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
+        """At the end of the run, save the output of cmd on the node to collect/<node>/<name> in the
+        run dir. The collectors run before the undo."""
+        call(_run.run().register_collector,
+             node=node.name if isinstance(node, Node) else node,
+             name=name,
+             cmd=cmd,
+             sudo=sudo)
 
     def after_new_boot(self,
                        name: str,

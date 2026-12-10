@@ -2,18 +2,18 @@
 
     # cmd/drain_and_reboot.py: `ktest drain-and-reboot NODE [--cold]`
     import click
-    from ktest import KtestClient
+    from ktest_api import Session
     from ktest.cli import command
 
     @command
     @click.argument("node")
     @click.option("--cold", is_flag=True, help="A cold boot.")
-    def drain_and_reboot(api: KtestClient, node: str, cold: bool) -> None:
+    def drain_and_reboot(api: Session, node: str, cold: bool) -> None:
         \"\"\"Drain the node, reboot it, and wait until it is Ready.\"\"\"
 
-The function must have the name of the file. @command adds --site and --yes, opens a KtestClient
-and gives it to the function as the first argument. When the function returns or fails, the
-client closes and runs the undo entries.
+The function must have the name of the file. @command adds --site and --yes, opens a ktest_api
+session and gives it to the function as the first argument. When the function returns or fails,
+the session closes and runs the undo entries.
 """
 
 import functools
@@ -24,7 +24,7 @@ from typing import Any, NoReturn
 
 import click
 
-from .session import KtestClient
+from ktest_api import connect
 
 site_option = click.option("--site",
                            default=lambda: os.environ.get("KTEST_SITE") or "site.yaml",
@@ -46,7 +46,7 @@ def command(fn: Callable[..., None]) -> click.Command:
     @functools.wraps(fn)
     def run(site: str, yes: bool, **params: Any) -> None:
         try:
-            with KtestClient(site=site, yes=yes) as api:
+            with connect(site=site, yes=yes) as api:
                 fn(api, **params)
         except Exception as e:  # the same output as the built-in commands
             fail(e)

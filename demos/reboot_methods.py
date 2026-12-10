@@ -18,7 +18,7 @@ from typing import override
 
 from lab import NODE, config
 
-from ktest import KtestClient, Node, RebootMethod, reboot, shell
+from ktest_api import Node, RebootMethod, connect, reboot, shell
 
 
 class DryRun(RebootMethod):
@@ -31,7 +31,7 @@ class DryRun(RebootMethod):
         raise RuntimeError("dry run: the reboot did not start")
 
 
-with KtestClient(config(), yes=True) as api:
+with connect(config(), yes=True) as api:
     target = api.node(NODE)
     before = target.boot_id()
 

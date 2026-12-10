@@ -6,9 +6,11 @@ the end however the script ends - Ctrl-C included.
     python3 demos/pod_latency.py
 """
 
-from lab import NODE, config
+import secrets
 
-from ktest import JSON, KtestClient, Pod
+from lab import NODE, config, report
+
+from ktest_api import JSON, Pod, connect
 
 DELAY_MS = 100
 
@@ -38,8 +40,8 @@ def ping(source: Pod, destination: Pod) -> float:
     return result.rtt_avg or 0.0
 
 
-with KtestClient(config()) as api:
-    namespace = "ktest-demo-" + api.run_id[-4:]
+with connect(config()) as api:
+    namespace = "ktest-demo-" + secrets.token_hex(2)
     api.k8s.namespace(namespace)
     for name in ("a", "b"):
         api.k8s.apply(pause_pod(namespace, name, NODE))
@@ -57,10 +59,10 @@ with KtestClient(config()) as api:
     print(f"  netem {DELAY_MS} ms  {during:8.3f} ms")
     print(f"  undone        {after:8.3f} ms")
 
-    api.check(f"netem adds about {DELAY_MS} ms",
-              during - before >= DELAY_MS * 0.9,
-              evidence={
-                  "before": before,
-                  "during": during
-              })
-    api.check("undo brings it back", after < before + 5, evidence={"before": before, "after": after})
+    report(f"netem adds about {DELAY_MS} ms",
+           during - before >= DELAY_MS * 0.9,
+           evidence={
+               "before": before,
+               "during": during
+           })
+    report("undo brings it back", after < before + 5, evidence={"before": before, "after": after})

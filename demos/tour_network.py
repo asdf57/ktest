@@ -8,9 +8,9 @@ from collections import Counter
 
 from lab import NODE, config
 
-from ktest import KtestClient
+from ktest_api import connect
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     node = api.node(NODE)
 
     # Interfaces: first-class, typed (ktest.net.Interface).

@@ -5,13 +5,15 @@ annotations again.
     python3 demos/k8s_objects.py
 """
 
+import secrets
+
 from lab import NODE, config
 
-from ktest import Json, KtestClient
+from ktest_api import Json, connect
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     # A namespace for this run. At the end, ktest deletes it and all objects in it.
-    namespace = api.k8s.namespace("ktest-demo-" + api.run_id[-4:])
+    namespace = api.k8s.namespace("ktest-demo-" + secrets.token_hex(2))
 
     # Any object can go to apply() as a full manifest.
     api.k8s.apply({

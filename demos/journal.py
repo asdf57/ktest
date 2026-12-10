@@ -8,9 +8,9 @@ import datetime
 
 from lab import NODE, config
 
-from ktest import KtestClient
+from ktest_api import connect
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     node = api.node(NODE)
 
     # since/until in seconds since the boot. They can also be a datetime, or a journalctl time

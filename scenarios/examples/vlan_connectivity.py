@@ -16,7 +16,8 @@ Then check:
 
 import dataclasses
 
-from ktest import Node, Test, param, scenario
+from ktest_api import Node
+from ktest import Test, param, scenario
 
 SAME_VLAN = 100
 MTU = 1400
@@ -61,10 +62,10 @@ def vlan_connectivity(t: Test, parent: str) -> None:
     with t.step(f"the same VLAN ({SAME_VLAN}) connects in both directions"):
         for source, destination, source_if, destination_if in same:
             result = source.probe(destination.at(destination_if)).via(source_if).run()
-            result.expect_reachable()
-            result.expect_path(out=source_if, arrives_on=destination_if)
-            result.expect_mtu(MTU)
+            t.check(result.expect_reachable())
+            t.check(result.expect_path(out=source_if, arrives_on=destination_if))
+            t.check(result.expect_mtu(MTU))
 
     with t.step("different VLAN tags stay apart in both directions"):
         for source, destination, source_if, destination_if in apart:
-            source.probe(destination.at(destination_if)).via(source_if).count(2).run().expect_unreachable()
+            t.check(source.probe(destination.at(destination_if)).via(source_if).count(2).run().expect_unreachable())

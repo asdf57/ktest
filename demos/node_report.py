@@ -7,11 +7,11 @@ information and failed units. Read-only.
 
 from collections import Counter
 
-from lab import NODE, config
+from lab import NODE, config, report
 
-from ktest import Json, KtestClient
+from ktest_api import Json, connect
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     node = api.node(NODE)
 
     # One SSH round trip for the host facts.
@@ -57,5 +57,5 @@ with KtestClient(config()) as api:
     for p in restarting:
         print(f"    {p.restarts:>4} restarts  {p.namespace}/{p.name}")
 
-    api.check("node Ready", conditions.get("Ready") == "True", node=node, evidence=conditions)
-    api.check("no failed units", not timeline.failed, severity="warn", node=node, evidence=list(timeline.failed))
+    report("node Ready", conditions.get("Ready") == "True", node=node, evidence=conditions)
+    report("no failed units", not timeline.failed, severity="warn", node=node, evidence=list(timeline.failed))

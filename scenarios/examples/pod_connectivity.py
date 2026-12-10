@@ -9,7 +9,8 @@ the network namespace of the pod, with the tools of its node. Then check in both
 - each node reaches the pod on the other node.
 """
 
-from ktest import JSON, Test, param, scenario
+from ktest_api import JSON
+from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
 PARAMS = {"mtu": param(int, 1500, doc="the expected MTU of the pod network")}
@@ -66,14 +67,14 @@ def pod_connectivity(t: Test, mtu: int) -> None:
                 if source is destination:
                     continue
                 result = source.probe(destination).count(5).run()
-                result.expect_reachable()
-                result.expect_loss(below=20)
-                result.expect_latency(max_below_ms=50)
-                result.expect_path(out="eth0", arrives_on="eth0")
-                source.probe(destination).run().expect_mtu(mtu)
+                t.check(result.expect_reachable())
+                t.check(result.expect_loss(below=20))
+                t.check(result.expect_latency(max_below_ms=50))
+                t.check(result.expect_path(out="eth0", arrives_on="eth0"))
+                t.check(source.probe(destination).run().expect_mtu(mtu))
 
     with t.step("each node reaches the pods on the other nodes"):
         for node in nodes:
             for pod in pods:
                 if pod.node != node.name:
-                    node.probe(pod).run().expect_reachable()
+                    t.check(node.probe(pod).run().expect_reachable())

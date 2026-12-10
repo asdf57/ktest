@@ -6,12 +6,14 @@ removed at the end. The other nodes are only pinged (and watched with tcpdump), 
     python3 demos/network_check.py
 """
 
+import secrets
+
 from lab import NODE, config
 
-from ktest import Json, KtestClient
+from ktest_api import Json, connect
 
-with KtestClient(config()) as api:
-    namespace = "ktest-demo-" + api.run_id[-4:]
+with connect(config()) as api:
+    namespace = "ktest-demo-" + secrets.token_hex(2)
     api.k8s.namespace(namespace)
     api.k8s.apply({
         "apiVersion": "v1",
@@ -59,4 +61,3 @@ with KtestClient(config()) as api:
         if remote.has_file("/sys/class/net/flannel.1"):
             fits = pod.probe(remote.at("flannel.1")).run().expect_mtu(eth0.mtu)
             print(f"  path MTU {eth0.mtu} over VXLAN to {remote.name}: {'ok' if fits else 'FAILED'}")
-    print(f"  details: {api.run_dir}")

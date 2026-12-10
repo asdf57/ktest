@@ -16,9 +16,9 @@ import sys
 
 from lab import NODE, config, reboot_method
 
-from ktest import KtestClient
+from ktest_api import connect
 
-with KtestClient(config(), yes="--yes" in sys.argv) as api:
+with connect(config(), yes="--yes" in sys.argv) as api:
     node = api.node(NODE)
     print(f"{node.name}: boot ID before the reboot: {node.boot_id()}")
 

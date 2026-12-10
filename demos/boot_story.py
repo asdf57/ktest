@@ -5,9 +5,9 @@ and the same for the boot before, side by side. Read-only.
     python3 demos/boot_story.py
 """
 
-from lab import NODE, config
+from lab import NODE, config, report
 
-from ktest import Journal, KtestClient
+from ktest_api import Journal, connect
 
 # kubelet logs "E1207 10:01:02.123456  1234 kuberuntime_manager.go:123] ..." - group by the Go file.
 SOURCE = r"\s(\w+\.go):\d+\]"
@@ -18,7 +18,7 @@ def errors(journal: Journal) -> str:
     return f"{journal.matched} errors" + (": " + ", ".join(f"{f} x{n}" for f, n in top) if top else "")
 
 
-with KtestClient(config()) as api:
+with connect(config()) as api:
     node = api.node(NODE)
     tl = node.boot_timeline(units=["containerd.service", "kubelet.service"],
                             processes=["kubelet", "containerd-shim", "flanneld"])
@@ -45,6 +45,6 @@ with KtestClient(config()) as api:
         for e in kernel.entries:
             print(f"      {e.t:8.1f}s  {e.message[:100]}")
 
-    api.check("kubelet active this boot", (u := tl.units.get("kubelet.service")) is not None
-              and u.active_state == "active",
-              node=node)
+    report("kubelet active this boot", (u := tl.units.get("kubelet.service")) is not None
+           and u.active_state == "active",
+           node=node)

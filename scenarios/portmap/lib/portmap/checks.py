@@ -3,7 +3,8 @@
 import datetime
 import json
 
-from ktest import Node, Observation, Test
+from ktest_api import Node
+from ktest import Observation, Test
 
 from .testbed import Testbed
 

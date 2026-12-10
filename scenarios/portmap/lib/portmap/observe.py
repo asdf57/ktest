@@ -4,7 +4,8 @@ import datetime
 import time
 from collections.abc import Callable
 
-from ktest import Node, Observation, Test
+from ktest_api import Node
+from ktest import Observation, Test
 
 from .checks import check_errors, check_pileup
 from .testbed import Testbed
