@@ -38,8 +38,11 @@ To install ktest in a container without uv, use this command. uv downloads its o
 ktest, so an older system Python is satisfactory.
 
 ```sh
-pip install --break-system-packages uv && uv tool install git+https://github.com/asdf57/ktest
+pip install --break-system-packages uv
+uv tool install --with-executables-from ktest-api git+https://github.com/asdf57/ktest
 ```
+
+The install also gives the `ktest-api` command (`ktest-api recover`, `ktest-api serve`).
 
 The installed package contains `cmd/` and `scenarios/`, so the commands and the
 tests work in any directory. `ktest ls` lists the tests. If a path to
