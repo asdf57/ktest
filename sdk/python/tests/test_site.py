@@ -30,7 +30,8 @@ class SiteFileTest(unittest.TestCase):
 
     def test_mistakes_are_rejected(self) -> None:
         for text, message in (("kubeconfig: k\nconfirm_reboot: maybe\n", "true or false"),
-                              ("kubeconfig: k\nresults: {path: x}\n", "path"), ("kubeconfig: k\nbogus: 1\n", "bogus")):
+                              ("kubeconfig: k\nresults: {path: x}\n", "path"), ("kubeconfig: k\nbogus: 1\n", "bogus"),
+                              ("kubeconfig: k\nkubeconfig: j\n", "given twice")):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
                 self.load(text)
 

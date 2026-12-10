@@ -5,11 +5,41 @@ also writes the site file of `ktest init`."""
 import json
 import os
 from dataclasses import dataclass, field
+from typing import Any
 
 import yaml
-from ktest_api.engine.site import Site, SiteError, fill, inventory_nodes, parse, read, resolve_path
+from ktest_api.engine.site import Site, SiteError, fill, inventory_nodes, parse, resolve_path
 
 KEYS = ("confirm_reboot", "results", "health")
+
+
+class _Loader(yaml.SafeLoader):
+    """safe_load, but a key given twice is an error and timestamps stay strings."""
+
+
+def _mapping(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+    loader.flatten_mapping(node)
+    out: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in out:
+            raise SiteError(f"line {key_node.start_mark.line + 1}: {key} is given twice")
+        out[key] = loader.construct_object(value_node, deep=deep)
+    return out
+
+
+_Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+_Loader.add_constructor("tag:yaml.org,2002:timestamp", lambda loader, node: loader.construct_scalar(node))
+
+
+def read(path: str) -> dict[str, Any]:
+    """The mapping in a YAML file. A key that is given twice is an error."""
+    with open(path, encoding="utf-8") as f:
+        data = yaml.load(f, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+    data = data if data is not None else {}
+    if not isinstance(data, dict):
+        raise SiteError("the file must be a mapping")
+    return data
 
 
 @dataclass
