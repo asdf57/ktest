@@ -54,7 +54,7 @@ scenario.py ──calls──► ktest (uv run ktest)        ktest-api
   `shipped()` gives the directory in the checkout or in the installed package. A scenario path
   that is not in the current directory is a path in `shipped("scenarios")`.
 - **Dependency:** `pyproject.toml` names ktest-api with a git URL (the branch `main`), not a PyPI
-  name. `uv.lock` pins a commit. `uv lock --upgrade-package ktest-api` takes the newest `main`.
+  name. `uv.lock` pins a commit. `uv lock --upgrade-package ktest-api --refresh-package ktest-api` takes the newest `main`.
 - **ktest-agent** (`agent/`, Go): one static binary. The engine copies it to a node over SSH. It
   runs the samplers that need intervals of less than one second (section 6).
 

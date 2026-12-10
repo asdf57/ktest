@@ -625,7 +625,7 @@ make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
 
 ktest gets ktest-api from its git branch `main`. `uv.lock` pins a commit. To
-use the newest `main`, run `uv lock --upgrade-package ktest-api`. To change
+use the newest `main`, run `uv lock --upgrade-package ktest-api --refresh-package ktest-api`. To change
 ktest-api and ktest together, use a checkout of ktest-api:
 `uv add --editable ../ktest-api`. Do not commit that change.
 
