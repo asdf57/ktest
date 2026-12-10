@@ -18,6 +18,7 @@ class FakeEngine:
         self.ctx = background()
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.answers: dict[str, Handler] = {}
+        self.platform = self  # the platform calls go to the same fake
 
     def __getattr__(self, method: str) -> Handler:
 

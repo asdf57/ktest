@@ -133,7 +133,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
         shutil.rmtree(state, ignore_errors=True)
         raise
     if not cfg.get("site"):
-        r.cwd = os.getcwd()  # api.shell runs where Python runs
+        r.platform.cwd = os.getcwd()  # api.shell runs where Python runs
     for line in warnings.getvalue().splitlines():
         r.log.line(line)
     r.write_info()
@@ -151,7 +151,7 @@ def _start(cfg: KtestConfig) -> tuple[Json, Callable[[], str]]:
             left = int(verdicts.get("undo_left", 0))
             return str(verdicts["status"])
         finally:
-            r.ssh.close_masters(r.nodes)
+            r.platform.close()
             r.close()
             if left:
                 # The pending undo entries stay for `ktest recover`.

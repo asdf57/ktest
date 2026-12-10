@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
 if TYPE_CHECKING:
     from .engine.core import Run
+    from .engine.platform import Platform
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -38,6 +39,12 @@ def engine() -> "Run":
     if _Current.run is None:
         raise RuntimeError("no engine: run scenarios with `ktest run`, or open a ktest.KtestClient")
     return _Current.run
+
+
+def platform() -> "Platform":
+    """The platform of the engine of this process: the nodes, the cluster and the undo journal."""
+    run = engine()
+    return run.platform
 
 
 def call(fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:

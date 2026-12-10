@@ -433,8 +433,8 @@ def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
     env = load_env(ctx, site_path, out)
     r = Run(env, "recover", out, directory=run_dir)
     try:
-        r.log.line(f"recover {run_dir}: {len(r.j.pending())} pending undo entries")
-        left = r.j.run_all(ctx, r.undo, r.log.line)
+        r.log.line(f"recover {run_dir}: {len(r.platform.j.pending())} pending undo entries")
+        left = r.platform.undo_all(ctx)
         try:
             update_verdicts(os.path.join(run_dir, "verdicts.json"), left)
         except (OSError, ValueError) as e:
