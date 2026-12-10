@@ -7,7 +7,7 @@ import sys
 import traceback
 
 from . import _scenario, health
-from ._api import Test
+from ._test import Test
 from ._engine import Cancelled, call, engine
 from ._json import Json
 

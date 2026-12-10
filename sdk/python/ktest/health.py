@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import TypeAlias
 
-from ._api import Test
+from ._test import Test
 from ._engine import call, engine
 
 Check: TypeAlias = Callable[[Test], str | None]

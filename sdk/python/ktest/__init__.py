@@ -23,22 +23,19 @@ missing key or another type raises JSONError naming the path, unless a default i
 """
 
 from ._api import (
-    Background,
     Boot,
     BootTimeline,
     CommandFailed,
     Duration,
     Handle,
+    Hooks,
     Journal,
     JournalEntry,
     Node,
     NodeGroup,
-    Observation,
     Pod,
     RebootMethod,
     Result,
-    Segment,
-    Test,
     Unit,
     WaitResult,
     WaitTimeout,
@@ -46,6 +43,8 @@ from ._api import (
     seconds,
     shell,
 )
+from ._test import Background, Test
+from .observe import Observation, Segment
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue
 from ._engine import Cancelled, GuardRefused, KtestError
 from ._scenario import MISSING, Param, Scenario, param, scenario
@@ -68,6 +67,7 @@ __all__ = [
     "Duration",
     "GuardRefused",
     "Handle",
+    "Hooks",
     "Journal",
     "JournalEntry",
     "KtestError",

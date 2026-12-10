@@ -16,9 +16,10 @@ import click
 from .._engine import KtestError
 from .._scenario import Scenario
 from ..cli import fail, site_option, yes_option
+from .._paths import sdk_path, shipped
 from .ansible import AnsibleError, Runner
 from .core import (Env, Options, ParamError, Run, describe, health, interrupted, is_terminal, load_env, paint,
-                   resolve_params, run, run_scenario, sdk_path, shipped, stamp)
+                   resolve_params, run, run_scenario, stamp)
 from .proc import Context, background
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
 from .site import InitOptions, render

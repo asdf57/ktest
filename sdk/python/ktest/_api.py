@@ -18,18 +18,18 @@ import re
 import shlex
 import threading
 import time
-import traceback
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence, Sized
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union, overload, override
 
 from ._json import JSON, Json, JSONError, JSONInput, JSONValue, get_dict, get_list, loads, plain
-from ._engine import Cancelled, KtestError, call, engine
+from ._engine import KtestError, call, engine
 from .net import Endpoint, pod_netns_command
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
+    from ._test import Test
     from .engine.site import Node as SiteNode
 
 T = TypeVar("T")
@@ -116,6 +116,12 @@ class Handle:
     def undo(self) -> None:
         for undo_id in reversed(self.undo_ids):
             call(engine().undo_run, undo_id=undo_id)
+        self.undo_ids = []
+
+    def release(self) -> None:
+        """Remove the undo from the journal and do not run it. Use it when the change is already reverted."""
+        for undo_id in self.undo_ids:
+            call(engine().undo_release, undo_id=undo_id)
         self.undo_ids = []
 
 
@@ -389,6 +395,17 @@ class Ssh(RebootMethod):
         node.run("systemd-run --quiet --on-active=2 --timer-property=AccuracySec=1s systemctl reboot", timeout=60)
 
 
+class Hooks:
+    """Code that an extension runs at platform events. Override the methods that you need, and add
+    the object to t.hooks. A hook runs in the thread of the event."""
+
+    def before_reboot(self, node: "Node") -> None:
+        """The guards of node.reboot() passed. The reboot method starts after the hooks."""
+
+    def after_reboot(self, node: "Node", boot: "Boot | None") -> None:
+        """The node is back with a new boot (boot), or the reboot method failed (None)."""
+
+
 class Node(Endpoint):
     """A site node. It is also a network endpoint (its host network namespace, see ktest.net)."""
 
@@ -436,7 +453,7 @@ class Node(Endpoint):
             cmd: str,
             sudo: bool = True,
             timeout: Duration = 60,
-            stdin: str | None = None,
+            stdin: str | bytes | None = None,
             check: bool = True,
             undo: str | None = None) -> Result:
         """Run a command on the node over SSH. check=True raises CommandFailed unless it exits 0 (check=False
@@ -471,13 +488,25 @@ class Node(Endpoint):
         Running observations continue in the new boot, from before containerd and kubelet start."""
         method = via or Ssh()
         call(engine().reboot_begin, node=self.name, timeout=seconds(timeout), via=method.name)
+        hooks = list(self._test.hooks)
+        for h in hooks:
+            h.before_reboot(self)
         try:
             method.start(self)
         except BaseException as e:
             with contextlib.suppress(KtestError):  # the engine records the failed reboot; e is the cause
                 call(engine().reboot_end, node=self.name, error=f"{type(e).__name__}: {e}")
+            for h in hooks:
+                h.after_reboot(self, None)
             raise
-        return call(engine().reboot_end, node=self.name)
+        boot = call(engine().reboot_end, node=self.name)
+        for h in hooks:
+            h.after_reboot(self, boot)
+        return boot
+
+    def pull(self, remote: str, local: str, timeout: Duration = 300) -> None:
+        """Copy the files in the node directory `remote` to the local directory `local` (tar over SSH)."""
+        call(engine().pull, node=self.name, remote=remote, local=local, timeout=seconds(timeout))
 
     def replace_file(self, path: str, content: bytes, mode: str = "0644", undo: bool = True) -> Handle:
         """Replace the file at `path` with `content`. The new file is written next to it and renamed over
@@ -1016,58 +1045,6 @@ class Ansible:
         return Handle([undo_id])
 
 
-@dataclass
-class Segment:
-    """One node's sampler data for one boot."""
-
-    seq: int
-    boot_id: str
-    from_boot: bool  # started by the one-boot sampler, before containerd/kubelet
-    started: float  # seconds since boot
-    stopped: float
-    path: str  # raw series, relative to the run dir
-    summaries: dict[str, Json]
-    errors: dict[str, str]
-
-
-class Observation:
-    """Samplers running on nodes; see Test.observe."""
-
-    def __init__(self, obs_id: int, samplers: list[str]) -> None:
-        self.id = obs_id
-        self.samplers = samplers
-        self.segments: dict[str, list[Segment]] = {}
-        self.stopped = False
-
-    def stop(self) -> None:
-        if self.stopped:
-            return
-        self.stopped = True
-        nodes = Json(call(engine().observe_stop, observation_id=self.id))
-        for node in nodes:
-            self.segments[node] = [
-                Segment(
-                    seq=s.int("seq"),
-                    boot_id=s.str("boot_id", default=""),
-                    from_boot=s.bool("from_boot", default=False),
-                    started=s.float("started", default=0.0),
-                    stopped=s.float("stopped", default=0.0),
-                    path=s.str("path", default=""),
-                    summaries={k: s.obj("summaries", k)
-                               for k in s.obj("summaries")},
-                    errors={k: s.str("errors", k)
-                            for k in s.obj("errors")},
-                ) for s in nodes.objs(node)
-            ]
-
-    def summary(self, sampler: str, node: "Node | str") -> Json:
-        """A sampler's summary for the node's latest boot."""
-        segments = self.segments.get(_name(node)) or []
-        if not segments:
-            return Json()
-        return segments[-1].summaries.get(sampler) or Json()
-
-
 class Wait:
 
     def __init__(self, test: "Test") -> None:
@@ -1186,156 +1163,3 @@ class Wait:
                 return None
             stop.wait(seconds(interval))
         return None
-
-
-class Background:
-    """A function running in a thread for the rest of the scenario (or until
-    stop()). It is called as fn(stopping), with a threading.Event set when it should stop.
-    An exception in it is recorded as a run error."""
-
-    def __init__(self, name: str, fn: Callable[[threading.Event], object]) -> None:
-        self.name = name
-        self.stopping = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(fn, ), name=name, daemon=True)
-        self._thread.start()
-
-    def _run(self, fn: Callable[[threading.Event], object]) -> None:
-        try:
-            fn(self.stopping)
-        except Cancelled:
-            pass
-        except BaseException as e:
-            text = traceback.format_exc()
-            call(engine().error, message=f"background {self.name}: {e}\n{text}")
-
-    def stop(self, timeout: Duration = 30) -> None:
-        self.stopping.set()
-        self._thread.join(seconds(timeout))
-
-
-class Test:
-    """The handle a scenario receives as `t`."""
-
-    def __init__(self, info: Json) -> None:
-        self.run_id: str = info.str("run_id")
-        self.run_label: str = info.str("run_label")  # value of the ktest.io/run label on objects this run created
-        self.run_dir: str = info.str("run_dir")
-        self.params: Json = info.obj("params")
-        self.nodes = Nodes(self)
-        self.k8s = K8s()
-        self.ansible = Ansible()
-        self.wait = Wait(self)
-        self._background: list[Background] = []
-
-    def node(self, name: str) -> Node:
-        return self.nodes.get(name)
-
-    def log(self, message: object) -> None:
-        call(engine().log_line, message=str(message))
-
-    def _event(self, name: str, node: "Node | str | None" = None, **attrs: JSONInput) -> None:
-        call(engine().event, name=name, node=_optional_name(node), attrs=_plain_map(attrs) if attrs else None)
-
-    def check(self,
-              name: str,
-              ok: "bool | WaitResult",
-              severity: Severity = "fail",
-              node: "Node | str | None" = None,
-              evidence: "Evidence | Result" = None) -> bool:
-        """Record a named assertion. severity="warn" never fails the run. `evidence` is anything JSON-like
-        that shows why; a command Result is recorded as its rc, stdout and stderr.
-        Returns ok, so it can be used in conditions."""
-        if isinstance(evidence, Result):
-            evidence = {"rc": evidence.rc, "stdout": evidence.stdout.strip(), "stderr": evidence.stderr.strip()}
-        else:
-            evidence = _as_json(evidence)
-        call(engine().check, name=name, ok=bool(ok), severity=severity, node=_optional_name(node), evidence=evidence)
-        return bool(ok)
-
-    def shell(self, cmd: str, timeout: Duration = 60, check: bool = True, env: dict[str, str] | None = None) -> Result:
-        """Run sh -c cmd on this machine (see ktest.shell)."""
-        return shell(cmd, timeout=timeout, check=check, env=env)
-
-    def metric(self, name: str, value: float, unit: str = "", node: "Node | str | None" = None) -> None:
-        """Record a number for comparing runs (metrics.json, timeline)."""
-        call(engine().metric, name=name, value=float(value), unit=unit or None, node=_optional_name(node))
-
-    def artifact(self, name: str, content: "Evidence") -> str:
-        """Save text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run dir."""
-        data = _as_json(content)
-        text = data if isinstance(data, str) else json.dumps(data, indent=2)
-        return call(engine().write_artifact, name=name, content=text)
-
-    def after_new_boot(self,
-                       name: str,
-                       node: "Node | str",
-                       action: Callable[[], object],
-                       delay: Duration = 0) -> Background:
-        """Run action() in the background `delay` seconds after the API reports a new boot of the node.
-        Call it before the reboot. The task stops without the action if the scenario ends first."""
-        old_boot = self.k8s.boot_id(node)
-
-        def run(stopping: threading.Event) -> None:
-            if self.wait.new_boot(node, old_boot, interval=1, stopping=stopping) and not stopping.wait(seconds(delay)):
-                action()
-
-        return self.background(name, run)
-
-    def progress(self, items: Iterable[T], what: str) -> Iterator[T]:
-        """Give the items of `items` one by one. Each PROGRESS_EVERY seconds, log how many items are
-        done: "in progress: add the Services (61s): 2 of 25". Use it for a long loop:
-        for batch in t.progress(batches, what="add the Services")."""
-        total = len(items) if isinstance(items, Sized) else None
-        started = reported = time.monotonic()
-        for done, item in enumerate(items):
-            if time.monotonic() - reported >= PROGRESS_EVERY:
-                reported = time.monotonic()
-                count = f"{done} of {total}" if total is not None else f"{done} done"
-                self.log(f"in progress: {what} ({reported - started:.0f}s): {count}")
-            yield item
-
-    def background(self, name: str, fn: Callable[[threading.Event], object]) -> Background:
-        """Run fn(stopping) in a thread named `name`; `stopping` is set when the scenario ends (or on
-        .stop()). Pass arguments with a lambda: t.background("churn", lambda stopping: churn(t, ..., stopping))."""
-        bg = Background(name, fn)
-        self._background.append(bg)
-        return bg
-
-    def stop_background(self) -> None:
-        for bg in self._background:
-            bg.stop()
-
-    @contextlib.contextmanager
-    def observe(
-        self,
-        nodes: "Node | str | list[Node] | list[str]",
-        *samplers: str,
-        max_duration: Duration = "6h",
-    ) -> Generator[Observation]:
-        """Run node samplers (xtables_lock, cni_exec, procs, pressure, kube_proxy) for
-        the block. A reboot of an observed node continues the observation in the
-        new boot from before containerd/kubelet start; each boot is a segment."""
-        if isinstance(nodes, list):
-            names = [_name(n) for n in nodes]
-        else:
-            names = [_name(nodes)]
-        obs_id = call(engine().observe_start, nodes=names, samplers=list(samplers), max_duration=seconds(max_duration))
-        obs = Observation(obs_id, list(samplers))
-        try:
-            yield obs
-        finally:
-            obs.stop()
-
-    @contextlib.contextmanager
-    def step(self, name: str, node: "Node | str | None" = None) -> Generator[None]:
-        """Name a phase of the scenario in the log and timeline."""
-        self.log(f"[{name}]")
-        self._event("step.begin", node=node, step=name)
-        start = time.monotonic()
-        try:
-            yield
-        finally:
-            took = time.monotonic() - start
-            if took >= STEP_DURATION_FROM:
-                self.log(f"[{name}] took {took:.0f}s")
-            self._event("step.end", node=node, step=name, seconds=round(took, 3))

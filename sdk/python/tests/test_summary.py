@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from ktest.engine.summary import summarize
+from ktest.observe.summary import summarize
 
 
 def lines(*records: dict[str, object]) -> bytes:

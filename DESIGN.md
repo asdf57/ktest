@@ -128,11 +128,13 @@ samplers on the node during the block:
 | `pressure` | PSI cpu/memory/io and load, each second |
 | `kube_proxy` | kube-proxy metrics (`:10249`), each 5 s |
 
-The engine copies the agent to a tmpfs at `/run/ktest`. Samplers run as transient systemd units
+Observation is an extension in `ktest/observe/`, not a part of the engine. It uses only public
+calls: `node.run` (with undo), `node.pull`, `Handle.release` and the reboot hooks (`Hooks` in
+`t.hooks`). It copies the agent to a tmpfs at `/run/ktest`. Samplers run as transient systemd units
 with `RuntimeMaxSec`. All commands to a node share one OpenSSH master connection.
 
-During a reboot by ktest, the observation continues. The engine gets the data of the current
-boot. A unit for one boot samples the new boot from its start. This unit starts before containerd
+During a reboot by ktest, the observation continues. Before the reboot, the `before_reboot` hook
+gets the data of the current boot. A unit for one boot samples the new boot from its start. This unit starts before containerd
 and kubelet, and the undo removes it. Each boot is a segment. Times are seconds since boot, as in
 the journal.
 

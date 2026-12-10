@@ -5,7 +5,6 @@ verdicts."""
 import contextlib
 import copy
 import datetime
-import hashlib
 import importlib.metadata
 import io
 import json
@@ -14,7 +13,6 @@ import re
 import secrets
 import shutil
 import signal
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -37,34 +35,15 @@ from .kube import Client as KubeClient
 from .kube import KubeError, ListOptions, Ref, count_states, decode, format_counts
 from .proc import Context, background, run_command
 from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
+from .._paths import sdk_path
 from .site import Node, Site, load, resolve
 from .ssh import Client as SSHClient
 from .ssh import quote
-from .summary import summarize
 
 UNDO_DELETE_WAIT = 1800.0  # seconds: an undo waits this long until a deleted object is gone
-SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "procs", "xtables_lock"]
-ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 # Set when a run was stopped by a signal, so a sweep stops instead of going on.
 interrupted = threading.Event()
-
-
-def ktest_home() -> str:
-    """The ktest checkout this engine is in (empty if it was installed some other way)."""
-    here = os.path.dirname(os.path.dirname(sdk_path()))
-    return here if os.path.exists(os.path.join(here, "pyproject.toml")) else ""
-
-
-def bundle_path() -> str:
-    """The files that the wheel adds to an installed package: cmd/, scenarios/ and the agents."""
-    return os.path.join(sdk_path(), "ktest", "_bundle")
-
-
-def shipped(name: str) -> str:
-    """A directory of ktest (cmd, scenarios): in the checkout, or the copy in an installed package."""
-    home = ktest_home()
-    return os.path.join(home or bundle_path(), name)
 
 
 def version() -> str:
@@ -150,11 +129,6 @@ def resolve_params(scenario: Scenario, sets: list[str]) -> dict[str, Any]:
 
 
 # --- paths ------------------------------------------------------------------------------------
-
-
-def sdk_path() -> str:
-    """The directory the ktest package is in (sdk/python in a checkout): scenarios import it from there."""
-    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def describe(path: str) -> Scenario:
@@ -257,25 +231,6 @@ class Collector:
 
 
 @dataclass
-class Segment:
-    seq: int
-    unit: str
-    dir: str  # on the node
-    undo_id: int
-    boot: bool = False  # started by the armed boot unit
-
-
-@dataclass
-class Observation:
-    id: int
-    nodes: list[str]
-    samplers: list[str]
-    max_age: float
-    active: dict[str, Segment] = field(default_factory=dict)
-    results: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-
-
-@dataclass
 class PendingReboot:
     """A reboot between its start and the new boot ID."""
     via: str
@@ -283,7 +238,6 @@ class PendingReboot:
     requested: float  # wall clock
     deadline: float  # monotonic
     timeout: float
-    paused: list[Observation]
 
 
 @dataclass
@@ -345,8 +299,6 @@ class Run:
         self.ctx = background()  # the context of the SDK calls (connect)
         self.confirmed: dict[str, bool] = {}
         self.collectors: list[Collector] = []
-        self.observations: list[Observation] = []
-        self.agent_undo: dict[str, bool] = {}
         self.collected = False
         self.cwd = os.path.dirname(self.site.path)  # where local commands (t.shell) run
         self._inventory_once = threading.Lock()
@@ -383,10 +335,8 @@ class Run:
         return timestamp(fraction=False)
 
     def end(self, ctx: Context, started: str, collect: bool) -> dict[str, Any]:
-        """Stop the observations, run the collectors (if collect) and the undo journal, and write
-        and print the verdicts."""
+        """Run the collectors (if collect) and the undo journal, and write and print the verdicts."""
         self.r.event("engine", "scenario.end", "", None)
-        self.stop_all_observations(ctx)
         with self._lock:
             collected = self.collected
         if collect and not collected:
@@ -585,7 +535,7 @@ class Run:
              cmd: str,
              sudo: bool = True,
              timeout: float = 60,
-             stdin: str | None = None,
+             stdin: str | bytes | None = None,
              undo_cmd: str | None = None) -> Result:
         """Run cmd on the node. With undo_cmd, the undo is in the journal before cmd runs."""
         n = self.node(node)
@@ -631,8 +581,8 @@ class Run:
             self.disrupted[n.name] = True
 
     def reboot_begin(self, node: str, via: str, timeout: float) -> None:
-        """Step 1 of node.reboot(): check the guards, read the boot ID, prepare the observations.
-        Step 2, the start of the reboot, is the reboot method in the test."""
+        """Step 1 of node.reboot(): check the guards and read the boot ID. Step 2, the start of the
+        reboot, is the reboot method in the test."""
         n = self.node(node)
         seconds_left = timeout
         self.confirm(n.name)
@@ -641,25 +591,22 @@ class Run:
             old = self.ssh.boot_id(self.ctx.with_timeout(30), n)
         except Exception as e:
             raise KtestError(f"reading boot ID before the reboot: {e}") from None
-        pending = PendingReboot(via, old, time.time(), time.monotonic() + seconds_left, seconds_left, [])
+        pending = PendingReboot(via, old, time.time(), time.monotonic() + seconds_left, seconds_left)
         self.log.line(f"rebooting {n.name} via {via} (boot_id {old})")
         self.r.event("engine", "reboot.requested", n.name, {"backend": via, "boot_id": old})
-        pending.paused = self.before_reboot(self.ctx, n)
         with self._lock:
             self.pending_reboots[n.name] = pending
 
     def reboot_end(self, node: str, error: str = "") -> Boot:
-        """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not
-        start: observations continue in this boot."""
+        """Step 3: wait for a new boot ID. If the reboot method failed (error), the reboot did not start."""
         ctx = self.ctx
         n = self.node(node)
         with self._lock:
             pending = self.pending_reboots.pop(n.name, None)
         if pending is None:
             raise KtestError(f"no reboot of {n.name} was started")
-        if error:  # the reboot did not start: observations continue in this boot
+        if error:
             self.r.event("engine", "reboot.failed", n.name, {"backend": pending.via, "error": truncate(error, 300)})
-            self.after_reboot(ctx, n, pending.paused)
             raise KtestError(f"reboot of {n.name} via {pending.via}: {error}")
         return self.await_reboot(ctx, n, pending)
 
@@ -692,7 +639,6 @@ class Run:
                 self.r.event("engine", "node.booted", n.name, {"boot_id": bid})
                 self.log.line(f"{n.name} is back with boot_id {bid},"
                               f" {time.time() - pending.requested:.0f}s after the reboot was requested")
-                self.after_reboot(ctx, n, pending.paused)
                 return Boot(n.name, pending.old, bid, issued, down, up)
 
     # --- cluster ---
@@ -906,255 +852,14 @@ class Run:
         """The number of failed checks and of errors."""
         return self.r.counts()
 
-    # --- observations ---
+    def undo_release(self, undo_id: int) -> None:
+        """Remove an undo entry and do not run it."""
+        self.j.release(undo_id)
 
-    def observe_start(self, nodes: list[str], samplers: list[str], max_duration: float) -> int:
-        """Start the samplers on the nodes. Return the observation ID."""
-        ctx = self.ctx
-        samplers = list(samplers or [])
-        nodes = list(nodes or [])
-        for s in samplers:
-            if s not in SAMPLERS:
-                raise KtestError(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
-        if not samplers or not nodes:
-            raise KtestError("observe needs nodes and samplers")
-        max_age = max_duration
-        with self._lock:
-            obs = Observation(len(self.observations) + 1, nodes, samplers, max_age)
-            self.observations.append(obs)
-        for name in nodes:
-            n = self.node(name)
-            try:
-                self.start_segment(ctx, obs, n)
-            except Exception as e:
-                raise KtestError(f"observe on {name}: {e}") from None
-        self.r.event("engine", "observe.start", "", {"id": obs.id, "samplers": samplers, "nodes": nodes})
-        return obs.id
-
-    def observe_stop(self, observation_id: int) -> dict[str, Any]:
-        """Stop an observation. Return the segments of each node."""
-        ctx = self.ctx
-        with self._lock:
-            obs = self.observations[observation_id - 1] if 1 <= observation_id <= len(self.observations) else None
-        if obs is None:
-            raise KtestError(f"no observation {observation_id}")
-        self.stop_observation(ctx, obs)
-        self.r.event("engine", "observe.stop", "", {"id": obs.id})
-        return copy.deepcopy(obs.results)
-
-    def stop_observation(self, ctx: Context, obs: Observation) -> None:
-        for name in obs.nodes:
-            if name not in obs.active:
-                continue
-            try:
-                n = self.node(name)
-            except KtestError:
-                continue
-            self.stop_segment(ctx, obs, n)
-
-    def node_dir(self) -> str:
-        """Everything of a run on a node: /run/ktest/<run>, a tmpfs (gone after a reboot)."""
-        return "/run/ktest/" + self.id
-
-    def boot_dir(self) -> str:
-        return "/var/lib/ktest/" + self.id
-
-    def start_segment(self, ctx: Context, obs: Observation, n: Node) -> None:
-        """The samplers as a transient unit, capped by RuntimeMaxSec so a runner that dies never
-        leaves them running."""
-        path = self.ensure_agent(ctx, n)
-        seq = len(obs.results.get(n.name, [])) + 1
-        unit = f"ktest-agent-{self.id}-o{obs.id}-s{seq}"
-        directory = f"{self.node_dir()}/o{obs.id}-s{seq}"
-        undo_id = self.j.push(f"stop {unit} on {n.name}",
-                              undo.exec_(n.name, f"systemctl stop {unit} 2>/dev/null; true", True))
-        cmd = (f"systemd-run --quiet --collect --unit={unit} --property=RuntimeMaxSec={int(obs.max_age)} {path} sample "
-               f"--out={directory} --samplers={','.join(obs.samplers)}")
-        res = self.ssh.run(ctx.with_timeout(30), n, cmd, True)
-        if res.rc != 0:
-            raise KtestError(f"starting {unit}: rc={res.rc} {res.stderr.strip()}")
-        obs.active[n.name] = Segment(seq, unit, directory, undo_id)
-
-    def stop_segment(self, ctx: Context, obs: Observation, n: Node) -> None:
-        """Stop a node's samplers, pull and summarize their data."""
-        s = obs.active.pop(n.name)
-        local = os.path.join("series", n.name, f"o{obs.id}-s{s.seq}")
-        result: dict[str, Any] = {
-            "seq": s.seq,
-            "boot_id": "",
-            "from_boot": s.boot,
-            "started": 0.0,
-            "stopped": 0.0,
-            "path": local,
-            "summaries": {}
-        }
-        errors: dict[str, str] = {}
-        err: str | None = None
-        try:
-            res = self.ssh.run(ctx.with_timeout(30), n, f"systemctl stop {s.unit} 2>/dev/null; test -d {s.dir}", True)
-            if res.rc == 0:
-                _release(self.j, s.undo_id)
-                self.pull_dir(ctx, n, s.dir, os.path.join(self.dir, local))
-            else:
-                err = "no data on the node (it rebooted without the engine knowing?)"
-        except Exception as e:
-            err = str(e)
-        if err is not None:
-            errors["segment"] = err
-            self.log.line(f"observe {obs.id} on {n.name}: segment {s.seq} lost: {err}")
-        else:
-            self.summarize(result, errors, os.path.join(self.dir, local), obs.samplers)
-        if errors:
-            result["errors"] = errors
-        obs.results.setdefault(n.name, []).append(result)
-
-    def summarize(self, result: dict[str, Any], errors: dict[str, str], directory: str, samplers: list[str]) -> None:
-        meta: dict[str, Any] = {}
-        try:
-            with open(os.path.join(directory, "meta.json"), encoding="utf-8") as f:
-                meta = json.load(f) or {}
-        except (OSError, ValueError):
-            pass
-        result["boot_id"] = str(meta.get("boot_id") or "")
-        result["started"] = float(meta.get("started") or 0)
-        result["stopped"] = float(meta.get("stopped") or 0)
-        summaries: dict[str, Any] = result["summaries"]
-        for s in samplers:
-            try:
-                with open(os.path.join(directory, s + ".error"), encoding="utf-8", errors="replace") as f:
-                    errors[s] = f.read().strip()
-            except OSError:
-                pass
-            try:
-                with open(os.path.join(directory, s + ".jsonl"), "rb") as f:
-                    data = f.read()
-            except OSError:
-                continue
-            summaries[s] = summarize(s, data)
-
-    def before_reboot(self, ctx: Context, n: Node) -> list[Observation]:
-        """Stop and pull the node's running segments and arm a one-boot sampler for each."""
-        with self._lock:
-            paused = [o for o in self.observations if n.name in o.active]
-        for o in paused:
-            self.stop_segment(ctx, o, n)
-            try:
-                self.arm_boot_sampler(ctx, o, n)
-            except Exception as e:
-                self.log.line(f"observe {o.id}: arming the boot sampler on {n.name} failed ({e});"
-                              " observing resumes once SSH is back")
-        return paused
-
-    def after_reboot(self, ctx: Context, n: Node, paused: list[Observation]) -> None:
-        """Adopt the armed boot sampler of each paused observation, or start a new segment."""
-        for o in paused:
-            seq = len(o.results.get(n.name, [])) + 1
-            unit = self.boot_unit(o)
-            try:
-                res = self.ssh.run(ctx.with_timeout(30), n, "systemctl is-active " + unit, True)
-                active = res.stdout.strip() == "active"
-            except Exception:
-                active = False
-            if active:
-                o.active[n.name] = Segment(seq, unit, f"{self.node_dir()}/boot-o{o.id}", 0, True)
-                self.log.line(f"observe {o.id} on {n.name}: boot sampler running since early boot")
-                continue
-            self.log.line(f"observe {o.id} on {n.name}: boot sampler did not run; starting samplers now")
-            try:
-                self.start_segment(ctx, o, n)
-            except Exception as e:
-                self.log.line(f"observe {o.id} on {n.name}: {e}")
-
-    def boot_unit(self, o: Observation) -> str:
-        return f"ktest-boot-{self.id}-o{o.id}.service"
-
-    def arm_boot_sampler(self, ctx: Context, o: Observation, n: Node) -> None:
-        """A unit that runs the samplers from early in the next boot, before containerd and kubelet,
-        for one boot only (an arm file its first start deletes; RuntimeMaxSec; undo removes it)."""
-        self.ensure_agent(ctx, n)
-        unit = self.boot_unit(o)
-        directory = self.boot_dir()
-        unit_file = "/etc/systemd/system/" + unit
-        cleanup = (f"systemctl disable --now {unit} 2>/dev/null; rm -f {unit_file}; rm -rf {directory};"
-                   " systemctl daemon-reload; true")
-        self.j.push(f"remove boot sampler {unit} from {n.name}", undo.exec_(n.name, cleanup, True))
-        body = f"""[Unit]
-Description=ktest boot sampler for run {self.id} (one boot only)
-DefaultDependencies=no
-After=local-fs.target
-Before=containerd.service kubelet.service
-ConditionPathExists={directory}/arm
-
-[Service]
-ExecStartPre=/bin/rm -f {directory}/arm
-ExecStart={directory}/ktest-agent sample --out={self.node_dir()}/boot-o{o.id} --samplers={','.join(o.samplers)}
-RuntimeMaxSec={int(o.max_age)}
-
-[Install]
-WantedBy=sysinit.target
-"""
-        script = f"""set -e
-mkdir -p {directory}
-chmod 700 {directory}
-cp {self.node_dir()}/ktest-agent {directory}/ktest-agent
-cat > {unit_file}
-touch {directory}/arm
-systemctl daemon-reload
-systemctl enable --quiet {unit}"""
-        res = self.ssh.run(ctx.with_timeout(60), n, script, True, body)
-        if res.rc != 0:
-            raise KtestError(f"rc={res.rc} {res.stderr.strip()}")
-
-    def stop_all_observations(self, ctx: Context) -> None:
-        with self._lock:
-            observations = list(self.observations)
-        for o in observations:
-            self.stop_observation(ctx, o)
-
-    def ensure_agent(self, ctx: Context, n: Node) -> str:
-        """This run's ktest-agent on the node (copied again after every reboot); its path."""
-        path = self.node_dir() + "/ktest-agent"
-        res = self.ssh.run(ctx.with_timeout(30), n, f"uname -m; sha256sum {path} 2>/dev/null | cut -d' ' -f1", True)
-        lines = res.stdout.strip().split("\n")
-        arch = ARCHS.get(lines[0].strip())
-        if arch is None:
-            raise KtestError(f'{n.name}: unsupported architecture "{lines[0]}"')
-        binary = agent_binary(arch)
-        want = hashlib.sha256(binary).hexdigest()
-        if len(lines) > 1 and lines[1].strip() == want:
-            return path
-        with self._lock:
-            need_undo = not self.agent_undo.get(n.name)
-            self.agent_undo[n.name] = True
-        if need_undo:
-            cleanup = f"""systemctl stop 'ktest-agent-{self.id}-*' 2>/dev/null
-rm -rf {self.node_dir()}
-if mountpoint -q /run/ktest && [ -z "$(ls -A /run/ktest)" ]; then
-  umount /run/ktest
-fi
-true"""
-            self.j.push(f"remove ktest-agent from {n.name}", undo.exec_(n.name, cleanup, True))
-        # /run is often mounted noexec: the agent runs from a private tmpfs (memory only, gone after a reboot).
-        upload = f"""set -e
-if ! mountpoint -q /run/ktest; then
-  mkdir -p /run/ktest
-  mount -t tmpfs -o mode=0700,size=256m tmpfs /run/ktest
-fi
-d={self.node_dir()}
-mkdir -p "$d"
-chmod 700 "$d"
-cat > "$d/ktest-agent.tmp"
-chmod 700 "$d/ktest-agent.tmp"
-mv "$d/ktest-agent.tmp" "$d/ktest-agent\""""
-        res = self.ssh.run(ctx.with_timeout(300), n, upload, True, binary)
-        if res.rc != 0:
-            raise KtestError(f"copying ktest-agent to {n.name}: rc={res.rc} {res.stderr.strip()}")
-        self.log.line(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {n.name}")
-        return path
-
-    def pull_dir(self, ctx: Context, n: Node, remote: str, local: str) -> None:
-        """Copy a node directory here (tar over SSH) and remove it on the node."""
-        res = self.ssh.run(ctx.with_timeout(300), n, f"tar -C {quote(remote)} -cf - . && rm -rf {quote(remote)}", True)
+    def pull(self, node: str, remote: str, local: str, timeout: float) -> None:
+        """Copy the files in a node directory here (tar over SSH)."""
+        n = self.node(node)
+        res = self.ssh.run(self.ctx.with_timeout(timeout), n, f"tar -C {quote(remote)} -cf - .", True)
         if res.rc != 0:
             raise KtestError(f"reading {remote} on {n.name}: rc={res.rc} {res.stderr.strip()}")
         os.makedirs(local, exist_ok=True)
@@ -1166,63 +871,10 @@ mv "$d/ktest-agent.tmp" "$d/ktest-agent\""""
                 f = tar.extractfile(member)
                 if f is None:
                     continue
-                with open(os.path.join(local, name), "wb") as out:
+                path = os.path.join(local, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as out:
                     out.write(f.read())
-
-
-def _release(j: Journal, undo_id: int) -> None:
-    """Release a segment's undo; a boot segment has none (ID 0)."""
-    try:
-        j.release(undo_id)
-    except Exception:
-        pass
-
-
-def agent_binary(arch: str) -> bytes:
-    """ktest-agent for a node architecture. In a checkout, it is in .cache: with Go installed, ktest
-    builds it there if it is missing or older than its sources. In an installed package, it is in
-    the bundle."""
-    name = "ktest-agent-linux-" + arch
-    home = ktest_home()
-    if not home:
-        try:
-            with open(os.path.join(bundle_path(), name), "rb") as f:
-                return f.read()
-        except OSError:
-            raise KtestError(f"no {name} in the package: install a release wheel (make wheel)") from None
-    out = os.path.join(home, ".cache", name)
-    if shutil.which("go") is None or not _agent_stale(home, out):
-        try:
-            with open(out, "rb") as f:
-                return f.read()
-        except OSError:
-            raise KtestError(f"no {name} in {home}/.cache and no Go toolchain to build it") from None
-    env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
-    proc = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "./agent"],
-                          cwd=home,
-                          env=env,
-                          capture_output=True,
-                          check=False)
-    if proc.returncode != 0:
-        raise KtestError(
-            f"building {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
-    os.replace(tmp, out)  # never a half-written binary in .cache
-    with open(out, "rb") as f:
-        return f.read()
-
-
-def _agent_stale(home: str, binary: str) -> bool:
-    """The binary is missing or a Go source of the agent is newer."""
-    try:
-        built = os.path.getmtime(binary)
-    except OSError:
-        return True
-    sources = [os.path.join(home, "go.mod")]
-    for d, _, files in os.walk(os.path.join(home, "agent")):
-        sources += [os.path.join(d, f) for f in files]
-    return any(os.path.getmtime(p) > built for p in sources if os.path.exists(p))
 
 
 def _write(path: str, text: str) -> None:

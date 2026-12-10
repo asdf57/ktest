@@ -33,7 +33,7 @@ from typing import TextIO, TypedDict, Unpack
 import yaml
 
 from . import _engine
-from ._api import Test
+from ._test import Test
 from ._json import Json, JSONValue
 from .engine import core
 from .engine.proc import background
