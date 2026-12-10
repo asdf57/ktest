@@ -444,7 +444,7 @@ dev = [
 [[package]]
 name = "ktest-api"
 version = "0.1.0"
-source = { git = "https://github.com/asdf57/ktest-api?rev=main#6655bd96c9a437049a3e25b48bc29f0aa2b6cf13" }
+source = { git = "https://github.com/asdf57/ktest-api?rev=main#49faabfb619fd18eec4d099aafdadaaf756bef7e" }
 dependencies = [
     { name = "pyyaml" },
 ]

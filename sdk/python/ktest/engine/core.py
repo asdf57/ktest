@@ -237,7 +237,7 @@ class Run:
                  path: str = "",
                  params: dict[str, Any] | None = None,
                  yes: bool = False) -> None:
-        """scenario: the scenario in the file at path, or only a name (a session, ktest recover)."""
+        """scenario: the scenario in the file at path, or only a name (ktest recover)."""
         self.path = path
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()

@@ -13,17 +13,18 @@ A test is a Python file (a scenario). The engine does the work that a test must 
 guards, collectors, and results.
 
 ktest does not build clusters, run conformance tests, or run as a service. Ansible builds
-clusters, and a test can run an Ansible play.
+clusters, and a test can run an Ansible play. ktest-api, the library under ktest, has an HTTP
+server (`ktest-api serve`). ktest does not use it.
 
 ## 2. Parts
 
 ```
-this machine, one process                                          nodes
-scenario.py ──calls──► engine (uv run ktest) ──────────SSH──────────► commands, ktest-agent
-  (the SDK)            site, undo journal, guards,                     (samplers, Go)
-                       kube REST, ansible, results
-                                  │
-                                  └──REST──► kube API
+this machine, one process                                                     nodes
+scenario.py ──calls──► ktest (uv run ktest)        ktest-api
+  (Test, the SDK)      run, results, checks, ──► Engine: site, undo journal, ──SSH──► commands,
+                       health, observation        guards, kube REST, ansible          ktest-agent
+                                                        │                             (samplers, Go)
+                                                        └──REST──► kube API
 ```
 
 - **ktest-api** (a separate repository, `github.com/asdf57/ktest-api`): the platform. Its engine
@@ -52,6 +53,8 @@ scenario.py ──calls──► engine (uv run ktest) ────────�
   The wheel copies `cmd/` and `scenarios/` into `ktest/_bundle` (hatchling `force-include`).
   `shipped()` gives the directory in the checkout or in the installed package. A scenario path
   that is not in the current directory is a path in `shipped("scenarios")`.
+- **Dependency:** `pyproject.toml` names ktest-api with a git URL (the branch `main`), not a PyPI
+  name. `uv.lock` pins a commit. `uv lock --upgrade-package ktest-api` takes the newest `main`.
 - **ktest-agent** (`agent/`, Go): one static binary. The engine copies it to a node over SSH. It
   runs the samplers that need intervals of less than one second (section 6).
 
@@ -88,7 +91,10 @@ results: { dir: ./runs }
 health: [health.py]                    # health recipe files
 ```
 
-Paths are relative to the site file. An unknown key is an error. The site file configures ktest
+ktest reads the site file and removes its own keys: `confirm_reboot`, `results` (default
+`./runs`) and `health` (`ktest/engine/site.py`). It gives the other keys to
+`ktest_api.engine.site.parse()`. ktest-api does not know the ktest keys. Paths are relative to the
+site file. An unknown key is an error. The site file configures ktest
 itself. It has no settings for tests: a test gets its values from constants in its code or from
 params (`--set`). `ktest init` writes a site file
 from its flags, the API, or an Ansible inventory. `ktest doctor` checks SSH, sudo, clocks and tools
@@ -177,5 +183,9 @@ runs/<UTC time>-<scenario>-<id>/
   not in the SDK.
 - All Python code passes ty (types), pylint (lint) and yapf (format). `make test` runs all three,
   and `make fmt` formats the code. Each test has types. `make test` also runs real `ktest run`
-  commands against fake nodes (`sdk/python/tests/test_run.py`). `make kind` makes a temporary
-  cluster.
+  commands against fake nodes (`sdk/python/tests/test_run.py`). It measures the coverage
+  (coverage.py), also in these subprocesses. It fails below `fail_under` in `pyproject.toml`.
+  Raise that value when tests are added. ktest-api has the same `make test`.
+- `make kind` makes a temporary cluster. `make kind-api` starts the ktest-api server for it.
+- CI (`ci/pipeline.yml`, Concourse) runs `make test` and `make wheel` for each push to `main`. The
+  job `ktest-api-main` runs `make test` with the newest ktest-api `main` when ktest-api changes.

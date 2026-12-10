@@ -1,7 +1,7 @@
-"""Change the node, then crash halfway: ktest still puts everything back. Sets a sysctl and drops
-a file in /etc on the node, raises an exception, and then opens a second client to show both were
-restored. The undo is written to the run dir before each change runs, so a kill -9 instead of an
-exception leaves `ktest recover <run dir>` able to do the same.
+"""Change the node, then crash halfway: the session still puts everything back. The demo sets a
+sysctl and makes a file in /etc on the node, and raises an exception. Then a second session shows
+that both changes are undone. The session writes each undo to its state directory before the
+change runs. After a kill -9, `ktest-api recover <state directory>` does the same.
 
     python3 demos/crash_safe.py
 """

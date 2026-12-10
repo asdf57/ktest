@@ -509,7 +509,8 @@ The `cmd/` commands do this.
 
 ### Demos
 
-`demos/` has short examples. Each one is a complete program:
+`demos/` has short examples. Each one is a complete program that uses a ktest-api
+session, not a ktest test. `report()` in `demos/lab.py` prints a result line:
 
 | Demo | Shows |
 |---|---|
@@ -517,16 +518,18 @@ The `cmd/` commands do this.
 | `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (read-only) |
 | `journal.py` | journal entries with filters |
 | `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
-| `crash_safe.py` | a crash after a change: ktest still undoes the change |
+| `crash_safe.py` | a crash after a change: the session still undoes the change |
 | `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
 | `reboot.py` | one reboot, step by step |
 | `reboot_methods.py` | reboot methods: a custom one, and a failed one |
-| `reboot_timeline.py` | a reboot with samplers, and the recovery times |
+| `reboot_timeline.py` | a reboot and the recovery times (`scenarios/examples/observe_reboot.py` has the samplers) |
 | `extension.py` | a node extension |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with the undo |
 
 `demos/lab.py` has the settings. Set `KTEST_SITE` and `KTEST_NODE` to use a
-different cluster.
+different cluster. ktest reads the site file and gives the `Site` to the session.
+
+ktest-api has a demo of its HTTP server: `demos/server.sh` in ktest-api.
 
 ## Commands
 
@@ -616,10 +619,15 @@ change the system.
 ## Development
 
 ```sh
-make test     # ty, pylint, yapf --diff, Go agent tests, Python tests (with runs against fake nodes)
+make test     # ty, pylint, yapf --diff, Go agent tests, Python tests with coverage (with runs against fake nodes)
 make fmt      # formats the Python code with yapf
 make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
+
+ktest gets ktest-api from its git branch `main`. `uv.lock` pins a commit. To
+use the newest `main`, run `uv lock --upgrade-package ktest-api`. To change
+ktest-api and ktest together, use a checkout of ktest-api:
+`uv add --editable ../ktest-api`. Do not commit that change.
 
 ## License
 
