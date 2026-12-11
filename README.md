@@ -362,6 +362,31 @@ node.reboot(via=OsbColdBoot())     # a cold boot through the LOM
 
 `ktest_api/ext/__init__.py` and `demos/extension.py` show how to write an extension.
 
+An extension for a custom resource, or for a product that runs on the cluster, is
+one class that gets the API:
+
+```python
+class Shields:
+    def __init__(self, api: Platform) -> None:
+        self.api = api
+
+    def pods(self, namespace: str | None = None) -> list[Pod]: ...
+    def expect_all_protected(self, namespace: str | None = None) -> Expectation: ...
+
+shields = Shields(t)
+t.check(shields.expect_all_protected(namespace="a"))
+t.wait.until(lambda: shields.expect_all_protected(namespace="a"))
+```
+
+- Each method gets the objects that it needs. The scope (the namespace, a
+  selector) is a keyword of each call, not of the constructor.
+- A check method (`expect_*`) returns an `Expectation`. The other methods return
+  the usual objects: `Json`, `Pod`, `Node`.
+- The kind, its fields and its labels are only in the class. Do not add them to
+  the core `k8s` API.
+
+`demos/crd_extension.py` makes a small CRD and shows a full extension.
+
 ### Ansible plays
 
 ```python
@@ -527,6 +552,7 @@ session, not a ktest test. `report()` in `demos/lab.py` prints a result line:
 | `reboot_methods.py` | reboot methods: a custom one, and a failed one |
 | `reboot_timeline.py` | a reboot and the recovery times (`scenarios/examples/observe_reboot.py` has the samplers) |
 | `extension.py` | a node extension |
+| `crd_extension.py` | an extension for a custom resource: a check, its pods, a wait |
 | `k8s_objects.py` | a namespace, labels, annotations and scale, with the undo |
 
 `demos/lab.py` has the settings. Set `KTEST_SITE` and `KTEST_NODE` to use a
