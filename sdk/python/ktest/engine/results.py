@@ -100,7 +100,7 @@ class Results:
             self.metrics.append(m)
         self.event("metric", name, node, {"value": value, "unit": unit})
 
-    def check(self, name: str, ok: bool, severity: str, node: str, evidence: Any) -> str:
+    def check(self, name: str, ok: bool, severity: str, node: str, evidence: Any, compared: Any = None) -> str:
         verdict = "pass"
         if not ok:
             verdict = "warn" if severity == "warn" else "fail"
@@ -109,6 +109,8 @@ class Results:
             c["node"] = node
         if evidence is not None:
             c["evidence"] = evidence
+        if compared:
+            c["compared"] = compared
         with self._lock:
             self.checks.append(c)
         self.event("check", name, node, {"verdict": verdict})

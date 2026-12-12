@@ -124,6 +124,24 @@ def describe(path: str) -> Scenario:
 
 # --- logging -----------------------------------------------------------------------------------
 
+DETAIL = " " * 11  # the indent of the detail lines below a log line: past the time, and two more
+MAX_EVIDENCE = 300  # characters of the evidence in the log; verdicts.json has all of it
+
+
+def explain_lines(compared: dict[str, Any] | None, evidence: Any) -> list[str]:
+    """The detail lines of a check that does not pass: the expression, the values of its names, and
+    the evidence as JSON."""
+    lines: list[str] = []
+    if compared:
+        lines.append(str(compared["expression"]))
+        values = {str(k): str(v) for k, v in compared["values"].items()}
+        width = max((len(k) for k in values), default=0)
+        lines += [f"{k:<{width}} = {v}" for k, v in values.items()]
+    if evidence is not None:
+        text = json.dumps(evidence, default=str)
+        lines.append("evidence: " + (text if len(text) <= MAX_EVIDENCE else text[:MAX_EVIDENCE - 3] + "..."))
+    return lines
+
 
 class Logger:
     """Timestamped lines to the terminal and log.txt."""
@@ -462,12 +480,22 @@ class Run:
             self.log.write(f"\n[{(attrs or {}).get('step', '')}]\n")
         self.r.event("scenario", name, (node or ""), attrs)
 
-    def check(self, name: str, ok: bool, severity: str = "fail", node: str | None = None, evidence: Any = None) -> None:
+    def check(self,
+              name: str,
+              ok: bool,
+              severity: str = "fail",
+              node: str | None = None,
+              evidence: Any = None,
+              compared: dict[str, Any] | None = None) -> None:
+        """Record a check. For a check that does not pass, the log also shows `compared` (the
+        expression and the values of its names) and the evidence."""
         severity = severity or "fail"
         if severity not in ("fail", "warn"):
             raise KtestError("severity must be fail or warn")
-        verdict = self.r.check(name, ok, severity, (node or ""), evidence)
+        verdict = self.r.check(name, ok, severity, (node or ""), evidence, compared)
         self.log.line(f"check {verdict}: {name}")
+        if verdict != "pass":
+            self.log.write("".join(f"{DETAIL}{line}\n" for line in explain_lines(compared, evidence)))
 
     def write_artifact(self, name: str, content: str) -> str:
         if not is_local(name):

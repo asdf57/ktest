@@ -4,6 +4,7 @@ and the test functions: checks, metrics, artifacts, steps, background tasks and 
 import contextlib
 import dataclasses
 import json
+import sys
 import threading
 import time
 import traceback
@@ -17,6 +18,7 @@ from ktest_api._current import call
 from ktest_api._json import loads, plain
 
 from . import _run
+from ._explain import explain
 from .observe import Observation, Observer
 
 if TYPE_CHECKING:
@@ -98,7 +100,10 @@ class Test(Platform):
         """Record a named assertion. severity="warn" never fails the run. `evidence` is anything JSON-like
         that shows why; a command Result is recorded as its rc, stdout and stderr, and a WaitResult
         gives its time and state. An Expectation (probe.expect_reachable()...) gives its name, ok,
-        node and evidence: t.check(probe.expect_reachable()). Returns ok, so it can be used in conditions."""
+        node and evidence: t.check(probe.expect_reachable()). Returns ok, so it can be used in conditions.
+
+        If the check fails, the log shows the expression of ok and the value of each name in it
+        (t.check("x", a == b) shows a and b), and the evidence."""
         if isinstance(name, Expectation):
             name, ok, node, evidence = name.name, name.ok, name.node, name.evidence
         if ok is None:
@@ -107,7 +112,16 @@ class Test(Platform):
             evidence = {"rc": evidence.rc, "stdout": evidence.stdout.strip(), "stderr": evidence.stderr.strip()}
         elif evidence is None and isinstance(ok, WaitResult):
             evidence = {"elapsed": round(ok.elapsed, 1), "state": ok.state}
-        call(_run.run().check, name=name, ok=bool(ok), severity=severity, node=_name(node), evidence=_as_json(evidence))
+        compared = None
+        if not ok and (found := explain(sys._getframe(1))):  # pylint: disable=protected-access
+            compared = {"expression": found[0], "values": found[1]}
+        call(_run.run().check,
+             name=name,
+             ok=bool(ok),
+             severity=severity,
+             node=_name(node),
+             evidence=_as_json(evidence),
+             compared=compared)
         return bool(ok)
 
     def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:

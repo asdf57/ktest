@@ -327,7 +327,27 @@ t.metric("all_pods_running_after_reboot", seconds, unit="s", node=node)
 ```
 
 Write each check name as the expected result, for example "node Ready after
-the restart". ktest shows `evidence` next to a failed check.
+the restart".
+
+When a check fails or warns, the log shows why: the expression of `ok`, the
+value of each name in it, and the evidence. Write the comparison in the
+`t.check` call, as in pytest:
+
+```python
+t.check("the binary shows the correct version", version == WANTED, evidence=res)
+```
+
+```
+18:02:00 check fail: the binary shows the correct version
+           version == WANTED
+           version = 'CNI Plugin flannel version v1.9.1 (linux/amd64) commit b380f201'
+           WANTED  = 'v1.9.2'
+           evidence: {"rc": 0, "stdout": "", "stderr": "CNI Plugin flannel version v1.9.1 ..."}
+```
+
+ktest reads variables, attributes (`res.rc`) and subscripts with a constant
+(`counts["ready"]`). It does not call a function again: for `len(pods) == 3`,
+it shows `pods`. `verdicts.json` has the values in `compared` and the full evidence.
 
 ### Evidence
 

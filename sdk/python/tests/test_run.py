@@ -51,6 +51,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 1, run.output)
         self.assertEqual(run.checks(), {"one is two": "fail", "fine": "pass"})
 
+    def test_a_failed_check_shows_the_values_and_the_evidence(self) -> None:
+        run = self.cluster.run(body('version = "v1"', 't.check("the version", version == "v2", evidence={"rc": 0})'))
+        self.assertEqual(run.code, 1, run.output)
+        for line in ('version == \'v2\'', "version = 'v1'", 'evidence: {"rc": 0}'):
+            self.assertIn(line, run.output)
+        compared = run.verdicts().objs("checks")[0].obj("compared")
+        self.assertEqual(compared, {"expression": "version == 'v2'", "values": {"version": "'v1'"}})
+
     def test_an_undo_that_fails_leaves_cleanup_incomplete(self) -> None:
         run = self.cluster.run(body('t.node("a").run("true", undo="exit 1")'))
         self.assertEqual(run.code, 3, run.output)
