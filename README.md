@@ -195,7 +195,7 @@ load = node.run("cat /proc/loadavg").stdout
 node.run("systemctl restart kubelet")   # raises CommandFailed if the exit code is not 0
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
 node.run("touch /run/marker", undo="rm -f /run/marker")   # the undo runs when the test ends
-t.shell("./tools/flip-switch-port.sh 12")                 # runs on this machine, not on a node
+t.shell("./tools/flip-switch-port.sh 12")                 # on this machine; the output is in the result
 ```
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
