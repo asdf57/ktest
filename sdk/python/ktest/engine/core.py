@@ -390,6 +390,7 @@ class Run:
 
     def collect(self, ctx: Context) -> None:
         """The registered and default collectors; failures are logged, never fatal."""
+        self.log.write("\n")
         self.log.line("collecting")
         directory = os.path.join(self.dir, "collect")
         cluster = os.path.join(directory, "cluster")
@@ -458,6 +459,8 @@ class Run:
         self.log.line(message)
 
     def event(self, name: str, node: str | None = None, attrs: dict[str, Any] | None = None) -> None:
+        if name == "step.begin":
+            self.log.write("\n")  # an empty line before each step
         self.r.event("scenario", name, (node or ""), attrs)
 
     def check(self, name: str, ok: bool, severity: str = "fail", node: str | None = None, evidence: Any = None) -> None:
