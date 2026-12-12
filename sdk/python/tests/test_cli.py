@@ -48,6 +48,14 @@ class CommandsTest(unittest.TestCase):
             self.assertIsInstance(found, list)
             self.assertTrue(all(item["path"].endswith(".py") and item["params"] is not None for item in found))
 
+    def test_ls_gives_each_directory_and_indents_its_files(self) -> None:
+        res = CliRunner().invoke(main, ["ls"])
+        self.assertEqual(res.exit_code, 0, res.output)
+        lines = res.output.splitlines()
+        self.assertEqual(lines[0], "scenarios/cluster/")
+        self.assertTrue(lines[1].startswith("  cordon.py "), lines[1])
+        self.assertIn("scenarios/portmap/", lines)
+
     def test_colors_do_not_change_the_text(self) -> None:
         text = "10:00:00 [a step]\n10:00:00 check fail: x\n\n  ok   y [node]\nfailed  (runs/z)\n"
         self.assertNotEqual(paint(text), text)

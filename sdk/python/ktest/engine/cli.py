@@ -174,21 +174,26 @@ def scenario_path(path: str) -> str:
 @click.argument("path", default="")
 def ls_cmd(path: str) -> None:
     """List the scenarios of ktest (or the scenarios in PATH), each with the first line of its
-    docstring. `ktest run` accepts each name that this command shows."""
+    docstring. Each directory has its own line, and its files are indented below it. `ktest run`
+    accepts the directory and the file name joined."""
 
     def show(_: Context) -> int:
         root = shipped("scenarios")
         files = scenario_files((scenario_path(path) if path else root, ))
-        rows = []
+        rows: list[tuple[str, str]] = []
         for f in files:
             inside = os.path.commonpath([os.path.abspath(f), root]) == root
             name = os.path.join("scenarios", os.path.relpath(f, root)) if inside else f
             with open(f, encoding="utf-8") as text:
                 doc = ast.get_docstring(ast.parse(text.read(), f)) or ""
             rows.append((name, doc.partition("\n")[0]))
-        width = max(len(name) for name, _ in rows)
+        width = max(len(os.path.basename(name)) for name, _ in rows) + 2
+        directory = None
         for name, doc in rows:
-            click.echo(f"{name:<{width}}  {doc}".rstrip())
+            if os.path.dirname(name) != directory:
+                directory = os.path.dirname(name)
+                click.echo(f"{directory or '.'}/")
+            click.echo(f"  {os.path.basename(name):<{width}}{doc}".rstrip())
         return 0
 
     _finish(show)
