@@ -177,16 +177,13 @@ def smoke(t: Test) -> None: ...
 - The health recipes check and fix the system before and after a group, never
   during it.
 
-`ktest plan` shows the schedule and runs nothing:
+`ktest plan` shows the schedule and runs nothing. Each line is one step, in
+order. A test alone on a line runs alone. The tests in `[...]` run together:
 
 ```sh
 $ uv run ktest plan scenarios/cluster
-4 scenarios in 2 steps; at most 4 runs at the same time
-  1  alone     scenarios/cluster/cordon.py
-  2  together  scenarios/cluster/daemonset.py
-               scenarios/cluster/pods.py
-               scenarios/cluster/smoke.py
-The health recipes check and fix the system before and after each step with runs together.
+cordon
+[daemonset, pods, smoke]
 ```
 
 ### Nodes

@@ -39,18 +39,17 @@ def groups(items: Sequence[Item], jobs: int) -> list[list[int]]:
 
 
 def plan_text(items: Sequence[Item], jobs: int, repeat: int) -> str:
-    """The schedule as text, for `ktest plan`."""
-    planned = groups(items, jobs)
-    together = sum(1 for g in planned if len(g) > 1)
-    lines = [
-        f"{len(items)} scenarios in {len(planned)} steps; at most {max(jobs, 1)} runs at the same time" +
-        (f"; {repeat} rounds of these steps" if repeat > 1 else "")
-    ]
-    for step, group in enumerate(planned, 1):
-        word = "together" if len(group) > 1 else "alone"
-        for k, i in enumerate(group):
-            prefix = f"{step:>3}  {word:<8}  " if k == 0 else " " * 15
-            lines.append(prefix + os.path.relpath(items[i].path))
-    if together:
-        lines.append("The health recipes check and fix the system before and after each step with runs together.")
+    """The schedule as text, for `ktest plan`: one line for each step, in order. A test that runs
+    alone is its name; the tests that run together are [a, b, c]. A name is the path relative to the
+    directory of all the tests, without .py."""
+    if not items:
+        return ""
+    base = os.path.commonpath([os.path.dirname(i.path) for i in items])
+
+    def name(i: int) -> str:
+        return os.path.relpath(items[i].path, base).removesuffix(".py")
+
+    lines = [f"{repeat} rounds of:"] if repeat > 1 else []
+    for group in groups(items, jobs):
+        lines.append("[" + ", ".join(name(i) for i in group) + "]" if len(group) > 1 else name(group[0]))
     return "\n".join(lines) + "\n"

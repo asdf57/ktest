@@ -63,11 +63,7 @@ class PlanTest(unittest.TestCase):
                                                          encoding="utf-8")
             res = CliRunner().invoke(main, ["plan", d, "--jobs", "4"])
             self.assertEqual(res.exit_code, 0, res.output)
-            lines = res.output.splitlines()
-            self.assertIn("3 scenarios in 2 steps", lines[0])
-            self.assertRegex(lines[1], r"1  together  .*/a\.py$")
-            self.assertRegex(lines[2], r"^ +.*/c\.py$")
-            self.assertRegex(lines[3], r"2  alone     .*/b\.py$")
+            self.assertEqual(res.output, "[a, c]\nb\n")
 
 
 class ParallelRunTest(unittest.TestCase):
