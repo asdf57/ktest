@@ -149,7 +149,7 @@ class Logger:
 # Colors for the terminal: (pattern, color, bold). Each pattern colors its first match in a line.
 _TIME = re.compile(r"^\d\d:\d\d:\d\d ")
 _COLORS = [
-    (re.compile(r"^\[.*\]$"), "", True),  # a step
+    (re.compile(r"^\[.*\]$"), "cyan", True),  # a step
     (re.compile(r"^check pass\b|^  ok\b"), "green", False),
     (re.compile(r"^check warn\b|^  warn\b"), "yellow", False),
     (re.compile(r"^check fail\b|^  FAIL\b|^  ERROR\b|FAILED|NOT FIXED|^  [A-Z ]{8,}:"), "red", True),
@@ -390,8 +390,7 @@ class Run:
 
     def collect(self, ctx: Context) -> None:
         """The registered and default collectors; failures are logged, never fatal."""
-        self.log.write("\n")
-        self.log.line("collecting")
+        self.log.write("\n[collecting]\n")
         directory = os.path.join(self.dir, "collect")
         cluster = os.path.join(directory, "cluster")
         os.makedirs(cluster, exist_ok=True)
