@@ -66,6 +66,7 @@ missing, ktest stops before the first test and names the param.
 | `tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
 | `observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
 | `observe_reboot.py` | the node samplers continue across a reboot, from early in the new boot |
+| `image_version.py` | the version of a binary in a container image (default: the Flannel CNI plugin), without Docker |
 
 ## Flannel boot trials
 
