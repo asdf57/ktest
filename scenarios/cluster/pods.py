@@ -31,7 +31,7 @@ def pause_pod(namespace: str, name: str) -> JSON:
     }
 
 
-@scenario(params=PARAMS)
+@scenario(params=PARAMS, parallel=True)
 def pods(t: Test, count: int) -> None:
     namespace = "ktest-pods-" + t.run_id[-4:]
     t.k8s.namespace(namespace)

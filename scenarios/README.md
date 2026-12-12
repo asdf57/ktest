@@ -16,6 +16,9 @@ The tests in `cluster/` take no params. Each test selects its nodes from the
 inventory groups (`coords`, `infra`, `workers`). Thus `ktest run scenarios/cluster`
 needs no `--set`. A unit test makes sure of this.
 
+`smoke.py`, `pods.py` and `daemonset.py` have `parallel=True`: each uses its own
+namespace. `cordon.py` runs alone, because the other tests see the cordoned node.
+
 | File | What it checks |
 |---|---|
 | `smoke.py` | each node answers through SSH, and the API accepts an object |

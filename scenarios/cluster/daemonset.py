@@ -5,7 +5,7 @@ from ktest import Test, scenario
 PAUSE = "registry.k8s.io/pause:3.10"
 
 
-@scenario
+@scenario(parallel=True)
 def daemonset(t: Test) -> None:
     namespace = "ktest-ds-" + t.run_id[-4:]
     t.k8s.namespace(namespace)

@@ -5,10 +5,13 @@ import ast
 import importlib.util
 import json
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, TextIO, override
 
 import click
@@ -19,11 +22,11 @@ from ktest_api.engine.engine import Env
 from ktest_api.engine.proc import Context, background
 
 from .._paths import sdk_path, shipped
-from .._scenario import Scenario
 from ..cli import fail, site_option, yes_option
 from .core import (Options, ParamError, Run, describe, health, interrupted, is_terminal, load_env, paint,
                    resolve_params, run, run_scenario, stamp)
 from .results import ERROR, FAILED, INCOMPLETE, PASSED, compute_status, first_line, write_json
+from .schedule import Item, groups, plan_text
 from .site import InitOptions, render
 
 
@@ -89,23 +92,68 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
               "has the param.")
 @click.option("--repeat", default=1, help="Run each scenario this number of times.")
 @click.option("--resume", default="", metavar="DIR", help="Continue the sweep in this directory.")
+@click.option("--jobs",
+              default=4,
+              show_default=True,
+              help="At most this number of runs at the same time. Only scenarios with parallel=True run together.")
 @site_option
 @yes_option
-def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, site: str, yes: bool) -> None:
+def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, jobs: int, site: str,
+            yes: bool) -> None:
     """Run scenarios. A path is a scenario file, or a directory: then each .py file in it and in its
     subdirectories (not lib/), sorted by name.
 
     One scenario file gives one run. A directory, more than one file, or --repeat gives a sweep:
     ktest runs the scenarios in alternating order (a b a b), records the runs in runs/sweep-<id>,
     and shows the status of each run at the end. A sweep skips a scenario that needs a param that
-    --set does not give."""
+    --set does not give.
+
+    In a sweep, the scenarios with parallel=True run together, at most --jobs at the same time. Each
+    other scenario runs alone. `ktest plan` shows the schedule."""
 
     paths = tuple(scenario_path(p) for p in paths)
 
     def start(ctx: Context) -> int:
         if len(paths) == 1 and not os.path.isdir(paths[0]) and repeat == 1 and not resume:
             return run(ctx, Options(site, paths[0], list(sets), yes, sys.stdout))
-        return sweep(ctx, site, scenario_files(paths), list(sets), repeat, resume, yes, sys.stdout)
+        return sweep(ctx, site, scenario_files(paths), list(sets), Sweep(repeat, resume, yes, jobs), sys.stdout)
+
+    _finish(start)
+
+
+@main.command("plan")
+@click.argument("paths", nargs=-1, required=True)
+@click.option("--set", "sets", multiple=True, metavar="KEY=VALUE", help="A scenario param, as in `ktest run`.")
+@click.option("--repeat", default=1, help="The number of rounds, as in `ktest run`.")
+@click.option("--jobs", default=4, show_default=True, help="At most this number of runs at the same time.")
+def plan_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, jobs: int) -> None:
+    """Show the schedule of `ktest run PATHS` and run nothing: the order of the scenarios, and which
+    scenarios run alone and which run together."""
+
+    def show(_: Context) -> int:
+        items = collect(scenario_files(tuple(scenario_path(p) for p in paths)), list(sets))
+        click.echo(plan_text(items, jobs, repeat), nl=False)
+        return 0
+
+    _finish(show)
+
+
+@main.command("_run-one", hidden=True)
+@click.argument("path")
+@click.option("--params", default="{}", help="The resolved params, as JSON.")
+@click.option("--report", required=True, help="Write {code, run_dir} to this file at the end.")
+@site_option
+@yes_option
+def run_one_cmd(path: str, params: str, report: str, site: str, yes: bool) -> None:
+    """One run of a group of parallel runs. The sweep starts it. The run does not use the health
+    recipes: the sweep checks the system before and after the group."""
+
+    def start(ctx: Context) -> int:
+        env = load_env(ctx, site, sys.stdout)
+        code, run_dir = run_scenario(ctx, env, path, describe(path), json.loads(params),
+                                     Options(site, path, [], yes, sys.stdout, health_recipes=False))
+        write_json(report, {"code": code, "run_dir": run_dir})
+        return code
 
     _finish(start)
 
@@ -257,34 +305,49 @@ def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
 # --- sweeps and compare ---------------------------------------------------------------------------
 
 
-def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], repeat: int, resume: str, yes: bool,
-          out: TextIO) -> int:
-    """Run each scenario `repeat` times in alternating order (all one time, then all again). Thus a
-    slow change in the system has the same effect on each scenario. Before the first run, check the
-    params of all scenarios. A resumed sweep skips the finished runs and runs the runs with errors
-    again. A sweep stops if a cleanup is incomplete, if the system is unhealthy, or after an interrupt.
-    At the end, show the status of each run."""
+@dataclass(frozen=True)
+class Sweep:
+    """The options of a sweep."""
+    repeat: int = 1
+    resume: str = ""
+    yes: bool = False
+    jobs: int = 1
 
-    def say(text: str) -> None:
-        out.write(paint(text) if is_terminal(out) else text)
-        out.flush()
 
-    repeat = max(repeat, 1)
-    items: list[tuple[str, Scenario, dict[str, Any]]] = []
+def collect(scenarios: list[str], sets: list[str]) -> list[Item]:
+    """The scenarios with their resolved params. If one scenario cannot run, raise ParamError for all."""
+    items: list[Item] = []
     problems: list[str] = []
     for sc in scenarios:
         path = os.path.abspath(sc)
         found = describe(path)
         mine = [kv for kv in sets if kv.partition("=")[0] in found.params]
         try:
-            items.append((path, found, resolve_params(found, mine)))
+            items.append(Item(path, found, resolve_params(found, mine)))
         except ParamError as e:
             problems.append(f"  {os.path.relpath(path)}: {e}")
     if problems:
         raise ParamError(f"{len(problems)} of {len(scenarios)} scenarios cannot run, so none runs:\n" +
                          "\n".join(problems))
+    return items
+
+
+def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], opts: Sweep, out: TextIO) -> int:
+    """Run each scenario `repeat` times in alternating order (all one time, then all again). Thus a
+    slow change in the system has the same effect on each scenario. In a round, the scenarios with
+    parallel=True run together (schedule.groups). Before the first run, check the params of all
+    scenarios. A resumed sweep skips the finished runs and runs the runs with errors again. A sweep
+    stops if a cleanup is incomplete, if the system is unhealthy, or after an interrupt. At the end,
+    show the status of each run."""
+
+    def say(text: str) -> None:
+        out.write(paint(text) if is_terminal(out) else text)
+        out.flush()
+
+    repeat = max(opts.repeat, 1)
+    items = collect(scenarios, sets)
     env = load_env(ctx, site_path, out)
-    directory = resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
+    directory = opts.resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)
     ledger = os.path.join(directory, "trials.jsonl")
     done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
@@ -292,43 +355,151 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], r
     say(f"sweep {directory}: {len(items)} scenarios x {repeat} = {total} runs ({len(done)} already done)\n")
     statuses = {i: str(e.get("status")) for i, e in done.items()}
     worst, stopped = 0, ""
-    for r in range(1, repeat + 1):
-        for i, (path, found, params) in enumerate(items):
-            index = (r - 1) * len(items) + i
-            if index in done or stopped:
+
+    def label(index: int) -> str:
+        r = index // len(items) + 1
+        return f"[{index + 1}/{total}] {os.path.relpath(items[index % len(items)].path)}" + (f" (repeat {r})"
+                                                                                             if repeat > 1 else "")
+
+    def finish(index: int, code: int, run_dir: str) -> None:
+        """Record a finished run, and stop the sweep if the system needs attention."""
+        nonlocal worst, stopped
+        item = items[index % len(items)]
+        statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, ERROR)
+        append_ledger(
+            ledger, {
+                "index": index,
+                "scenario": item.path,
+                "repeat": index // len(items) + 1,
+                "run_dir": run_dir,
+                "status": statuses[index],
+                "exit": code,
+                "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            })
+        worst = max(worst, code)
+        if stopped:
+            return
+        if run_dir and health_broken(run_dir):
+            worst = max(worst, 2)
+            stopped = (f"sweep stopped: the system is unhealthy after {item.scenario.name} (a health recipe could "
+                       f"not fix it). Fix it, check with `ktest health`, then continue with --resume {directory}")
+        elif interrupted.is_set():
+            worst = max(worst, 2)
+            stopped = f"sweep interrupted. To continue: ktest run ... --resume {directory}"
+        elif code == 3:
+            stopped = f"sweep stopped: {item.scenario.name} left the cleanup incomplete (ktest recover {run_dir})"
+
+    for r in range(repeat):
+        for group in groups(items, opts.jobs):
+            todo = [r * len(items) + i for i in group if r * len(items) + i not in done]
+            if stopped or not todo:
                 continue
-            say(f"\n━━ [{index + 1}/{total}] {os.path.relpath(path)}" + (f" (repeat {r})" if repeat > 1 else "") + "\n")
-            code, run_dir = run_scenario(ctx, env, path, found, params, Options(site_path, path, [], yes, out))
-            statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, ERROR)
-            append_ledger(
-                ledger, {
-                    "index": index,
-                    "scenario": path,
-                    "repeat": r,
-                    "run_dir": run_dir,
-                    "status": statuses[index],
-                    "exit": code,
-                    "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                })
-            worst = max(worst, code)
-            if health_broken(run_dir):
-                worst = max(worst, 2)
-                stopped = (f"sweep stopped: the system is unhealthy after {found.name} (a health recipe could not "
-                           f"fix it). Fix it, check with `ktest health`, then continue with --resume {directory}")
-            elif interrupted.is_set():
-                worst = max(worst, 2)
-                stopped = f"sweep interrupted. To continue: ktest run ... --resume {directory}"
-            elif code == 3:
-                stopped = f"sweep stopped: {found.name} left the cleanup incomplete (ktest recover {run_dir})"
+            if len(todo) == 1:
+                index = todo[0]
+                item = items[index % len(items)]
+                say(f"\n━━ {label(index)}\n")
+                code, run_dir = run_scenario(ctx, env, item.path, item.scenario, item.params,
+                                             Options(site_path, item.path, [], opts.yes, out))
+                finish(index, code, run_dir)
+                continue
+            say(f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
+            problem = _together(ctx, site_path, directory, [(i, items[i % len(items)]) for i in todo], opts, out, say,
+                                finish)
+            if problem and not stopped:
+                worst, stopped = max(worst, 2), problem
     lines = ["", "summary:"]
     for index in range(total):
-        path = items[index % len(items)][0]
-        label = os.path.relpath(path) + (f" (repeat {index // len(items) + 1})" if repeat > 1 else "")
-        lines.append(f"  {statuses.get(index, 'not run'):<10} {label}")
+        path = items[index % len(items)].path
+        name = os.path.relpath(path) + (f" (repeat {index // len(items) + 1})" if repeat > 1 else "")
+        lines.append(f"  {statuses.get(index, 'not run'):<10} {name}")
     lines.append("")
     lines.append(stopped or f"sweep done: {directory} (compare: ktest compare {directory})")
     say("\n".join(lines) + "\n")
     return worst
+
+
+@dataclass
+class _Child:
+    index: int
+    item: Item
+    proc: subprocess.Popen[bytes]
+    report: str
+    output: str
+    started: float
+
+
+def _together(ctx: Context, site_path: str, directory: str, runs: list[tuple[int, Item]], opts: Sweep, out: TextIO,
+              say: Callable[[str], None], finish: Callable[[int, int, str], None]) -> str:
+    """Run a group of parallel runs, each in its own `ktest _run-one` process, at most opts.jobs at the
+    same time. The health recipes check and fix the system before and after the group, not during it.
+    Return why the sweep must stop, or ""."""
+    say("health before the group:\n")
+    if health(ctx, site_path, out) != 0:
+        return "sweep stopped: the system is unhealthy before a group of parallel runs. Check it with `ktest health`."
+    pending = list(runs)
+    running: list[_Child] = []
+
+    def on_signal(signum: int, _frame: Any) -> None:
+        interrupted.set()  # start no more runs; each child stops its scenario and cleans up
+        for c in running:
+            c.proc.send_signal(signum)
+
+    previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        while pending or running:
+            while pending and len(running) < opts.jobs and not interrupted.is_set():
+                index, item = pending.pop(0)
+                running.append(_start_child(site_path, directory, index, item, opts.yes))
+                say(f"  start  [{index + 1}] {os.path.relpath(item.path)}\n")
+            if not running:
+                break
+            time.sleep(0.2)
+            for c in [c for c in running if c.proc.poll() is not None]:
+                running.remove(c)
+                code, run_dir = _child_result(c)
+                finish(c.index, code, run_dir)
+                status = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, ERROR)
+                say(f"  {status:<6} [{c.index + 1}] {os.path.relpath(c.item.path)} "
+                    f"({time.monotonic() - c.started:.0f}s) {run_dir or c.output}\n")
+    finally:
+        for s, h in previous.items():
+            signal.signal(s, h)
+    if interrupted.is_set():
+        return ""
+    say("health after the group:\n")
+    if health(ctx, site_path, out) != 0:
+        return ("sweep stopped: the system is unhealthy after a group of parallel runs (a health recipe could not "
+                "fix it). Check it with `ktest health`.")
+    return ""
+
+
+def _start_child(site_path: str, directory: str, index: int, item: Item, yes: bool) -> _Child:
+    """Start `ktest _run-one` for the item. Its output goes to <sweep>/<index>-<name>.out. The child
+    has its own session: a signal reaches it only through the sweep (one signal for each signal)."""
+    base = os.path.join(directory, f"{index + 1}-{item.scenario.name}")
+    args = [
+        sys.executable, "-m", "ktest.engine", "_run-one", item.path, "--site", site_path, "--params",
+        json.dumps(item.params), "--report", base + ".json"
+    ]
+    if yes:
+        args.append("--yes")
+    with open(base + ".out", "wb") as output:
+        proc = subprocess.Popen(args,
+                                stdin=subprocess.DEVNULL,
+                                stdout=output,
+                                stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    return _Child(index, item, proc, base + ".json", base + ".out", time.monotonic())
+
+
+def _child_result(c: _Child) -> tuple[int, str]:
+    """The exit code and the run directory of a finished child."""
+    try:
+        with open(c.report, encoding="utf-8") as f:
+            report = json.load(f)
+        return int(report["code"]), str(report["run_dir"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return int(c.proc.returncode or 2), ""  # the run did not start: see the .out file
 
 
 def read_ledger(path: str) -> list[dict[str, Any]] | None:

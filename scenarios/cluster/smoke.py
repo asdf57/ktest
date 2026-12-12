@@ -16,7 +16,7 @@ def check_node(t: Test, node: Node) -> None:
     t.collect(node, "uname.txt", "uname -a", sudo=False)
 
 
-@scenario
+@scenario(parallel=True)
 def smoke(t: Test) -> None:
     with t.step("each node answers over SSH"):
         t.nodes.run(lambda node: check_node(t, node))

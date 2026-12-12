@@ -154,6 +154,41 @@ heading, and a summary at the end gives the status of each test.
 Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
 a temporary cluster first (`make kind`).
 
+### Run tests at the same time
+
+A test does not depend on another test. Each test makes its own environment and
+removes it with the undo. Thus the order of the tests has no meaning, and ktest
+only decides which tests can run at the same time.
+
+```python
+@scenario(parallel=True)
+def smoke(t: Test) -> None: ...
+```
+
+- `parallel=True` tells ktest that the test does not change state that another
+  test can see. Examples of such state: a node, a node label, a reboot, the CNI.
+  The author decides. ktest does not check it.
+- The default is `parallel=False`: the test runs alone.
+- In a sweep, the parallel tests run together, with at most `--jobs` runs at the
+  same time (default 4). Each other test runs alone. `--jobs 1` runs one test at
+  a time.
+- Each run of a group is a process with its own run directory. Its output is in
+  `<sweep>/<n>-<name>.out`.
+- The health recipes check and fix the system before and after a group, never
+  during it.
+
+`ktest plan` shows the schedule and runs nothing:
+
+```sh
+$ uv run ktest plan scenarios/cluster
+4 scenarios in 2 steps; at most 4 runs at the same time
+  1  alone     scenarios/cluster/cordon.py
+  2  together  scenarios/cluster/daemonset.py
+               scenarios/cluster/pods.py
+               scenarios/cluster/smoke.py
+The health recipes check and fix the system before and after each step with runs together.
+```
+
 ### Nodes
 
 ```python
@@ -495,7 +530,9 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 4. Each wait has a timeout.
 5. Each check name states the expected result.
 6. The test collects the logs that you need after a failure.
-7. `make test` passes (ty, pylint and yapf).
+7. The test does not depend on another test. It has `parallel=True` only if it
+   changes no state that another test can see.
+8. `make test` passes (ty, pylint and yapf).
 
 ## Use the platform from Python
 

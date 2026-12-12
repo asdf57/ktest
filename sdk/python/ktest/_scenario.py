@@ -77,9 +77,14 @@ def _as_param(value: "Param | Value") -> Param:
 
 class Scenario:
 
-    def __init__(self, fn: Callable[..., object], name: str, params: Mapping[str, Param | Value] | None) -> None:
+    def __init__(self,
+                 fn: Callable[..., object],
+                 name: str,
+                 params: Mapping[str, Param | Value] | None,
+                 parallel: bool = False) -> None:
         self.fn = fn
         self.name = name
+        self.parallel = parallel
         self.doc = inspect.getdoc(fn) or ""
         self.params = {key: _as_param(value) for key, value in (params or {}).items()}
         accepted = inspect.signature(fn).parameters
@@ -91,6 +96,7 @@ class Scenario:
         return {
             "name": self.name,
             "doc": self.doc,
+            "parallel": self.parallel,
             "params": {
                 key: p.describe()
                 for key, p in self.params.items()
@@ -111,6 +117,7 @@ def scenario(
     *,
     name: str | None = None,
     params: Mapping[str, Param | Value] | None = None,
+    parallel: bool = False,
 ) -> Callable[[F], F]:
     ...
 
@@ -121,11 +128,15 @@ def scenario(
     *,
     name: str | None = None,
     params: Mapping[str, Param | Value] | None = None,
+    parallel: bool = False,
 ) -> F | Callable[[F], F]:
-    """Mark the function that runs the test. It is called as fn(t, **params)."""
+    """Mark the function that runs the test. It is called as fn(t, **params).
+
+    parallel=True: the test does not change state that another test can see, so a sweep can run it
+    at the same time as other parallel tests. The default is False: the test runs alone."""
 
     def wrap(f: F) -> F:
-        registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params))
+        registry.append(Scenario(f, name or getattr(f, "__name__", "scenario"), params, parallel))
         return f
 
     if fn is not None:

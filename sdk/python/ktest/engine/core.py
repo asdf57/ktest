@@ -211,6 +211,7 @@ class Options:
     sets: list[str] = field(default_factory=list)
     yes: bool = False
     out: TextIO = sys.stdout
+    health_recipes: bool = True  # False: the run does not use the health recipes (a run in a parallel group)
 
 
 def _new_run_dir(results: str, run_id: str) -> str:
@@ -236,8 +237,11 @@ class Run:
                  directory: str = "",
                  path: str = "",
                  params: dict[str, Any] | None = None,
-                 yes: bool = False) -> None:
-        """scenario: the scenario in the file at path, or only a name (ktest recover)."""
+                 yes: bool = False,
+                 health_recipes: bool = True) -> None:
+        """scenario: the scenario in the file at path, or only a name (ktest recover).
+        health_recipes=False: the run does not check or fix with the health recipes (the sweep does it
+        before and after a group of parallel runs)."""
         self.path = path
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
@@ -248,6 +252,7 @@ class Run:
         self.ssh = env.ssh
         self.params = params or {}
         self.yes = yes
+        self.health_recipes = health_recipes
         suffix = secrets.token_hex(2)
         now = stamp()
         self.label = f"{now}-{suffix}"
@@ -440,7 +445,7 @@ class Run:
         return copy.deepcopy({
             "run_id": self.id,
             "run_label": self.label,
-            "health": self.settings.health,
+            "health": self.settings.health if self.health_recipes else [],
             "run_dir": self.dir,
             "scenario": self.name,
             "params": self.params
@@ -556,7 +561,7 @@ class _LineWriter(io.TextIOBase):
 def run_scenario(ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any],
                  opts: Options) -> tuple[int, str]:
     """A described scenario against a loaded environment: the exit code and run dir."""
-    r = Run(env, scenario, opts.out, path=path, params=params, yes=opts.yes)
+    r = Run(env, scenario, opts.out, path=path, params=params, yes=opts.yes, health_recipes=opts.health_recipes)
     try:
         r.write_info()
         return r.execute(ctx), r.dir
