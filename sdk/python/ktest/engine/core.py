@@ -459,8 +459,8 @@ class Run:
         self.log.line(message)
 
     def event(self, name: str, node: str | None = None, attrs: dict[str, Any] | None = None) -> None:
-        if name == "step.begin":
-            self.log.write("\n")  # an empty line before each step
+        if name == "step.begin":  # an empty line, then the step name with no time
+            self.log.write(f"\n[{(attrs or {}).get('step', '')}]\n")
         self.r.event("scenario", name, (node or ""), attrs)
 
     def check(self, name: str, ok: bool, severity: str = "fail", node: str | None = None, evidence: Any = None) -> None:
