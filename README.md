@@ -598,7 +598,8 @@ ktest-api has a demo of its HTTP server: `demos/server.sh` in ktest-api.
 ## Commands
 
 Each Python file in `cmd/` is a `ktest` command. `cmd/drain_and_reboot.py` gives
-`ktest drain-and-reboot`. ktest uses [click](https://click.palletsprojects.com) for
+`ktest drain-and-reboot`. `ktest --help` shows these commands in the section
+"Custom". ktest uses [click](https://click.palletsprojects.com) for
 the arguments and options. `@command` adds `--site` and `--yes`, opens a
 ktest-api session (`ktest_api.connect`) and gives it to the function. When the
 function ends, the session closes and runs the undo entries.

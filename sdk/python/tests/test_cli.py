@@ -20,8 +20,10 @@ class CommandsTest(unittest.TestCase):
     def test_the_list_has_the_commands_in_cmd(self) -> None:
         res = CliRunner().invoke(main, ["--help"])
         self.assertEqual(res.exit_code, 0, res.output)
-        self.assertIn("run ", res.output)
-        self.assertIn("uptime ", res.output)
+        builtin, _, extra = res.output.partition("Custom:")
+        self.assertIn("run ", builtin)
+        self.assertIn("uptime ", extra)
+        self.assertNotIn("run ", extra)
 
     def test_a_command_in_cmd_gets_site_and_yes(self) -> None:
         res = CliRunner().invoke(main, ["uptime", "--help"])

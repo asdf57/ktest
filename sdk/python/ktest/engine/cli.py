@@ -45,6 +45,18 @@ class Commands(click.Group):
             found = _load_cmd(cmd_name)
         return found
 
+    @override
+    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        """Show the built-in commands, then the commands in cmd/ in the section "Custom"."""
+        extra = set(_cmd_files())
+        builtin = [n for n in super().list_commands(ctx) if n not in extra]
+        for title, names in (("Commands", builtin), ("Custom", sorted(extra))):
+            found = [(n, c) for n in names if (c := self.get_command(ctx, n)) is not None and not c.hidden]
+            if found:
+                limit = formatter.width - 6 - max(len(n) for n, _ in found)
+                with formatter.section(title):
+                    formatter.write_dl([(n, c.get_short_help_str(limit)) for n, c in found])
+
 
 def _cmd_files() -> list[str]:
     d = shipped("cmd")
