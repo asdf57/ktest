@@ -1,5 +1,6 @@
 """The ktest command line: the built-in commands and the commands in cmd/."""
 
+import json
 import os
 import unittest
 
@@ -33,6 +34,19 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(res.exit_code, 2, res.output)
         self.assertTrue(res.output.startswith("ktest: "), res.output)
         self.assertEqual(len(res.output.strip().splitlines()), 1, res.output)
+
+    def test_describe_gives_an_object_for_one_file_and_a_list_for_more(self) -> None:
+        cluster = os.path.join(REPO, "scenarios", "cluster")
+        one = CliRunner().invoke(main, ["describe", os.path.join(cluster, "smoke.py")])
+        self.assertEqual(one.exit_code, 0, one.output)
+        self.assertEqual(json.loads(one.output)["name"], "smoke")
+        files = [os.path.join(cluster, "smoke.py"), os.path.join(cluster, "pods.py")]
+        for args in (files, [cluster]):
+            many = CliRunner().invoke(main, ["describe", *args])
+            self.assertEqual(many.exit_code, 0, many.output)
+            found = json.loads(many.output)
+            self.assertIsInstance(found, list)
+            self.assertTrue(all(item["path"].endswith(".py") and item["params"] is not None for item in found))
 
     def test_colors_do_not_change_the_text(self) -> None:
         text = "10:00:00 [a step]\n10:00:00 check fail: x\n\n  ok   y [node]\nfailed  (runs/z)\n"

@@ -133,6 +133,7 @@ wait for the result, check it, and record numbers.
 ```sh
 uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
 uv run ktest describe scenarios/examples/restart_kubelet.py     # the docstring and params
+uv run ktest describe scenarios/cluster                         # a JSON list: one object for each test
 uv run ktest ls                                                 # all tests in scenarios/
 ```
 

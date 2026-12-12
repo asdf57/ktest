@@ -238,11 +238,22 @@ def compare_cmd(dirs: tuple[str, ...]) -> None:
 
 
 @main.command("describe")
-@click.argument("scenario")
-def describe_cmd(scenario: str) -> None:
-    """Show the params of a scenario."""
-    path = scenario_path(scenario)
-    _finish(lambda _: sys.stdout.write(json.dumps(describe(path).describe(), indent=2) + "\n") and 0)
+@click.argument("paths", nargs=-1, required=True)
+def describe_cmd(paths: tuple[str, ...]) -> None:
+    """Show the docstring and the params of scenarios, as JSON. A path is a scenario file or a
+    directory, as in `ktest run`. One file gives one object. Else ktest gives a list, and each
+    object has the path of its file."""
+    found = tuple(scenario_path(p) for p in paths)
+
+    def show(_: Context) -> int:
+        if len(found) == 1 and not os.path.isdir(found[0]):
+            out: Any = describe(found[0]).describe()
+        else:
+            out = [{"path": path, **describe(path).describe()} for path in scenario_files(found)]
+        click.echo(json.dumps(out, indent=2))
+        return 0
+
+    _finish(show)
 
 
 @main.command("doctor")
