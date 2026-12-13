@@ -69,7 +69,6 @@ missing, ktest stops before the first test and names the param.
 | `observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
 | `observe_reboot.py` | the node samplers record each boot: a reboot by the test and a reboot that ktest-api does not start |
 | `kubelet_config.py` | the kubelet starts again with a changed config file, and a sysctl change applies (cleanup to known good values) |
-| `image_version.py` | a binary in a container image shows the expected version (default: the Flannel CNI plugin), without Docker |
 
 ## Flannel boot trials
 
