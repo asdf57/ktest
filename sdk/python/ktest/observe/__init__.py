@@ -190,7 +190,9 @@ cat /proc/sys/kernel/random/boot_id"""
             if n.run(f"test -d {s.dir}", timeout=30, check=False, sudo=True).ok:
                 n.pull(s.dir, local)
             others = any(n.name in o.running for o in self.observations)
-            remove = f"rm -rf {shlex.quote(s.dir)}" if others else f"rm -rf {shlex.quote(self.node_dir)}; rmdir {NODE_ROOT} 2>/dev/null || true"
+            remove = f"rm -rf {shlex.quote(s.dir)}"
+            if not others:  # the last observation of the test on the node removes all its files
+                remove = f"rm -rf {shlex.quote(self.node_dir)}; rmdir {NODE_ROOT} 2>/dev/null || true"
             n.run(remove, timeout=60, sudo=True)
         except KtestError as e:
             self.t.log(f"observe {obs.id} on {n.name}: the data is lost: {e}")
