@@ -188,7 +188,9 @@ code comments, log lines, check names, commit messages and replies.
 - ktest does not check SSH host keys unless the site file sets
   `ssh.strict_host_keys: true` (owner decision, 2026-12-09).
 - Do not handle platform credentials: no unseal keys, no `fly login`, no AppRole
-  secrets, no API tokens. Only the owner unseals OpenBao.
+  secrets, no API tokens.
+- A host restart seals the OpenBao of Concourse (the container `openbao`). Unseal it
+  with `docker start -a infra-openbao-bootstrap-1`. Do not read or print the key.
 - Do not change the installed ktest in the lab while a test queue runs.
 - After a lab test, make sure that the lab is in its start state: original
   binaries, labels, hold script and workloads.
