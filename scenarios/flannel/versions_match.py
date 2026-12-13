@@ -1,9 +1,5 @@
-"""Which version does the binary in a container image show?
-
-Get one file from an image in a registry, without Docker (ktest_api.registry). Run it on this
-machine, and check that the first line of its output is the expected version. The default is the
-Flannel CNI plugin: its init container copies /flannel to /opt/cni/bin on each node. The binary
-must show its version and stop when it runs with no arguments.
+"""
+Pull the flannel binary from the flannel CNI plugin image and compare it to the version that should be installed
 """
 
 import os
