@@ -33,39 +33,48 @@ def check_pileup(t: Test, node: Node, obs: Observation) -> None:
     t.log("the maximum number of processes in each 5 s: iptables / ip6tables / portmap")
     for peak in procs.objs("peaks"):
         c = peak.obj("count")
-        t.log(f"  +{peak.float('t'):4.0f}s  {c.int('iptables', default=0)} / {c.int('ip6tables', default=0)}"
-              f" / {c.int('portmap', default=0)}")
+        t.log(
+            f"  +{peak.float('t'):4.0f}s  {c.int('iptables', default=0)} / {c.int('ip6tables', default=0)}"
+            f" / {c.int('portmap', default=0)}"
+        )
     t.log(f"CNI calls: {json.dumps(execs.obj('by_cni_command'))}")
     t.log(f"processes by parent: {json.dumps(by_parent)}")
-    t.log(f"xtables lock: held by {json.dumps(lock.obj('held_by_comm'))};"
-          f" maximum waiters {lock.float('max_waiters', default=0.0):.0f}")
-    for name, value in (("portmap_at_once", at_once), ("iptables_commands_by_portmap", commands),
-                        ("xtables_lock_max_waiters", lock.float("max_waiters", default=0.0))):
+    t.log(
+        f"xtables lock: held by {json.dumps(lock.obj('held_by_comm'))};"
+        f" maximum waiters {lock.float('max_waiters', default=0.0):.0f}"
+    )
+    for name, value in (
+        ("portmap_at_once", at_once),
+        ("iptables_commands_by_portmap", commands),
+        ("xtables_lock_max_waiters", lock.float("max_waiters", default=0.0)),
+    ):
         t.metric(name, value, node=node)
     t.metric("portmap_longest_call", longest, unit="s", node=node)
 
-    t.check(f"no more than {MAX_PORTMAP_AT_ONCE} portmap processes at the same time",
-            at_once <= MAX_PORTMAP_AT_ONCE,
-            node=node,
-            evidence={
-                "at the same time": at_once,
-                "calls": execs.obj("by_cni_command")
-            })
-    t.check(f"each portmap call ends within {MAX_PORTMAP_CALL:.0f}s",
-            longest <= MAX_PORTMAP_CALL,
-            node=node,
-            evidence={
-                "longest": longest,
-                "slowest": execs.list("longest", default=[])
-            })
-    t.check(f"no more than {MAX_IPTABLES_AT_ONCE} iptables and ip6tables processes at the same time",
-            iptables <= MAX_IPTABLES_AT_ONCE,
-            node=node,
-            evidence=counts)
-    t.check("no portmap process without a parent (kubelet did not stop a CNI call at its limit)",
-            orphaned == 0,
-            node=node,
-            evidence={"maximum at the same time": orphaned})
+    t.check(
+        f"no more than {MAX_PORTMAP_AT_ONCE} portmap processes at the same time",
+        at_once <= MAX_PORTMAP_AT_ONCE,
+        node=node,
+        evidence={"at the same time": at_once, "calls": execs.obj("by_cni_command")},
+    )
+    t.check(
+        f"each portmap call ends within {MAX_PORTMAP_CALL:.0f}s",
+        longest <= MAX_PORTMAP_CALL,
+        node=node,
+        evidence={"longest": longest, "slowest": execs.list("longest", default=[])},
+    )
+    t.check(
+        f"no more than {MAX_IPTABLES_AT_ONCE} iptables and ip6tables processes at the same time",
+        iptables <= MAX_IPTABLES_AT_ONCE,
+        node=node,
+        evidence=counts,
+    )
+    t.check(
+        "no portmap process without a parent (kubelet did not stop a CNI call at its limit)",
+        orphaned == 0,
+        node=node,
+        evidence={"maximum at the same time": orphaned},
+    )
     t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.obj("last"))
 
 
@@ -75,18 +84,22 @@ def check_errors(t: Test, testbed: Testbed, since: datetime.datetime | None, bef
     node = testbed.node
     errors = {
         f"{unit}: {text}": node.journal(units=[unit], grep=text, since=since).matched
-        for unit, text in (("kubelet.service", "DeadlineExceeded"), ("kubelet.service", "failed to destroy network"),
-                           ("containerd.service", "failed to destroy network"))
+        for unit, text in (
+            ("kubelet.service", "DeadlineExceeded"),
+            ("kubelet.service", "failed to destroy network"),
+            ("containerd.service", "failed to destroy network"),
+        )
     }
-    t.check(f"kubelet stopped no CNI call at its {KUBELET_CNI_LIMIT:.0f}s limit (no DeadlineExceeded)",
-            errors["kubelet.service: DeadlineExceeded"] == 0,
-            node=node,
-            evidence=errors)
+    t.check(
+        f"kubelet stopped no CNI call at its {KUBELET_CNI_LIMIT:.0f}s limit (no DeadlineExceeded)",
+        errors["kubelet.service: DeadlineExceeded"] == 0,
+        node=node,
+        evidence=errors,
+    )
     after = testbed.rules()
-    t.check("no CNI-DN or CNI-SN chain is left",
-            after["CNI-DN chains"] <= before["CNI-DN chains"] and after["CNI-SN chains"] <= before["CNI-SN chains"],
-            node=node,
-            evidence={
-                "before": before,
-                "after": after
-            })
+    t.check(
+        "no CNI-DN or CNI-SN chain is left",
+        after["CNI-DN chains"] <= before["CNI-DN chains"] and after["CNI-SN chains"] <= before["CNI-SN chains"],
+        node=node,
+        evidence={"before": before, "after": after},
+    )

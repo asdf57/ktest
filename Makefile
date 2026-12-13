@@ -1,4 +1,4 @@
-# Python tools through uv: ty (types), pylint (lint), yapf (format), and the tests with coverage on
+# Python tools through uv: ty (types), pylint (lint), ruff format (format), and the tests with coverage on
 # the oldest Python that ktest supports.
 TY := uv run --python 3.12 ty
 PYTHON := uv run --python 3.12 python
@@ -35,13 +35,13 @@ test: typecheck lint
 typecheck:
 	$(TY) check
 
-# pylint, and yapf in check mode. `make fmt` formats the code.
+# pylint, and ruff format in check mode. `make fmt` formats the code.
 lint:
 	PYTHONPATH=$(PY_PATH) $(PYTHON) -m pylint $(PY_SRC)
-	$(PYTHON) -m yapf --diff --recursive $(PY_SRC)
+	$(PYTHON) -m ruff format --check $(PY_SRC)
 
 fmt:
-	$(PYTHON) -m yapf --in-place --recursive $(PY_SRC)
+	$(PYTHON) -m ruff format $(PY_SRC)
 
 clean:
 	rm -rf .cache

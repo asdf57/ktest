@@ -30,8 +30,9 @@ STEP_DURATION_FROM = 10.0  # seconds: a step that takes this long logs its durat
 
 # The data that check(evidence=) and artifact() take: JSON data. Dataclasses (a Pod, an Interface,
 # a BootTimeline...) can be at any level in it.
-Evidence: TypeAlias = Union[None, bool, int, float, str, Sequence["Evidence"], Mapping[str, "Evidence"],
-                            "DataclassInstance"]
+Evidence: TypeAlias = Union[
+    None, bool, int, float, str, Sequence["Evidence"], Mapping[str, "Evidence"], "DataclassInstance"
+]
 Severity: TypeAlias = Literal["fail", "warn"]
 
 
@@ -58,7 +59,7 @@ class Background:
     def __init__(self, name: str, fn: Callable[[threading.Event], object]) -> None:
         self.name = name
         self.stopping = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(fn, ), name=name, daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(fn,), name=name, daemon=True)
         self._thread.start()
 
     def _run(self, fn: Callable[[threading.Event], object]) -> None:
@@ -91,12 +92,14 @@ class Test(Platform):
     def _event(self, name: str, node: Node | str | None = None, **attrs: JSONInput) -> None:
         call(_run.run().event, name=name, node=_name(node), attrs={k: plain(v) for k, v in attrs.items()} or None)
 
-    def check(self,
-              name: str | Expectation,
-              ok: bool | WaitResult | None = None,
-              severity: Severity = "fail",
-              node: Node | str | None = None,
-              evidence: Evidence | Result = None) -> bool:
+    def check(
+        self,
+        name: str | Expectation,
+        ok: bool | WaitResult | None = None,
+        severity: Severity = "fail",
+        node: Node | str | None = None,
+        evidence: Evidence | Result = None,
+    ) -> bool:
         """Record a named assertion. severity="warn" never fails the run. `evidence` is JSON data that
         shows the cause. For a command Result, ktest records its rc, stdout and stderr. For a WaitResult,
         ktest records its time and state. An Expectation (probe.expect_reachable()...) gives its name,
@@ -117,13 +120,15 @@ class Test(Platform):
         compared = None
         if not ok and (found := explain(sys._getframe(1))):  # pylint: disable=protected-access
             compared = {"expression": found[0], "values": found[1]}
-        call(_run.run().check,
-             name=name,
-             ok=bool(ok),
-             severity=severity,
-             node=_name(node),
-             evidence=_as_json(evidence),
-             compared=compared)
+        call(
+            _run.run().check,
+            name=name,
+            ok=bool(ok),
+            severity=severity,
+            node=_name(node),
+            evidence=_as_json(evidence),
+            compared=compared,
+        )
         return bool(ok)
 
     def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:
@@ -140,24 +145,30 @@ class Test(Platform):
     def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
         """At the end of the run, run cmd on the node and write its output to collect/<node>/<name> in
         the run directory. The collectors run after the test function returns."""
-        call(_run.run().register_collector,
-             node=node.name if isinstance(node, Node) else node,
-             name=name,
-             cmd=cmd,
-             sudo=sudo)
+        call(
+            _run.run().register_collector,
+            node=node.name if isinstance(node, Node) else node,
+            name=name,
+            cmd=cmd,
+            sudo=sudo,
+        )
 
-    def after_new_boot(self,
-                       name: str,
-                       node: "Node | str",
-                       action: Callable[[], object],
-                       delay: Duration = 0) -> Background:
+    def after_new_boot(
+        self, name: str, node: "Node | str", action: Callable[[], object], delay: Duration = 0
+    ) -> Background:
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
         Call it before the reboot. If the test ends first, the task stops and does not run the action."""
         old_boot = self.k8s.boot_id(node)
         return self.background(name, lambda stopping: self._after_boot(node, old_boot, action, delay, stopping))
 
-    def _after_boot(self, node: "Node | str", old_boot: str, action: Callable[[], object], delay: Duration,
-                    stopping: threading.Event) -> None:
+    def _after_boot(
+        self,
+        node: "Node | str",
+        old_boot: str,
+        action: Callable[[], object],
+        delay: Duration,
+        stopping: threading.Event,
+    ) -> None:
         """Wait for a new boot of the node, then `delay` seconds, then run action(). Stop if `stopping` is set."""
         if self.wait.new_boot(node, old_boot, interval=1, stopping=stopping) and not stopping.wait(seconds(delay)):
             action()
@@ -205,8 +216,9 @@ class Test(Platform):
         if self._observer is None:
             self._observer = Observer(self)
         targets = nodes if isinstance(nodes, list) else [nodes]
-        obs = self._observer.start([n if isinstance(n, Node) else self.node(n) for n in targets], list(samplers),
-                                   seconds(max_duration))
+        obs = self._observer.start(
+            [n if isinstance(n, Node) else self.node(n) for n in targets], list(samplers), seconds(max_duration)
+        )
         try:
             yield obs
         finally:

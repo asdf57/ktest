@@ -29,21 +29,18 @@ def smoke(t: Test) -> None:
     namespace = t.k8s.namespace(NAMESPACE)
     try:
         with t.step("the API accepts an object and returns it"):
-            t.k8s.apply({
-                "apiVersion": "v1",
-                "kind": "ConfigMap",
-                "metadata": {
-                    "name": "ktest-smoke",
-                    "namespace": NAMESPACE
-                },
-                "data": {
-                    "hello": "world"
-                },
-            })
+            t.k8s.apply(
+                {
+                    "apiVersion": "v1",
+                    "kind": "ConfigMap",
+                    "metadata": {"name": "ktest-smoke", "namespace": NAMESPACE},
+                    "data": {"hello": "world"},
+                }
+            )
             configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=NAMESPACE) or Json()
-            t.check("the ConfigMap has its data",
-                    configmap.str("data", "hello", default="") == "world",
-                    evidence=configmap)
+            t.check(
+                "the ConfigMap has its data", configmap.str("data", "hello", default="") == "world", evidence=configmap
+            )
             labels = configmap.obj("metadata", "labels")
             t.check("ktest adds no labels", not labels, evidence=labels)
     finally:

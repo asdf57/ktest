@@ -586,7 +586,7 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 7. The test does not depend on another test. It has `parallel=True` only if it
    changes no state that another test can see.
 8. Two runs in a row pass (`--repeat 2`) on a temporary cluster.
-9. `make test` passes (ty, pylint and yapf).
+9. `make test` passes (ty, pylint and ruff format).
 
 ## Use the platform from Python
 
@@ -671,8 +671,8 @@ uv run ktest compare runs/sweep-<id>                        # median, min and ma
 ## Development
 
 ```sh
-make test     # ty, pylint, yapf --diff, Go agent tests, Python tests with coverage (with runs against fake nodes)
-make fmt      # formats the Python code with yapf
+make test     # ty, pylint, ruff format --check, Go agent tests, Python tests with coverage (with runs against fake nodes)
+make fmt      # formats the Python code with ruff format
 make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
 

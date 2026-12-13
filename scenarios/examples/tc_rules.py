@@ -45,7 +45,8 @@ def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
             added = node.run(
                 f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass",
                 sudo=True,
-                check=False)
+                check=False,
+            )
             if not t.check("the kernel accepts the filter", added.ok, node=node, evidence=added):
                 return
 
@@ -58,13 +59,12 @@ def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
             before = node.tc(dev).packets("ingress", kind="flower", match=ICMP)
             t.check(sender.probe(node).count(PINGS).run().expect_reachable())
             after = node.tc(dev).packets("ingress", kind="flower", match=ICMP)
-            t.check(f"the filter counts the {PINGS} pings",
-                    after - before >= PINGS,
-                    node=node,
-                    evidence={
-                        "packets_before": before,
-                        "packets_after": after
-                    })
+            t.check(
+                f"the filter counts the {PINGS} pings",
+                after - before >= PINGS,
+                node=node,
+                evidence={"packets_before": before, "packets_after": after},
+            )
     finally:
         with t.step("cleanup", node=node):
             clean(t, dev)

@@ -68,14 +68,17 @@ def agent_binary(arch: str) -> bytes:
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # more than one node can start a build at the same time
-    proc = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "."],
-                          cwd=os.path.join(home, "agent"),
-                          env=env,
-                          capture_output=True,
-                          check=False)
+    proc = subprocess.run(
+        ["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "."],
+        cwd=os.path.join(home, "agent"),
+        env=env,
+        capture_output=True,
+        check=False,
+    )
     if proc.returncode != 0:
         raise KtestError(
-            f"cannot build {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
+            f"cannot build {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}"
+        )
     os.replace(tmp, out)  # .cache never contains a partly written binary
     with open(out, "rb") as f:
         return f.read()

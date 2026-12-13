@@ -143,8 +143,8 @@ Exceptions:
 
 ## 6. Code quality
 
-- All Python code must pass ty (types), pylint (lint) and yapf (format). Do not
-  use other tools (ruff, black, flake8).
+- All Python code must pass ty (types), pylint (lint) and ruff format (format). Do not
+  use other tools for these jobs (yapf, black, flake8, ruff check).
 - Run `make test` after each change. It runs the three tools, the unit tests
   with coverage, and real `ktest run` commands against fake nodes. ktest-api has
   the same `make test`.

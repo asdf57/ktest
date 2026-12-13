@@ -28,10 +28,12 @@ from ktest_api import connect
 
 from .engine.site import load
 
-site_option = click.option("--site",
-                           default=lambda: os.environ.get("KTEST_SITE") or "site.yaml",
-                           show_default="$KTEST_SITE or ./site.yaml",
-                           help="The site file.")
+site_option = click.option(
+    "--site",
+    default=lambda: os.environ.get("KTEST_SITE") or "site.yaml",
+    show_default="$KTEST_SITE or ./site.yaml",
+    help="The site file.",
+)
 
 
 def fail(e: Exception) -> NoReturn:

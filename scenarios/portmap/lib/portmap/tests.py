@@ -41,14 +41,16 @@ def _stop_pods(t: Test, testbed: Testbed) -> None:
     if times:
         t.metric("pods_terminating_median", statistics.median(times), unit="s", node=testbed.node)
         t.metric("pods_terminating_max", times[-1], unit="s", node=testbed.node)
-    t.check(f"all {testbed.pods} pods are gone within {KUBELET_CNI_LIMIT:.0f}s",
-            len(times) == testbed.pods and times[-1] <= KUBELET_CNI_LIMIT,
-            node=testbed.node,
-            evidence={
-                "gone": len(times),
-                "median": statistics.median(times) if times else None,
-                "max": times[-1] if times else None
-            })
+    t.check(
+        f"all {testbed.pods} pods are gone within {KUBELET_CNI_LIMIT:.0f}s",
+        len(times) == testbed.pods and times[-1] <= KUBELET_CNI_LIMIT,
+        node=testbed.node,
+        evidence={
+            "gone": len(times),
+            "median": statistics.median(times) if times else None,
+            "max": times[-1] if times else None,
+        },
+    )
 
 
 def _watch_pods_go(t: Test, testbed: Testbed, started: float) -> dict[str, float]:
@@ -56,12 +58,14 @@ def _watch_pods_go(t: Test, testbed: Testbed, started: float) -> dict[str, float
     until the pod is gone."""
     gone: dict[str, float] = {}
     present = {p.name for p in t.k8s.pods(testbed.namespace, selector="app=work")}
-    t.wait.until(lambda: _all_gone(t, testbed, started, present, gone),
-                 timeout="10m",
-                 interval=2,
-                 what="the work pods are gone",
-                 on_timeout="return",
-                 status=lambda: f"{len(present)} left")
+    t.wait.until(
+        lambda: _all_gone(t, testbed, started, present, gone),
+        timeout="10m",
+        interval=2,
+        what="the work pods are gone",
+        on_timeout="return",
+        status=lambda: f"{len(present)} left",
+    )
     t.log(f"{len(gone)} pods are gone. {len(present)} are left.")
     return gone
 
@@ -122,24 +126,22 @@ def _reboot_node(t: Test, testbed: Testbed, reboot_command: str, cni_hold_label:
         returned = time.monotonic()
     with t.step("the pods run again", node=node):
         t.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="15m")
-        again = t.wait.until(lambda: testbed.running() == testbed.pods,
-                             timeout="15m",
-                             what=f"{testbed.pods} work pods run again",
-                             on_timeout="return",
-                             status=lambda: f"{testbed.running()} run")
+        again = t.wait.until(
+            lambda: testbed.running() == testbed.pods,
+            timeout="15m",
+            what=f"{testbed.pods} work pods run again",
+            on_timeout="return",
+            status=lambda: f"{testbed.running()} run",
+        )
     after = time.monotonic() - returned if again else None
     if after is not None:
         t.metric("work_pods_run_after_reboot", after, unit="s", node=node)
-    t.check("all work pods run again within 15 min of the reboot",
-            after is not None,
-            node=node,
-            evidence={
-                "after": after,
-                "not running": {
-                    p.name: p.state
-                    for p in t.k8s.pods(node=node) if not p.running
-                }
-            })
+    t.check(
+        "all work pods run again within 15 min of the reboot",
+        after is not None,
+        node=node,
+        evidence={"after": after, "not running": {p.name: p.state for p in t.k8s.pods(node=node) if not p.running}},
+    )
 
 
 def hold(t: Test, node: Node, label: str, delay: int) -> None:

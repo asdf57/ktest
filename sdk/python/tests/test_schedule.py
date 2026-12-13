@@ -19,7 +19,7 @@ from ktest.engine.schedule import Item, groups
 
 # Each test writes <dir>/<name>, then waits up to {wait} s for the file of the other test.
 # Thus both pass only if they run at the same time.
-MEET = '''import os, time
+MEET = """import os, time
 from ktest import Test, scenario
 
 @scenario({decorator})
@@ -29,7 +29,7 @@ def {name}(t: Test) -> None:
     while not os.path.exists(os.path.join({dir!r}, "{other}")) and time.monotonic() < end:
         time.sleep(0.1)
     t.check("the other run ran at the same time", os.path.exists(os.path.join({dir!r}, "{other}")))
-'''
+"""
 
 
 def item(name: str, parallel: bool) -> Item:
@@ -37,7 +37,6 @@ def item(name: str, parallel: bool) -> Item:
 
 
 class GroupsTest(unittest.TestCase):
-
     def test_parallel_scenarios_are_one_group_at_the_place_of_the_first(self) -> None:
         items = [item("a", False), item("b", True), item("c", False), item("d", True), item("e", True)]
         self.assertEqual(groups(items, 4), [[0], [1, 3, 4], [2]])
@@ -51,23 +50,18 @@ class GroupsTest(unittest.TestCase):
 
 
 class PlanTest(unittest.TestCase):
-
     def test_plan_shows_alone_and_together(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             for name, decorator in (("a", "parallel=True"), ("b", ""), ("c", "parallel=True")):
-                pathlib.Path(d, f"{name}.py").write_text(MEET.format(name=name,
-                                                                     other="x",
-                                                                     dir=d,
-                                                                     decorator=decorator,
-                                                                     wait=0),
-                                                         encoding="utf-8")
+                pathlib.Path(d, f"{name}.py").write_text(
+                    MEET.format(name=name, other="x", dir=d, decorator=decorator, wait=0), encoding="utf-8"
+                )
             res = CliRunner().invoke(main, ["plan", d, "--jobs", "4"])
             self.assertEqual(res.exit_code, 0, res.output)
             self.assertEqual(res.output, "[a, c]\nb\n")
 
 
 class ParallelRunTest(unittest.TestCase):
-
     @override
     def setUp(self) -> None:
         self.cluster = Cluster(self.enterContext(tempfile.TemporaryDirectory()))
@@ -77,22 +71,27 @@ class ParallelRunTest(unittest.TestCase):
 
     def sweep(self, decorator: str, wait: int, *flags: str) -> tuple[int, str]:
         for name, other in (("one", "two"), ("two", "one")):
-            (self.dir / f"{name}.py").write_text(MEET.format(name=name,
-                                                             other=other,
-                                                             dir=str(self.cluster.root),
-                                                             decorator=decorator,
-                                                             wait=wait),
-                                                 encoding="utf-8")
-        proc = subprocess.run([
-            sys.executable, "-m", "ktest.engine", "run",
-            str(self.dir), "--site",
-            str(self.cluster.root / "site.yaml"), *flags
-        ],
-                              capture_output=True,
-                              text=True,
-                              timeout=180,
-                              env=dict(os.environ, **self.cluster.env()),
-                              check=False)
+            (self.dir / f"{name}.py").write_text(
+                MEET.format(name=name, other=other, dir=str(self.cluster.root), decorator=decorator, wait=wait),
+                encoding="utf-8",
+            )
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ktest.engine",
+                "run",
+                str(self.dir),
+                "--site",
+                str(self.cluster.root / "site.yaml"),
+                *flags,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=dict(os.environ, **self.cluster.env()),
+            check=False,
+        )
         return proc.returncode, proc.stdout + proc.stderr
 
     def test_parallel_scenarios_run_at_the_same_time(self) -> None:
@@ -108,15 +107,23 @@ class ParallelRunTest(unittest.TestCase):
     def test_an_interrupt_stops_each_run_of_the_group_and_its_finally_runs(self) -> None:
         for name in ("one", "two"):
             (self.dir / f"{name}.py").write_text(HANG.format(name=name), encoding="utf-8")
-        proc = subprocess.Popen([
-            sys.executable, "-m", "ktest.engine", "run",
-            str(self.dir), "--site",
-            str(self.cluster.root / "site.yaml"), "--jobs", "2"
-        ],
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT,
-                                text=True,
-                                env=dict(os.environ, **self.cluster.env()))
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "ktest.engine",
+                "run",
+                str(self.dir),
+                "--site",
+                str(self.cluster.root / "site.yaml"),
+                "--jobs",
+                "2",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=dict(os.environ, **self.cluster.env()),
+        )
         markers = [self.cluster.node_file("a", name) for name in ("one", "two")]
         deadline = time.monotonic() + 60
         while not all(m.exists() for m in markers) and time.monotonic() < deadline:
@@ -130,7 +137,7 @@ class ParallelRunTest(unittest.TestCase):
 
 
 # A test that makes a marker on node a, then loops until a signal stops it. Its finally removes the marker.
-HANG = '''from ktest import Test, scenario
+HANG = """from ktest import Test, scenario
 
 @scenario(parallel=True)
 def {name}(t: Test) -> None:
@@ -140,7 +147,7 @@ def {name}(t: Test) -> None:
             t.node("a").run("sleep 1")
     finally:
         t.node("a").run("rm -f $KTEST_FAKE_NODE/{name}")
-'''
+"""
 
 if __name__ == "__main__":
     unittest.main()

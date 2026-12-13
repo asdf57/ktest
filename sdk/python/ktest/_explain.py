@@ -53,8 +53,12 @@ def _call(frame: types.FrameType) -> ast.Call | None:
     if tree is None or line is None:
         return None
     for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and
-            (node.lineno, node.end_lineno, node.col_offset, node.end_col_offset) == (line, end_line, col, end_col)):
+        if isinstance(node, ast.Call) and (node.lineno, node.end_lineno, node.col_offset, node.end_col_offset) == (
+            line,
+            end_line,
+            col,
+            end_col,
+        ):
             return node
     return None
 
@@ -103,10 +107,11 @@ def _value(node: ast.expr, frame: types.FrameType) -> str | None:
     class, and for a name that has no value."""
     try:
         value = eval(  # pylint: disable=eval-used  # only names, attributes and subscripts: no calls
-            compile(ast.Expression(node), "<check>", "eval"), frame.f_globals, frame.f_locals)
+            compile(ast.Expression(node), "<check>", "eval"), frame.f_globals, frame.f_locals
+        )
     except Exception:  # an attribute that raises an exception: show the other values
         return None
     if isinstance(value, types.ModuleType | types.FunctionType | types.BuiltinFunctionType | type):
         return None
     text = repr(value)
-    return text if len(text) <= MAX_VALUE else text[:MAX_VALUE - 3] + "..."
+    return text if len(text) <= MAX_VALUE else text[: MAX_VALUE - 3] + "..."

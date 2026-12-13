@@ -56,8 +56,9 @@ def _window(records: list[Record]) -> dict[str, Any] | None:
     return {"from": _num(records[0], "t"), "to": _num(records[-1], "t")}
 
 
-def _end_hold(current: dict[str, Any] | None, at: float, longest: dict[str, Any],
-              longest_seconds: float) -> tuple[dict[str, Any], float]:
+def _end_hold(
+    current: dict[str, Any] | None, at: float, longest: dict[str, Any], longest_seconds: float
+) -> tuple[dict[str, Any], float]:
     """End the current hold at `at`. Returns the longest hold and its length: the current hold if it
     is longer, else the old longest hold."""
     if current is None or at - current["start"] <= longest_seconds:
@@ -105,10 +106,7 @@ def _lock(records: list[Record]) -> dict[str, Any]:
         "records": len(records),
         "window": _window(records),
         "held_seconds": round(held, 3),
-        "held_by_comm": {
-            k: round(v, 3)
-            for k, v in by_comm.items()
-        },
+        "held_by_comm": {k: round(v, 3) for k, v in by_comm.items()},
         "waiting_seconds": round(waiting, 3),
         "max_waiters": max_waiters,
         "max_waiters_by_comm": waiters_by_comm,
@@ -131,7 +129,7 @@ def _stats(values: list[float]) -> dict[str, Any]:
         "total": round(sum(values), 3),
         "p50": _pct(values, 0.5),
         "p90": _pct(values, 0.9),
-        "max": round(values[-1], 3)
+        "max": round(values[-1], 3),
     }
 
 
@@ -177,14 +175,8 @@ def _exec(records: list[Record]) -> dict[str, Any]:
         "method": method,
         "lost_events": lost,
         "processes": len(traced),
-        "by_program": {
-            k: _stats(v)
-            for k, v in by_program.items()
-        },
-        "by_cni_command": {
-            k: _stats(v)
-            for k, v in by_cni.items()
-        },
+        "by_program": {k: _stats(v) for k, v in by_program.items()},
+        "by_cni_command": {k: _stats(v) for k, v in by_cni.items()},
         "by_parent": by_parent,  # the process count by "program<-parent", for example "iptables<-portmap"
         "max_concurrent": max_concurrent,
         "max_concurrent_by_program": peak,
@@ -270,8 +262,5 @@ def _procs(records: list[Record]) -> dict[str, Any]:
         "oldest": maxima["oldest"],
         "max_by_parent": maxima["by_parent"],
         "last": last if isinstance(last, dict) else {},
-        "peaks": [{
-            "t": n * PEAK_EVERY,
-            "count": counts
-        } for n, counts in sorted(peaks.items())],
+        "peaks": [{"t": n * PEAK_EVERY, "count": counts} for n, counts in sorted(peaks.items())],
     }

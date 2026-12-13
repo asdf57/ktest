@@ -21,7 +21,6 @@ def check(_name: str, ok: object = None) -> tuple[str, dict[str, str]] | None:
 
 
 class ExplainTest(unittest.TestCase):
-
     def test_a_comparison_shows_both_sides(self) -> None:
         version = "v1"
         self.assertEqual(check("x", version == WANTED), ("version == WANTED", {"version": "'v1'", "WANTED": "'v2'"}))

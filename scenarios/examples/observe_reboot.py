@@ -61,8 +61,9 @@ def observe_reboot(t: Test, node: str, reboot_command: str) -> None:
                 return
             boot = target.reboot(via=(lambda: run_command(t, target, reboot_command)) if reboot_command else None)
             boots.append(boot.new_boot_id)
-            t.check("the node is Ready after the reboot",
-                    t.wait.node_ready(target, boot_id=boot.new_boot_id, timeout="15m"))
+            t.check(
+                "the node is Ready after the reboot", t.wait.node_ready(target, boot_id=boot.new_boot_id, timeout="15m")
+            )
 
         with t.step("reboot that ktest-api does not start", node=target):
             down = others_not_ready(t, target)
@@ -78,11 +79,11 @@ def observe_reboot(t: Test, node: str, reboot_command: str) -> None:
 
     # obs.stop() at the end of the block pulled the directory of each boot. Each boot is one segment.
     segments = obs.segments.get(target.name, [])
-    t.check("there is one segment for each boot", [s.boot_id for s in segments] == boots,
-            evidence={
-                "boots": boots,
-                "segments": [s.boot_id for s in segments]
-            })
+    t.check(
+        "there is one segment for each boot",
+        [s.boot_id for s in segments] == boots,
+        evidence={"boots": boots, "segments": [s.boot_id for s in segments]},
+    )
     for seg in segments[1:]:
         t.check(f"boot {seg.seq} is sampled from early in the boot", seg.from_boot, severity="warn", node=target)
     for seg in segments:
@@ -90,8 +91,10 @@ def observe_reboot(t: Test, node: str, reboot_command: str) -> None:
         lock = seg.summaries.get("xtables_lock") or Json()
         t.check(f"boot {seg.seq} has pressure records", pressure.int("records", default=0) > 0, node=target)
         t.metric("xtables_lock_held_seconds", lock.float("held_seconds", default=0.0), unit="s", node=target)
-        t.log(f"boot {seg.seq} ({seg.boot_id[:8]}): {seg.stopped - seg.started:.0f}s sampled, "
-              f"{pressure.int('records', default=0)} pressure records, errors={sorted(seg.errors)}")
+        t.log(
+            f"boot {seg.seq} ({seg.boot_id[:8]}): {seg.stopped - seg.started:.0f}s sampled, "
+            f"{pressure.int('records', default=0)} pressure records, errors={sorted(seg.errors)}"
+        )
 
     # The reboots change no configuration. The cleanup waits until the node and its pods are back.
     with t.step("cleanup", node=target):

@@ -54,18 +54,22 @@ def kubelet_config(t: Test, node: str) -> None:
         changed = target.replace_file(CONFIG, with_max_pods(original, MAX_PODS).encode())
         target.run("systemctl restart kubelet", sudo=True)
         t.wait.node_ready(target, timeout="3m")
-        t.check(f"the API reports {MAX_PODS} pods of capacity",
-                t.wait.until(lambda: max_pods(target) == MAX_PODS, timeout="2m", on_timeout="return"),
-                node=target,
-                evidence={"pods": max_pods(target)})
+        t.check(
+            f"the API reports {MAX_PODS} pods of capacity",
+            t.wait.until(lambda: max_pods(target) == MAX_PODS, timeout="2m", on_timeout="return"),
+            node=target,
+            evidence={"pods": max_pods(target)},
+        )
 
     with t.step("restore the kubelet config", node=target):
         changed.undo()
         target.run("systemctl restart kubelet", sudo=True)
-        t.check(f"the API reports {before} pods of capacity again",
-                t.wait.until(lambda: max_pods(target) == before, timeout="3m", on_timeout="return"),
-                node=target,
-                evidence={"pods": max_pods(target)})
+        t.check(
+            f"the API reports {before} pods of capacity again",
+            t.wait.until(lambda: max_pods(target) == before, timeout="3m", on_timeout="return"),
+            node=target,
+            evidence={"pods": max_pods(target)},
+        )
 
     with t.step("change a sysctl", node=target):
         target.run(f"sysctl -w {SYSCTL}=600", sudo=True)

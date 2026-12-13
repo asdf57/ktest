@@ -38,11 +38,12 @@ def watch(t: Test, testbed: Testbed, action: Callable[[], None], whole_boot: boo
 def _wait_quiet(t: Test, node: Node) -> bool:
     """Return True when no portmap process has run for QUIET seconds. Return False after QUIET_MAX."""
     since = [time.monotonic()]
-    return t.wait.until(lambda: _quiet(node, since),
-                        timeout=QUIET_MAX,
-                        interval=1,
-                        what="portmap is quiet",
-                        on_timeout="return") is not None
+    return (
+        t.wait.until(
+            lambda: _quiet(node, since), timeout=QUIET_MAX, interval=1, what="portmap is quiet", on_timeout="return"
+        )
+        is not None
+    )
 
 
 def _quiet(node: Node, since: list[float]) -> bool:

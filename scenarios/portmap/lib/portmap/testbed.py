@@ -59,10 +59,12 @@ class Testbed:
         t, node = self.t, self.node
         t.wait.node_ready(node, timeout="5m")
         t.wait.pods_settled(node, timeout="10m")
-        t.wait.until(lambda: not node.processes(r"^(portmap|ip6?tables)$"),
-                     timeout="5m",
-                     interval=2,
-                     what="no portmap or iptables process runs on the node")
+        t.wait.until(
+            lambda: not node.processes(r"^(portmap|ip6?tables)$"),
+            timeout="5m",
+            interval=2,
+            what="no portmap or iptables process runs on the node",
+        )
 
     def install_portmap(self) -> None:
         """Install the portmap of the test version. clean() installs the original portmap again."""
@@ -73,8 +75,10 @@ class Testbed:
         first = node.run(f"ls {conf_dir}/*.conf {conf_dir}/*.conflist 2>/dev/null | sort | head -n 1").stdout.strip()
         wanted = json.loads(node.file(first) or "{}").get("cniVersion", "")
         if wanted not in self.version.cni_versions:
-            raise RuntimeError(f"{first} has cniVersion {wanted!r}; portmap {self.version.tag} supports"
-                               f" {', '.join(self.version.cni_versions)}")
+            raise RuntimeError(
+                f"{first} has cniVersion {wanted!r}; portmap {self.version.tag} supports"
+                f" {', '.join(self.version.cni_versions)}"
+            )
         node.replace_file(CNI_BIN_DIR + "/portmap", portmap_binary(self.version), mode="0755")
         self.t.log(f"{node.name}: portmap {self.version.tag} is installed ({first}: cniVersion {wanted})")
 
@@ -92,18 +96,18 @@ class Testbed:
         backends = BACKENDS
         # Pause pods on the other nodes, also on control-plane nodes. The Services select them by pod name.
         spec: JSON = {
-            "affinity":
-            not_on(self.node.name),
-            "tolerations": [{
-                "key": key,
-                "operator": "Exists",
-                "effect": "NoSchedule"
-            } for key in ("node-role.kubernetes.io/master", "node-role.kubernetes.io/control-plane")],
+            "affinity": not_on(self.node.name),
+            "tolerations": [
+                {"key": key, "operator": "Exists", "effect": "NoSchedule"}
+                for key in ("node-role.kubernetes.io/master", "node-role.kubernetes.io/control-plane")
+            ],
         }
         t.k8s.apply(pause_set("StatefulSet", "backend", self.namespace, backends, spec))
-        t.wait.until(lambda: len(t.k8s.running_pods(self.namespace, selector="app=backend")) == backends,
-                     timeout="10m",
-                     what=f"{backends} backend pods run")
+        t.wait.until(
+            lambda: len(t.k8s.running_pods(self.namespace, selector="app=backend")) == backends,
+            timeout="10m",
+            what=f"{backends} backend pods run",
+        )
         for first in t.progress(range(0, add, 1000), what=f"add {add} Services in batches of 1000"):
             t.k8s.apply([service(i, self.namespace, backends) for i in range(first, min(first + 1000, add))])
 
@@ -115,14 +119,18 @@ class Testbed:
         room = allocatable - len(t.k8s.pods(node=node)) - 2
         self.pods = min(PODS, room)
         if self.pods < MIN_PODS:
-            raise RuntimeError(f"{node.name} has room for {room} pods ({allocatable} allocatable); the test needs"
-                               f" {MIN_PODS} or more. Remove pods from the node, then run the test again")
+            raise RuntimeError(
+                f"{node.name} has room for {room} pods ({allocatable} allocatable); the test needs"
+                f" {MIN_PODS} or more. Remove pods from the node, then run the test again"
+            )
         spec: JSON = {"nodeSelector": {"kubernetes.io/hostname": node.name}}
         t.k8s.apply(pause_set("Deployment", "work", self.namespace, self.pods, spec))
-        t.wait.until(lambda: self.running() == self.pods,
-                     timeout="15m",
-                     what=f"{self.pods} work pods run on {node.name}",
-                     status=lambda: f"{self.running()} run")
+        t.wait.until(
+            lambda: self.running() == self.pods,
+            timeout="15m",
+            what=f"{self.pods} work pods run on {node.name}",
+            status=lambda: f"{self.running()} run",
+        )
         t.log(f"{self.pods} work pods run on {node.name}")
 
     def running(self) -> int:
@@ -133,32 +141,41 @@ class Testbed:
         chains), and until the NAT table stops growing. Then record the size of the table."""
         t = self.t
         sizes: list[dict[str, int]] = []
-        t.wait.until(lambda: self._programmed(sizes),
-                     timeout="30m",
-                     interval=20,
-                     what="kube-proxy has programmed the rules",
-                     status=lambda: sizes[-1] if sizes else None)
+        t.wait.until(
+            lambda: self._programmed(sizes),
+            timeout="30m",
+            interval=20,
+            what="kube-proxy has programmed the rules",
+            status=lambda: sizes[-1] if sizes else None,
+        )
         for name, value in sizes[-1].items():
             t.metric(name.replace(" ", "_").replace("-", "_").lower() + "_before", value, node=self.node)
         version = self.node.run("iptables --version").stdout.strip()
         t.log(f"{self.node.name}: {version}; NAT table: {sizes[-1]}")
         if "legacy" not in version:
-            t.log("NOTE: the node does not use iptables-legacy. Without full-table writes under the xtables"
-                  " lock, v0.8.6 can pass")
+            t.log(
+                "NOTE: the node does not use iptables-legacy. Without full-table writes under the xtables"
+                " lock, v0.8.6 can pass"
+            )
 
     def _programmed(self, sizes: list[dict[str, int]]) -> bool:
         """Append the rule counts to `sizes`. Return True if the KUBE-SVC chains cover the endpoints and
         the NAT table did not change in the last three counts."""
-        endpoints = sum(1 for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True)
-                        if e.str("subsets", 0, "addresses", 0, "ip", default=""))
+        endpoints = sum(
+            1
+            for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True)
+            if e.str("subsets", 0, "addresses", 0, "ip", default="")
+        )
         sizes.append(self.rules())
         last = [s["nat lines"] for s in sizes[-3:]]
         return sizes[-1]["KUBE-SVC chains"] >= endpoints - 20 and len(last) == 3 and len(set(last)) == 1
 
     def rules(self) -> dict[str, int]:
         """The number of lines in the NAT table, and the number of KUBE-SVC, CNI-DN and CNI-SN chains."""
-        cmd = ("iptables-save -t nat > /run/ktest-nat.txt; wc -l < /run/ktest-nat.txt;"
-               " for c in KUBE-SVC CNI-DN CNI-SN; do grep -c \"^:$c-\" /run/ktest-nat.txt; done;"
-               " rm -f /run/ktest-nat.txt")
+        cmd = (
+            "iptables-save -t nat > /run/ktest-nat.txt; wc -l < /run/ktest-nat.txt;"
+            ' for c in KUBE-SVC CNI-DN CNI-SN; do grep -c "^:$c-" /run/ktest-nat.txt; done;'
+            " rm -f /run/ktest-nat.txt"
+        )
         values = [int(v) for v in self.node.run(cmd, timeout=300, sudo=True).lines()]
         return dict(zip(("nat lines", "KUBE-SVC chains", "CNI-DN chains", "CNI-SN chains"), values))

@@ -67,10 +67,12 @@ def run(t: Test, node_a: Node, node_b: Node, parent: str) -> None:
         vlans += [(node_b, same_b, SAME_VLAN), (node_b, apart_b, APART[1])]
         for node, name, vlan_id in vlans:
             interface = next((i for i in node.interfaces() if i.name == name), None)
-            t.check(f"{node.name}: {name} is VLAN {vlan_id} and up",
-                    interface is not None and interface.vlan_id == vlan_id and interface.up,
-                    node=node,
-                    evidence=dataclasses.asdict(interface) if interface else None)
+            t.check(
+                f"{node.name}: {name} is VLAN {vlan_id} and up",
+                interface is not None and interface.vlan_id == vlan_id and interface.up,
+                node=node,
+                evidence=dataclasses.asdict(interface) if interface else None,
+            )
 
     # (source node, destination node, source interface, destination interface), in both directions
     same = ((node_a, node_b, same_a, same_b), (node_b, node_a, same_b, same_a))

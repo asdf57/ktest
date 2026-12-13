@@ -16,6 +16,7 @@ from .._scenario import Scenario
 @dataclass(frozen=True)
 class Item:
     """A test of the sweep, with its resolved params."""
+
     path: str
     scenario: Scenario
     params: dict[str, Any]

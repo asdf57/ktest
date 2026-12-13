@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from ktest_api.engine.site import Site, SiteError, fill, inventory_nodes, parse, resolve_path
 
-KEYS = ("results", )
+KEYS = ("results",)
 
 
 class _Loader(yaml.SafeLoader):
@@ -87,17 +87,25 @@ def render(opts: InitOptions) -> str:
         become = '""'
     out = [
         "# The ktest site file: how ktest connects to the nodes of this cluster. See DESIGN.md section 4.",
-        f"kubeconfig: {opts.kubeconfig}", "", "ssh:"
+        f"kubeconfig: {opts.kubeconfig}",
+        "",
+        "ssh:",
     ]
-    for key, value in (("user", opts.user), ("identity", opts.identity), ("certificate", opts.certificate),
-                       ("proxy_jump", opts.proxy_jump)):
+    for key, value in (
+        ("user", opts.user),
+        ("identity", opts.identity),
+        ("certificate", opts.certificate),
+        ("proxy_jump", opts.proxy_jump),
+    ):
         if value:
             out.append(f"  {key}: {value}")
     out += [
         f"  become: {become}",
-        "  # strict_host_keys: true   # check the host keys against known_hosts (default: no check)", "",
+        "  # strict_host_keys: true   # check the host keys against known_hosts (default: no check)",
+        "",
         "# ktest gets the nodes from the kube API (name and InternalIP).",
-        "# An entry below sets the fields of the node with the same name.", "discover: true"
+        "# An entry below sets the fields of the node with the same name.",
+        "discover: true",
     ]
     if nodes:
         out.append("nodes:")

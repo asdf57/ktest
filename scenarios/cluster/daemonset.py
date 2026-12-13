@@ -20,46 +20,37 @@ def daemonset(t: Test) -> None:
 
 def run(t: Test) -> None:
     with t.step("start a DaemonSet"):
-        t.k8s.apply({
-            "apiVersion": "apps/v1",
-            "kind": "DaemonSet",
-            "metadata": {
-                "name": "pause",
-                "namespace": NAMESPACE
-            },
-            "spec": {
-                "selector": {
-                    "matchLabels": {
-                        "app": "pause"
-                    }
-                },
-                "template": {
-                    "metadata": {
-                        "labels": {
-                            "app": "pause"
-                        }
+        t.k8s.apply(
+            {
+                "apiVersion": "apps/v1",
+                "kind": "DaemonSet",
+                "metadata": {"name": "pause", "namespace": NAMESPACE},
+                "spec": {
+                    "selector": {"matchLabels": {"app": "pause"}},
+                    "template": {
+                        "metadata": {"labels": {"app": "pause"}},
+                        "spec": {
+                            "tolerations": [{"operator": "Exists"}],
+                            "containers": [{"name": "pause", "image": PAUSE}],
+                        },
                     },
-                    "spec": {
-                        "tolerations": [{
-                            "operator": "Exists"
-                        }],
-                        "containers": [{
-                            "name": "pause",
-                            "image": PAUSE
-                        }]
-                    }
-                }
+                },
             }
-        })
+        )
     with t.step("one pod runs on each node"):
         names = sorted(
-            node.str("metadata", "name") for node in t.k8s.list("v1", "Node")
-            if not node.bool("spec", "unschedulable", default=False))
-        done = t.wait.until(lambda: sorted(p.node or "" for p in t.k8s.running_pods(NAMESPACE)) == names,
-                            timeout="3m",
-                            what="one running pod on each node",
-                            on_timeout="return")
-        t.check(f"one pod runs on each of the {len(names)} nodes",
-                done is not None,
-                evidence={p.name: f"{p.node} {p.state}"
-                          for p in t.k8s.pods(NAMESPACE)})
+            node.str("metadata", "name")
+            for node in t.k8s.list("v1", "Node")
+            if not node.bool("spec", "unschedulable", default=False)
+        )
+        done = t.wait.until(
+            lambda: sorted(p.node or "" for p in t.k8s.running_pods(NAMESPACE)) == names,
+            timeout="3m",
+            what="one running pod on each node",
+            on_timeout="return",
+        )
+        t.check(
+            f"one pod runs on each of the {len(names)} nodes",
+            done is not None,
+            evidence={p.name: f"{p.node} {p.state}" for p in t.k8s.pods(NAMESPACE)},
+        )

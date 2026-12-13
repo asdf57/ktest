@@ -10,7 +10,6 @@ from ktest.engine.site import InitOptions, Settings, load, render
 
 
 class SiteFileTest(unittest.TestCase):
-
     @override
     def setUp(self) -> None:
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
@@ -27,10 +26,13 @@ class SiteFileTest(unittest.TestCase):
         self.assertEqual(s.results.dir, os.path.join(self.dir, "runs"))
 
     def test_mistakes_are_rejected(self) -> None:
-        for text, message in (("kubeconfig: k\nconfirm_reboot: true\n",
-                               "confirm_reboot"), ("kubeconfig: k\nhealth: [x.py]\n", "health"),
-                              ("kubeconfig: k\nresults: {path: x}\n", "path"), ("kubeconfig: k\nbogus: 1\n", "bogus"),
-                              ("kubeconfig: k\nkubeconfig: j\n", "given twice")):
+        for text, message in (
+            ("kubeconfig: k\nconfirm_reboot: true\n", "confirm_reboot"),
+            ("kubeconfig: k\nhealth: [x.py]\n", "health"),
+            ("kubeconfig: k\nresults: {path: x}\n", "path"),
+            ("kubeconfig: k\nbogus: 1\n", "bogus"),
+            ("kubeconfig: k\nkubeconfig: j\n", "given twice"),
+        ):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
                 self.load(text)
 

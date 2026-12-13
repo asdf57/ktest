@@ -17,9 +17,7 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
     if not host_network:
         container["ports"] = ports
     spec: JSON = {
-        "nodeSelector": {
-            "kubernetes.io/hostname": node
-        },
+        "nodeSelector": {"kubernetes.io/hostname": node},
         "terminationGracePeriodSeconds": 1,
         # Without this setting, the thousands of Services in this namespace add too many environment
         # variables (E2BIG).
@@ -34,30 +32,16 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
 def _deployment(name: str, spec: JSON, replicas: int = 1, recreate: bool = True) -> JSON:
     deployment_spec: JSON = {
         "replicas": replicas,
-        "selector": {
-            "matchLabels": {
-                "app": name
-            }
-        },
-        "template": {
-            "metadata": {
-                "labels": {
-                    "app": name
-                }
-            },
-            "spec": spec
-        },
+        "selector": {"matchLabels": {"app": name}},
+        "template": {"metadata": {"labels": {"app": name}}, "spec": spec},
     }
     if recreate:
         deployment_spec["strategy"] = {"type": "Recreate"}
     return {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {
-            "name": name,
-            "namespace": NS
-        },
-        "spec": deployment_spec
+        "metadata": {"name": name, "namespace": NS},
+        "spec": deployment_spec,
     }
 
 
@@ -66,13 +50,7 @@ def work_load(node: str, deployments: int = 80, hostport_deployments: int = 80) 
     `hostport_deployments` pods get 4 unique hostPorts, so portmap works on each CNI ADD and DEL. A
     hostNetwork control Deployment does not use CNI."""
     objects: list[JSON] = [
-        {
-            "apiVersion": "v1",
-            "kind": "Namespace",
-            "metadata": {
-                "name": NS
-            }
-        },
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": NS}},
         # gen-load.sh gives the strategy Recreate only to the work Deployments.
         _deployment("hostnet-control", _pod_spec(node, [], host_network=True), replicas=3, recreate=False),
     ]
@@ -88,22 +66,11 @@ def hostport_daemonset(node: str) -> JSON:
     return {
         "apiVersion": "apps/v1",
         "kind": "DaemonSet",
-        "metadata": {
-            "name": "hostport-ds",
-            "namespace": NS
-        },
+        "metadata": {"name": "hostport-ds", "namespace": NS},
         "spec": {
-            "selector": {
-                "matchLabels": {
-                    "app": "hostport-ds"
-                }
-            },
+            "selector": {"matchLabels": {"app": "hostport-ds"}},
             "template": {
-                "metadata": {
-                    "labels": {
-                        "app": "hostport-ds"
-                    }
-                },
+                "metadata": {"labels": {"app": "hostport-ds"}},
                 "spec": _pod_spec(node, _host_ports(21000)),
             },
         },

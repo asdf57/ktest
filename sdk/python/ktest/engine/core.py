@@ -74,7 +74,8 @@ def convert(typ: str, raw: str) -> Any:
             seconds(raw)
     except ValueError:
         raise ParamError(
-            f"not {'a duration' if typ == 'duration' else 'an int' if typ == 'int' else 'a float'}: {raw!r}") from None
+            f"not {'a duration' if typ == 'duration' else 'an int' if typ == 'int' else 'a float'}: {raw!r}"
+        ) from None
     if typ == "bool":
         if raw.lower() not in BOOLS:
             raise ParamError(f"not true or false: {raw!r}")
@@ -91,7 +92,8 @@ def resolve_params(scenario: Scenario, sets: list[str]) -> dict[str, Any]:
             raise ParamError(f'--set "{s}": use the format key=value')
         if key not in scenario.params:
             raise ParamError(
-                f"--set {key}: test {scenario.name} has no such param (params: {', '.join(sorted(scenario.params))})")
+                f"--set {key}: test {scenario.name} has no such param (params: {', '.join(sorted(scenario.params))})"
+            )
         given[key] = value
     out: dict[str, Any] = {}
     for name, spec in scenario.params.items():
@@ -138,7 +140,7 @@ def explain_lines(compared: dict[str, Any] | None, evidence: Any) -> list[str]:
         lines += [f"{k:<{width}} = {v}" for k, v in values.items()]
     if evidence is not None:
         text = json.dumps(evidence, default=str)
-        lines.append("evidence: " + (text if len(text) <= MAX_EVIDENCE else text[:MAX_EVIDENCE - 3] + "..."))
+        lines.append("evidence: " + (text if len(text) <= MAX_EVIDENCE else text[: MAX_EVIDENCE - 3] + "..."))
     return lines
 
 
@@ -182,7 +184,7 @@ def paint(text: str) -> str:
     lines = []
     for line in text.split("\n"):
         time_part = _TIME.match(line)
-        body = line[time_part.end():] if time_part else line
+        body = line[time_part.end() :] if time_part else line
         for pattern, color, bold in _COLORS:
             body = pattern.sub(lambda m, c=color, b=bold: click.style(m.group(0), fg=c or None, bold=b), body, count=1)
         lines.append((click.style(time_part.group(0), fg="bright_black") if time_part else "") + body)
@@ -200,6 +202,7 @@ def is_terminal(out: TextIO) -> bool:
 @dataclass
 class RunEnv(Env):
     """The environment of a run: the ktest_api environment and the ktest settings."""
+
     settings: Settings
 
 
@@ -245,13 +248,15 @@ class Run:
     """One run of a test, or a session. Its files go to `directory` (default: a new run
     directory, runs/<id>, with runs/latest)."""
 
-    def __init__(self,
-                 env: RunEnv,
-                 scenario: Scenario | str,
-                 out: TextIO | None,
-                 directory: str = "",
-                 path: str = "",
-                 params: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        env: RunEnv,
+        scenario: Scenario | str,
+        out: TextIO | None,
+        directory: str = "",
+        path: str = "",
+        params: dict[str, Any] | None = None,
+    ) -> None:
         """scenario: the test in the file at path, or only a name."""
         self.path = path
         self.name = scenario if isinstance(scenario, str) else scenario.name
@@ -267,12 +272,14 @@ class Run:
         self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
         self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
         self.r = Results(self.dir)
-        self.engine = Engine(env.site,
-                             env.kube,
-                             env.ssh,
-                             env.nodes,
-                             log=self.log.line,
-                             event=lambda name, node, attrs: self.r.event("engine", name, node, attrs))
+        self.engine = Engine(
+            env.site,
+            env.kube,
+            env.ssh,
+            env.nodes,
+            log=self.log.line,
+            event=lambda name, node, attrs: self.r.event("engine", name, node, attrs),
+        )
         self._lock = threading.Lock()
         self._signals = 0  # the signals that arrived during execute
         self._phase = "scenario"  # "collect" after the test
@@ -292,7 +299,8 @@ class Run:
         shutil.copyfile(self.site.path, os.path.join(self.dir, "site.yaml"))
         write_json(os.path.join(self.dir, "params.json"), self.params)
         write_json(
-            os.path.join(self.dir, "run.json"), {
+            os.path.join(self.dir, "run.json"),
+            {
                 "id": self.id,
                 "scenario": self.path,
                 "meta": self.description,
@@ -301,7 +309,8 @@ class Run:
                 "nodes": [n.to_json() for n in self.nodes],
                 "version": version(),
                 "started": timestamp(fraction=False),
-            })
+            },
+        )
 
     def close(self) -> None:
         """Close the log file and the timeline."""
@@ -376,8 +385,10 @@ class Run:
             os.write(2, b"third signal: ktest stops now\n")
             os._exit(128 + signum)
         if self._signals == 1 and self._phase == "scenario":
-            self.log.line("interrupted: the test stops after its running call. Its finally blocks run"
-                          " (send the signal again to stop at once)")
+            self.log.line(
+                "interrupted: the test stops after its running call. Its finally blocks run"
+                " (send the signal again to stop at once)"
+            )
             if in_call():
                 interrupt()  # the call finishes, then raises Cancelled
                 return
@@ -467,13 +478,15 @@ class Run:
             self.log.write(f"\n[{(attrs or {}).get('step', '')}]\n")
         self.r.event("scenario", name, (node or ""), attrs)
 
-    def check(self,
-              name: str,
-              ok: bool,
-              severity: str = "fail",
-              node: str | None = None,
-              evidence: Any = None,
-              compared: dict[str, Any] | None = None) -> None:
+    def check(
+        self,
+        name: str,
+        ok: bool,
+        severity: str = "fail",
+        node: str | None = None,
+        evidence: Any = None,
+        compared: dict[str, Any] | None = None,
+    ) -> None:
         """Record a check. For a check that does not pass, the log also shows `compared` (the
         expression and the values of its names) and the evidence."""
         severity = severity or "fail"
@@ -545,8 +558,9 @@ class _LineWriter(io.TextIOBase):
 # --- entry points -----------------------------------------------------------------------------
 
 
-def run_scenario(ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any],
-                 opts: Options) -> tuple[int, str]:
+def run_scenario(
+    ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any], opts: Options
+) -> tuple[int, str]:
     """Run a described test against a loaded environment. Return the exit code and the run directory."""
     r = Run(env, scenario, opts.out, path=path, params=params)
     try:

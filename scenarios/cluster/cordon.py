@@ -33,40 +33,39 @@ def cordon_node(t: Test, node: Node) -> None:
     """Cordon the node, check that its pod stays Pending, uncordon it, and check that the pod runs."""
     with t.step("cordon the node", node=node):
         node.cordon()
-        t.k8s.apply({
-            "apiVersion": "v1",
-            "kind": "Pod",
-            "metadata": {
-                "name": "pinned-" + node.name,
-                "namespace": NAMESPACE,
-                "labels": {
-                    "ktest/node": node.name
-                }
-            },
-            "spec": {
-                "nodeSelector": {
-                    "kubernetes.io/hostname": node.name
+        t.k8s.apply(
+            {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "metadata": {
+                    "name": "pinned-" + node.name,
+                    "namespace": NAMESPACE,
+                    "labels": {"ktest/node": node.name},
                 },
-                "containers": [{
-                    "name": "pause",
-                    "image": PAUSE
-                }],
-                "terminationGracePeriodSeconds": 0
+                "spec": {
+                    "nodeSelector": {"kubernetes.io/hostname": node.name},
+                    "containers": [{"name": "pause", "image": PAUSE}],
+                    "terminationGracePeriodSeconds": 0,
+                },
             }
-        })
+        )
         time.sleep(10)  # the scheduler tries in this time
         pending = pinned_pods(t, node)[0]
-        t.check("the pod stays Pending on the cordoned node",
-                pending.phase == "Pending" and not pending.node,
-                node=node,
-                evidence=pending.raw.obj("status"))
+        t.check(
+            "the pod stays Pending on the cordoned node",
+            pending.phase == "Pending" and not pending.node,
+            node=node,
+            evidence=pending.raw.obj("status"),
+        )
 
     with t.step("uncordon the node", node=node):
         node.uncordon()
-        running = t.wait.until(lambda: all(p.running for p in pinned_pods(t, node)),
-                               timeout="2m",
-                               what=f"the pod runs on {node.name} after uncordon",
-                               on_timeout="return")
+        running = t.wait.until(
+            lambda: all(p.running for p in pinned_pods(t, node)),
+            timeout="2m",
+            what=f"the pod runs on {node.name} after uncordon",
+            on_timeout="return",
+        )
         t.check("the pod runs after uncordon", running is not None, node=node)
         t.check("the pod runs on the uncordoned node", pinned_pods(t, node)[0].node == node.name, node=node)
 

@@ -24,8 +24,19 @@ from ktest_api.engine.proc import Context, background
 
 from .._paths import sdk_path, shipped
 from ..cli import fail, site_option
-from .core import (Options, ParamError, describe, interrupted, is_terminal, load_env, paint, resolve_params, run,
-                   run_scenario, stamp)
+from .core import (
+    Options,
+    ParamError,
+    describe,
+    interrupted,
+    is_terminal,
+    load_env,
+    paint,
+    resolve_params,
+    run,
+    run_scenario,
+    stamp,
+)
 from .results import ERROR, FAILED, PASSED, STOPPED, first_line, write_json
 from .schedule import Item, groups, plan_text
 from .site import InitOptions, render
@@ -97,18 +108,21 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
 
 @main.command("run")
 @click.argument("paths", nargs=-1, required=True)
-@click.option("--set",
-              "sets",
-              multiple=True,
-              metavar="KEY=VALUE",
-              help="A param of a test (repeatable). With more than one test, ktest gives it to each test that "
-              "has the param.")
+@click.option(
+    "--set",
+    "sets",
+    multiple=True,
+    metavar="KEY=VALUE",
+    help="A param of a test (repeatable). With more than one test, ktest gives it to each test that has the param.",
+)
 @click.option("--repeat", default=1, help="Run each test this number of times.")
 @click.option("--resume", default="", metavar="DIR", help="Continue the sweep in this directory.")
-@click.option("--jobs",
-              default=4,
-              show_default=True,
-              help="At most this number of runs at the same time. Only tests with parallel=True run together.")
+@click.option(
+    "--jobs",
+    default=4,
+    show_default=True,
+    help="At most this number of runs at the same time. Only tests with parallel=True run together.",
+)
 @site_option
 def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, jobs: int, site: str) -> None:
     """Run tests. A path is a test file or a directory. A directory gives each test file in it and in
@@ -162,8 +176,9 @@ def run_one_cmd(path: str, params: str, report: str, site: str) -> None:
 
 def _run_one(ctx: Context, path: str, params: str, report: str, site: str) -> int:
     env = load_env(ctx, site, sys.stdout)
-    code, run_dir = run_scenario(ctx, env, path, describe(path), json.loads(params),
-                                 Options(site, path, [], sys.stdout))
+    code, run_dir = run_scenario(
+        ctx, env, path, describe(path), json.loads(params), Options(site, path, [], sys.stdout)
+    )
     write_json(report, {"code": code, "run_dir": run_dir})
     return code
 
@@ -192,7 +207,7 @@ def ls_cmd(path: str) -> None:
 
 def _show_list(path: str) -> int:
     root = shipped("scenarios")
-    files = scenario_files((scenario_path(path) if path else root, ))
+    files = scenario_files((scenario_path(path) if path else root,))
     rows: list[tuple[str, str]] = []
     for f in files:
         inside = os.path.commonpath([os.path.abspath(f), root]) == root
@@ -222,7 +237,8 @@ def scenario_files(paths: tuple[str, ...]) -> list[str]:
         for directory, subdirs, names in os.walk(path):
             subdirs[:] = sorted(d for d in subdirs if not d.startswith((".", "__")))
             found += [
-                os.path.join(directory, n) for n in sorted(names)
+                os.path.join(directory, n)
+                for n in sorted(names)
                 if n.endswith(".py") and has_scenario(os.path.join(directory, n))
             ]
         if not found:
@@ -240,8 +256,12 @@ def has_scenario(path: str) -> bool:
         if isinstance(node, ast.FunctionDef):
             for decorator in node.decorator_list:
                 target = decorator.func if isinstance(decorator, ast.Call) else decorator
-                if isinstance(target, ast.Name) and target.id == "scenario" or isinstance(
-                        target, ast.Attribute) and target.attr == "scenario":
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "scenario"
+                    or isinstance(target, ast.Attribute)
+                    and target.attr == "scenario"
+                ):
                     return True
     return False
 
@@ -286,11 +306,13 @@ def doctor_cmd(site: str) -> None:
 @click.option("--certificate", default="", help="The SSH certificate.")
 @click.option("--proxy-jump", default="", help="The SSH jump host.")
 @click.option("--become", default="sudo", type=click.Choice(["sudo", "none"]))
-@click.option("--from-ansible-inventory",
-              "inventory",
-              default="",
-              metavar="INVENTORY",
-              help="Read the node addresses and users from this Ansible inventory.")
+@click.option(
+    "--from-ansible-inventory",
+    "inventory",
+    default="",
+    metavar="INVENTORY",
+    help="Read the node addresses and users from this Ansible inventory.",
+)
 @click.option("--group", default="", help="The inventory group to read (default: all).")
 @click.option("--ansible-project-dir", "project_dir", default="", help="The base directory for ansible.play paths.")
 @click.option("--force", is_flag=True, help="Replace a site file that exists.")
@@ -319,6 +341,7 @@ def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
 @dataclass(frozen=True)
 class Sweep:
     """The options of a sweep."""
+
     repeat: int = 1
     resume: str = ""
     jobs: int = 1
@@ -337,8 +360,9 @@ def collect(scenarios: list[str], sets: list[str]) -> list[Item]:
         except ParamError as e:
             problems.append(f"  {os.path.relpath(path)}: {e}")
     if problems:
-        raise ParamError(f"{len(problems)} of {len(scenarios)} tests cannot run. Thus no test runs:\n" +
-                         "\n".join(problems))
+        raise ParamError(
+            f"{len(problems)} of {len(scenarios)} tests cannot run. Thus no test runs:\n" + "\n".join(problems)
+        )
     return items
 
 
@@ -350,8 +374,7 @@ class _SweepState:
         self.total = len(items) * repeat
         self.ledger = os.path.join(directory, "trials.jsonl")
         self.done = {
-            int(e.get("index", 0)): e
-            for e in read_ledger(self.ledger) or [] if e.get("status") in (PASSED, FAILED)
+            int(e.get("index", 0)): e for e in read_ledger(self.ledger) or [] if e.get("status") in (PASSED, FAILED)
         }
         self.statuses = {i: str(e.get("status")) for i, e in self.done.items()}
         self.worst, self.stopped = 0, ""
@@ -370,15 +393,17 @@ class _SweepState:
         item = self.items[index % len(self.items)]
         self.statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: STOPPED}.get(code, ERROR)
         append_ledger(
-            self.ledger, {
+            self.ledger,
+            {
                 "index": index,
                 "scenario": item.path,
                 "repeat": index // len(self.items) + 1,
                 "run_dir": run_dir,
                 "status": self.statuses[index],
                 "exit": code,
-                "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            })
+                "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            },
+        )
         self.worst = max(self.worst, code)
         if self.stopped:
             return
@@ -388,7 +413,8 @@ class _SweepState:
         elif code == 3:
             self.stopped = (
                 f"sweep stopped: {item.scenario.name} stopped before its end, and the site can have its "
-                f"leftovers. See {run_dir}. Its next run removes them. To continue: --resume {self.directory}")
+                f"leftovers. See {run_dir}. Its next run removes them. To continue: --resume {self.directory}"
+            )
 
     def summary(self) -> str:
         lines = ["", "summary:"]
@@ -414,8 +440,9 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
     directory = opts.resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)
     state = _SweepState(items, repeat, directory, out)
-    state.say(f"sweep {directory}: {len(items)} tests x {repeat} = {state.total} runs "
-              f"({len(state.done)} already done)\n")
+    state.say(
+        f"sweep {directory}: {len(items)} tests x {repeat} = {state.total} runs ({len(state.done)} already done)\n"
+    )
     for r in range(repeat):
         for group in groups(items, opts.jobs):
             todo = [r * len(items) + i for i in group if r * len(items) + i not in state.done]
@@ -425,8 +452,9 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
                 index = todo[0]
                 item = items[index % len(items)]
                 state.say(f"\n━━ {state.label(index)}\n")
-                code, run_dir = run_scenario(ctx, env, item.path, item.scenario, item.params,
-                                             Options(site_path, item.path, [], out))
+                code, run_dir = run_scenario(
+                    ctx, env, item.path, item.scenario, item.params, Options(site_path, item.path, [], out)
+                )
                 state.finish(index, code, run_dir)
                 continue
             state.say(f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
@@ -445,15 +473,20 @@ class _Child:
     started: float
 
 
-def _together(site_path: str, directory: str, runs: list[tuple[int, Item]], opts: Sweep, say: Callable[[str], None],
-              finish: Callable[[int, int, str], None]) -> None:
+def _together(
+    site_path: str,
+    directory: str,
+    runs: list[tuple[int, Item]],
+    opts: Sweep,
+    say: Callable[[str], None],
+    finish: Callable[[int, int, str], None],
+) -> None:
     """Run a group of parallel runs, each in its own `ktest _run-one` process, at most opts.jobs at the
     same time."""
     pending = list(runs)
     running: list[_Child] = []
     previous = {
-        s: signal.signal(s, functools.partial(_forward_signal, running))
-        for s in (signal.SIGINT, signal.SIGTERM)
+        s: signal.signal(s, functools.partial(_forward_signal, running)) for s in (signal.SIGINT, signal.SIGTERM)
     }
     try:
         while pending or running:
@@ -469,8 +502,10 @@ def _together(site_path: str, directory: str, runs: list[tuple[int, Item]], opts
                 code, run_dir = _child_result(c)
                 finish(c.index, code, run_dir)
                 status = {0: PASSED, 1: FAILED, 2: ERROR, 3: STOPPED}.get(code, ERROR)
-                say(f"  {status:<6} [{c.index + 1}] {os.path.relpath(c.item.path)} "
-                    f"({time.monotonic() - c.started:.0f}s) {run_dir or c.output}\n")
+                say(
+                    f"  {status:<6} [{c.index + 1}] {os.path.relpath(c.item.path)} "
+                    f"({time.monotonic() - c.started:.0f}s) {run_dir or c.output}\n"
+                )
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
@@ -490,15 +525,22 @@ def _start_child(site_path: str, directory: str, index: int, item: Item) -> _Chi
     signal)."""
     base = os.path.join(directory, f"{index + 1}-{item.scenario.name}")
     args = [
-        sys.executable, "-m", "ktest.engine", "_run-one", item.path, "--site", site_path, "--params",
-        json.dumps(item.params), "--report", base + ".json"
+        sys.executable,
+        "-m",
+        "ktest.engine",
+        "_run-one",
+        item.path,
+        "--site",
+        site_path,
+        "--params",
+        json.dumps(item.params),
+        "--report",
+        base + ".json",
     ]
     with open(base + ".out", "wb") as output:
-        proc = subprocess.Popen(args,
-                                stdin=subprocess.DEVNULL,
-                                stdout=output,
-                                stderr=subprocess.STDOUT,
-                                start_new_session=True)
+        proc = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True
+        )
     return _Child(index, item, proc, base + ".json", base + ".out", time.monotonic())
 
 
@@ -586,15 +628,25 @@ def compare(paths: list[str], out: TextIO) -> None:
         for k in sorted(values):
             v = sorted(values[k])
             rows.append(
-                [f"  {k}", f"median {v[len(v) // 2]:.1f}", f"min {v[0]:.1f}", f"max {v[-1]:.1f}", f"n={len(v)}"])
+                [f"  {k}", f"median {v[len(v) // 2]:.1f}", f"min {v[0]:.1f}", f"max {v[-1]:.1f}", f"n={len(v)}"]
+            )
     out.write(table(rows))
 
 
 # --- doctor ---------------------------------------------------------------------------------------
 
 NODE_TOOLS = [
-    "iptables", "iptables-save", "nft", "tc", "ip", "bridge", "conntrack", "journalctl", "systemctl", "systemd-run",
-    "crictl"
+    "iptables",
+    "iptables-save",
+    "nft",
+    "tc",
+    "ip",
+    "bridge",
+    "conntrack",
+    "journalctl",
+    "systemctl",
+    "systemd-run",
+    "crictl",
 ]
 
 
@@ -609,8 +661,10 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     out.write(f"cluster:  {env.kube.host} (kubernetes {server}), {len(env.nodes)} nodes\n")
     try:
         Runner(env.site.ansible, lambda _: None).available()
-        out.write(f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", '
-                  f'inventory "{env.site.ansible.inventory}"\n')
+        out.write(
+            f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", '
+            f'inventory "{env.site.ansible.inventory}"\n'
+        )
     except AnsibleError as e:
         out.write(f"ansible:  not available ({e}). A call to ansible.play fails.\n")
     sdk = sdk_path()
@@ -644,9 +698,11 @@ def _check_into(ctx: Context, env: Env, i: int, reports: list[dict[str, Any]]) -
 def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
     n = env.nodes[i]
     cctx = ctx.with_timeout(30)
-    script = ("cat /proc/sys/kernel/random/boot_id\nuname -r\ndate +%s.%N\nPATH=$PATH:/usr/sbin:/sbin\nfor t in " +
-              " ".join(NODE_TOOLS) +
-              '; do\n  if ! command -v "$t" >/dev/null 2>&1; then\n    echo "missing:$t"\n  fi\ndone')
+    script = (
+        "cat /proc/sys/kernel/random/boot_id\nuname -r\ndate +%s.%N\nPATH=$PATH:/usr/sbin:/sbin\nfor t in "
+        + " ".join(NODE_TOOLS)
+        + '; do\n  if ! command -v "$t" >/dev/null 2>&1; then\n    echo "missing:$t"\n  fi\ndone'
+    )
     before = time.time_ns()
     try:
         res = env.ssh.run(cctx, n, script, False)
@@ -668,7 +724,7 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
         "kernel": lines[1],
         "skew": skew,
         "missing": [line.removeprefix("missing:") for line in lines[3:] if line.startswith("missing:")],
-        "sudo": "not used"
+        "sudo": "not used",
     }
     if env.site.ssh.become == "sudo":
         try:

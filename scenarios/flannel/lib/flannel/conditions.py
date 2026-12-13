@@ -48,93 +48,110 @@ class Chaos(Enum):
     KILL_HOLD_SCRIPT = BootCommand(70, 'pkill -KILL -f "sbin/flannel-first\\$"')
     """Send SIGKILL to the hold script (flannel-first) 70 s after the boot starts."""
 
-    RESTART_HOLD_SERVICE = BootCommand(70, 'systemctl restart flannel-first')
+    RESTART_HOLD_SERVICE = BootCommand(70, "systemctl restart flannel-first")
     """Restart the flannel-first service 70 s after the boot starts."""
 
     STOP_START_HOLD_SERVICE_LOOP = BootCommand(
         55,
-        'for i in 1 2 3 4 5 6 7 8; do systemctl stop flannel-first; sleep 2; systemctl start flannel-first; sleep 2; '
-        'systemctl kill -s KILL flannel-first; sleep 2; systemctl start flannel-first; sleep 2; done')
+        "for i in 1 2 3 4 5 6 7 8; do systemctl stop flannel-first; sleep 2; systemctl start flannel-first; sleep 2; "
+        "systemctl kill -s KILL flannel-first; sleep 2; systemctl start flannel-first; sleep 2; done",
+    )
     """From 55 s: stop, start, kill and start the flannel-first service 8 times."""
 
     RESTART_KUBELET_WHILE_SETTLING = BootCommand(
-        20, 'until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 3; systemctl restart kubelet')
+        20, "until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 3; systemctl restart kubelet"
+    )
     """Restart kubelet 3 s after Flannel is ready."""
 
     RESTART_CONTAINERD_WHILE_SETTLING = BootCommand(
-        20, 'until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 3; systemctl restart containerd')
+        20, "until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 3; systemctl restart containerd"
+    )
     """Restart containerd 3 s after Flannel is ready."""
 
     REMOVE_HELD_KUBE_PROXY_CONTAINER = BootCommand(
-        70, 'timeout 120 crictl rm -f $(crictl ps -q --name "^kube-proxy\\$"); '
-        'logger -t homelab-boot-chaos "crictl rm of the frozen kube-proxy: rc=$?"')
+        70,
+        'timeout 120 crictl rm -f $(crictl ps -q --name "^kube-proxy\\$"); '
+        'logger -t homelab-boot-chaos "crictl rm of the frozen kube-proxy: rc=$?"',
+    )
     """Remove the frozen kube-proxy container (crictl rm -f) 70 s after the boot starts."""
 
     REMOVE_KUBE_PROXY_CONTAINER_WHILE_SETTLING = BootCommand(
-        20, 'until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 4; '
+        20,
+        "until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 4; "
         'timeout 120 crictl rm -f $(crictl ps -q --name "^kube-proxy\\$"); '
-        'logger -t homelab-boot-chaos "crictl rm of kube-proxy: rc=$?"')
+        'logger -t homelab-boot-chaos "crictl rm of kube-proxy: rc=$?"',
+    )
     """Remove the kube-proxy container (crictl rm -f) 4 s after Flannel is ready."""
 
     KILL_FLANNELD_BEFORE_READY = BootCommand(
         20,
-        'n=0; until [ -s /run/flannel/subnet.env ] || [ $n -ge 3 ]; do pkill -KILL -x flanneld && n=$((n+1)); sleep 2; '
-        'done; logger -t homelab-boot-chaos "killed flanneld $n times"')
+        "n=0; until [ -s /run/flannel/subnet.env ] || [ $n -ge 3 ]; do pkill -KILL -x flanneld && n=$((n+1)); sleep 2; "
+        'done; logger -t homelab-boot-chaos "killed flanneld $n times"',
+    )
     """Send SIGKILL to flanneld, a maximum of 3 times, before it is ready."""
 
     DELETE_HOLD_SCRIPT_THEN_KILL = BootCommand(
-        70, 'cp -a /usr/local/sbin/flannel-first /root/flannel-first.keep; rm -f /usr/local/sbin/flannel-first; '
-        'systemctl kill -s KILL flannel-first; sleep 700; mv /root/flannel-first.keep /usr/local/sbin/flannel-first')
+        70,
+        "cp -a /usr/local/sbin/flannel-first /root/flannel-first.keep; rm -f /usr/local/sbin/flannel-first; "
+        "systemctl kill -s KILL flannel-first; sleep 700; mv /root/flannel-first.keep /usr/local/sbin/flannel-first",
+    )
     """Delete the hold script from the disk, and send SIGKILL to the service. Put the script back
     after 700 s."""
 
     CLOCK_JUMP = BootCommand(
-        60, 'L=/var/log/homelab-boot-chaos.log; '
-        't() { systemctl show -p NextElapseUSecMonotonic --value $(systemctl list-units --all --no-legend '
+        60,
+        "L=/var/log/homelab-boot-chaos.log; "
+        "t() { systemctl show -p NextElapseUSecMonotonic --value $(systemctl list-units --all --no-legend "
         '"flannel-startup-hold-release-*.timer" | awk "{print \\$1}") | tr "\\n" " "; '
         '}; echo "== clockjump uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%T) timers due: $(t)" >> $L; '
         'date -s "+45 minutes" > /dev/null; sleep 30; '
         'echo "forward: uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%T) timers due: $(t)" >> $L; '
         'date -s "-90 minutes" > /dev/null; sleep 30; '
         'echo "backward: uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%T) timers due: $(t)" >> $L; '
-        'systemctl restart systemd-timesyncd; sleep 20; '
+        "systemctl restart systemd-timesyncd; sleep 20; "
         'echo "resynced: uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%T) synced=$(timedatectl show -p '
-        'NTPSynchronized --value)" >> $L')
+        'NTPSynchronized --value)" >> $L',
+    )
     """Move the wall clock +45 min, then -90 min. Then let NTP set the clock again."""
 
     CLOCK_JUMP_WITHOUT_NTP = BootCommand(
-        60, 'L=/var/log/homelab-boot-chaos.log; '
-        't() { systemctl show -p NextElapseUSecMonotonic --value $(systemctl list-units --all --no-legend '
+        60,
+        "L=/var/log/homelab-boot-chaos.log; "
+        "t() { systemctl show -p NextElapseUSecMonotonic --value $(systemctl list-units --all --no-legend "
         '"flannel-startup-hold-release-*.timer" | awk "{print \\$1}") | tr "\\n" " "; '
-        '}; systemctl stop systemd-timesyncd; '
+        "}; systemctl stop systemd-timesyncd; "
         'echo "== clockhold uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%F_%T) timers due: $(t)" >> $L; '
         'date -s "+45 minutes" >> $L 2>&1; sleep 30; '
         'echo "forward: uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%F_%T) timers due: $(t)" >> $L; '
         'date -s "-90 minutes" >> $L 2>&1; sleep 30; '
         'echo "backward: uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%F_%T) timers due: $(t)" >> $L; '
-        'systemctl start systemd-timesyncd; sleep 20; '
+        "systemctl start systemd-timesyncd; sleep 20; "
         'echo "resynced: uptime $(cut -d. -f1 /proc/uptime) wall $(date -u +%F_%T) synced=$(timedatectl show -p '
-        'NTPSynchronized --value)" >> $L')
+        'NTPSynchronized --value)" >> $L',
+    )
     """The same clock jumps, with timesyncd stopped."""
 
     OVERWRITE_GATED_PORTMAP = BootCommand(
-        30, 'L=/var/log/homelab-boot-chaos.log; s=/opt/cni/bin/portmap; src=/run/flannel-startup-hold/portmap.real; '
+        30,
+        "L=/var/log/homelab-boot-chaos.log; s=/opt/cni/bin/portmap; src=/run/flannel-startup-hold/portmap.real; "
         '[ -s $src ] || { echo "== pmwrite: no gate copy, nothing done" >> $L; exit 0; }; cp $src /root/portmap.keep; '
-        'want=$(sha256sum < /root/portmap.keep); cp -f /root/portmap.keep $s 2>> $L; a=$?; '
-        'cp /root/portmap.keep $s.new 2>> $L; mv -f $s.new $s 2>> $L; b=$?; rm -f $s.new; '
-        'install -m 0755 /root/portmap.keep $s 2>> $L; c=$?; '
+        "want=$(sha256sum < /root/portmap.keep); cp -f /root/portmap.keep $s 2>> $L; a=$?; "
+        "cp /root/portmap.keep $s.new 2>> $L; mv -f $s.new $s 2>> $L; b=$?; rm -f $s.new; "
+        "install -m 0755 /root/portmap.keep $s 2>> $L; c=$?; "
         'echo "== pmwrite uptime $(cut -d. -f1 /proc/uptime): gated=$(mountpoint -q $s && echo yes || echo no) '
         'overwrite rc=$a rename rc=$b install rc=$c" >> $L; '
-        'until [ -s /run/flannel/subnet.env ]; do sleep 1; done; sleep 90; '
+        "until [ -s /run/flannel/subnet.env ]; do sleep 1; done; sleep 90; "
         'echo "after the hold: uptime $(cut -d. -f1 /proc/uptime) gated=$(mountpoint -q $s && echo yes || echo no) '
         'plugin unchanged=$([ "$(sha256sum < $s)" = "$want" ] && echo yes || echo NO) files=$(ls /opt/cni/bin | wc '
         '-l)" >> $L; '
-        'rm -f /root/portmap.keep')
+        "rm -f /root/portmap.keep",
+    )
     """Try to replace the gated portmap plugin (overwrite, rename, install) 30 s after the boot
     starts."""
 
     KILL_FLANNELD_AFTER_READY = BootCommand(
-        20, 'until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 3; pkill -KILL -x flanneld')
+        20, "until [ -s /run/flannel/subnet.env ]; do sleep 0.2; done; sleep 3; pkill -KILL -x flanneld"
+    )
     """Send SIGKILL to flanneld 3 s after it is ready."""
 
 
@@ -184,17 +201,16 @@ FLANNEL_IMAGES = ["ghcr.io/flannel-io/flannel-cni-plugin:v1.9.1-flannel3", "ghcr
 
 # Experiments of earlier investigations: always off.
 ALWAYS_OFF = [
-    "{exp}/boot_delay/play.yml", "{work}/cni_conf_remove/play.yml", "{work}/uncordon_after_flannel/play.yml",
-    "{work}/exec_trace/play.yml"
+    "{exp}/boot_delay/play.yml",
+    "{work}/cni_conf_remove/play.yml",
+    "{work}/uncordon_after_flannel/play.yml",
+    "{work}/exec_trace/play.yml",
 ]
 
 
-def toggle(t: Test,
-           play: str,
-           node: Node | None,
-           on: bool,
-           vars: JSON | None = None,
-           env: dict[str, str] | None = None) -> None:
+def toggle(
+    t: Test, play: str, node: Node | None, on: bool, vars: JSON | None = None, env: dict[str, str] | None = None
+) -> None:
     """Run an experiment play: mode=install with its vars, or mode=uninstall. Use node=None for the
     localhost plays. The trial does not undo it, because each trial sets all experiments."""
     if on:
@@ -215,24 +231,35 @@ def apply(t: Test, lab: Lab, conditions: Conditions, script: str) -> None:
         toggle(t, play.format(exp=exp, work=work), node, False)
     toggle(t, f"{work}/multus_readiness/play.yml", None, False, env=kubectl)
     toggle(
-        t, f"{exp}/lock_contention/play.yml", node, conditions.lock_contention_loops > 0, {
+        t,
+        f"{exp}/lock_contention/play.yml",
+        node,
+        conditions.lock_contention_loops > 0,
+        {
             "lock_contention_loops": conditions.lock_contention_loops,
-            "lock_contention_decay_target": SETTLED_SANDBOXES if conditions.lock_contention_decays else 0
-        })
+            "lock_contention_decay_target": SETTLED_SANDBOXES if conditions.lock_contention_decays else 0,
+        },
+    )
     # containerd_wipe is the production boot flow of the lab. It is always on, and it gets the Flannel
     # images and the pause image before the boot.
-    toggle(t, f"{exp}/containerd_wipe/play.yml", node, True, {
-        "containerd_wipe_prefetch": True,
-        "containerd_wipe_prefetch_images": [*FLANNEL_IMAGES, "registry.k8s.io/pause:3.6"]
-    })
-    toggle(t,
-           f"{exp}/api_endpoint_env/play.yml",
-           None,
-           conditions.api_endpoint_direct, {
-               "api_endpoint_host": lab.api_host,
-               "api_endpoint_port": 6443
-           },
-           env=kubectl)
+    toggle(
+        t,
+        f"{exp}/containerd_wipe/play.yml",
+        node,
+        True,
+        {
+            "containerd_wipe_prefetch": True,
+            "containerd_wipe_prefetch_images": [*FLANNEL_IMAGES, "registry.k8s.io/pause:3.6"],
+        },
+    )
+    toggle(
+        t,
+        f"{exp}/api_endpoint_env/play.yml",
+        None,
+        conditions.api_endpoint_direct,
+        {"api_endpoint_host": lab.api_host, "api_endpoint_port": 6443},
+        env=kubectl,
+    )
     # Pod IP reservations that leak from the previous boot can use all addresses. Release them.
     t.ansible.play(f"{exp}/ipam_gc/play.yml", limit=node, vars={"mode": "run"})
     _startup_script(t, lab, script)
@@ -240,17 +267,20 @@ def apply(t: Test, lab: Lab, conditions: Conditions, script: str) -> None:
     if conditions.hostport_pods is not None:
         # This changes the long-lived load of the lab. The trial does not undo it.
         t.k8s.apply(work_load(node.name, 80, conditions.hostport_pods))
-    toggle(t, f"{work}/cpu_hog/play.yml", node, conditions.cpu_hog_loops > 0,
-           {"cpu_hog_loops": conditions.cpu_hog_loops})
+    toggle(
+        t, f"{work}/cpu_hog/play.yml", node, conditions.cpu_hog_loops > 0, {"cpu_hog_loops": conditions.cpu_hog_loops}
+    )
     if conditions.hostport_daemonset:
         t.k8s.apply(hostport_daemonset(node.name))
         # The trial does not need this wait. It gives the rollout more time after the contention of the
         # previous trial.
-        t.wait.until(lambda: _daemonset_ready(t),
-                     timeout=300,
-                     interval=5,
-                     what="the hostport-ds rollout is complete",
-                     on_timeout="return")
+        t.wait.until(
+            lambda: _daemonset_ready(t),
+            timeout=300,
+            interval=5,
+            what="the hostport-ds rollout is complete",
+            on_timeout="return",
+        )
     elif t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) is not None:
         t.k8s.delete("apps/v1", "DaemonSet", "hostport-ds", namespace=NS)
     if conditions.chaos:
@@ -272,17 +302,25 @@ def _startup_script(t: Test, lab: Lab, script: str) -> None:
     if found is None:
         raise ValueError(f"script version {script!r} is not vN")
     if int(found.group(1)) >= 11:
-        toggle(t, f"{lab.lab_dir}/flannel_first_v11/play.yml", lab.node, True, {
-            "flannel_first_script": path,
-            "flannel_first_runtime_max_seconds": BEFORE_KUBELET_RUNTIME_MAX
-        })
+        toggle(
+            t,
+            f"{lab.lab_dir}/flannel_first_v11/play.yml",
+            lab.node,
+            True,
+            {"flannel_first_script": path, "flannel_first_runtime_max_seconds": BEFORE_KUBELET_RUNTIME_MAX},
+        )
     else:
         toggle(
-            t, after_kubelet, lab.node, True, {
+            t,
+            after_kubelet,
+            lab.node,
+            True,
+            {
                 "flannel_first_script": path,
                 "flannel_first_needs_jq": True,
-                "flannel_first_runtime_max_seconds": AFTER_KUBELET_RUNTIME_MAX
-            })
+                "flannel_first_runtime_max_seconds": AFTER_KUBELET_RUNTIME_MAX,
+            },
+        )
 
 
 def _daemonset_ready(t: Test) -> bool:
@@ -323,7 +361,8 @@ def at_next_boot(node: Node, boot_command: BootCommand) -> None:
         f"cat > /etc/systemd/system/{TAG}.service <<'EOF_UNIT'\n{UNIT}EOF_UNIT\n"
         f"printf '%s\\n%s\\n' {boot_command.at} {shlex.quote(boot_command.command)} > /var/lib/{TAG}.armed\n"
         f"systemctl daemon-reload && systemctl enable --quiet {TAG}.service",
-        sudo=True)
+        sudo=True,
+    )
 
 
 def disarm(node: Node) -> None:
@@ -331,4 +370,5 @@ def disarm(node: Node) -> None:
     node.run(
         f"systemctl disable --quiet {TAG}.service 2>/dev/null; rm -f /etc/systemd/system/{TAG}.service "
         f"/usr/local/sbin/{TAG} /var/lib/{TAG}.armed; systemctl daemon-reload",
-        sudo=True)
+        sudo=True,
+    )

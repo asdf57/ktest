@@ -51,6 +51,7 @@ class Segment:
 @dataclass
 class _Running:
     """The unit of an observation on one node."""
+
     unit: str
     dir: str  # the data on the node: one directory for each boot ID
     first_boot: str  # the boot ID when the observation started
@@ -59,6 +60,7 @@ class _Running:
 @dataclass
 class Observation:
     """The samplers that run on the nodes. See Test.observe."""
+
     id: int
     samplers: list[str]
     max_age: float
@@ -125,15 +127,17 @@ class Observer:
                 return
             self.cleaned.add(n.name)
         units = f"/etc/systemd/system/ktest-agent-{self.t.name}-o*.service"
-        n.run(f"""for f in {units}; do
+        n.run(
+            f"""for f in {units}; do
   [ -e "$f" ] || continue
   systemctl disable --quiet --now "$(basename "$f")" 2>/dev/null
   rm -f "$f"
 done
 systemctl daemon-reload
 rm -rf {self.node_dir}""",
-              timeout=120,
-              sudo=True)
+            timeout=120,
+            sudo=True,
+        )
 
     def _start(self, obs: Observation, n: Node) -> None:
         """Install and start the unit of the observation on the node.
@@ -186,7 +190,8 @@ cat /proc/sys/kernel/random/boot_id"""
                 f"systemctl disable --quiet --now {s.unit} 2>/dev/null; rm -f /etc/systemd/system/{s.unit};"
                 " systemctl daemon-reload",
                 timeout=60,
-                sudo=True)
+                sudo=True,
+            )
             if n.run(f"test -d {s.dir}", timeout=30, check=False, sudo=True).ok:
                 n.pull(s.dir, local)
             others = any(n.name in o.running for o in self.observations)
@@ -197,7 +202,8 @@ cat /proc/sys/kernel/random/boot_id"""
         except KtestError as e:
             self.t.log(f"observe {obs.id} on {n.name}: the data is lost: {e}")
             obs.segments.setdefault(n.name, []).append(
-                Segment(1, "", False, 0.0, 0.0, os.path.relpath(local, self.t.run_dir), {}, {"segment": str(e)}))
+                Segment(1, "", False, 0.0, 0.0, os.path.relpath(local, self.t.run_dir), {}, {"segment": str(e)})
+            )
             return
         boots = os.listdir(local) if os.path.isdir(local) else []
         boots.sort(key=lambda b: _started_ts(os.path.join(local, b)))
@@ -205,8 +211,9 @@ cat /proc/sys/kernel/random/boot_id"""
             self.t.log(f"observe {obs.id} on {n.name}: no data on the node")
         for seq, boot in enumerate(boots, start=1):
             directory = os.path.join(local, boot)
-            segment = Segment(seq, boot, boot != s.first_boot, 0.0, 0.0, os.path.relpath(directory, self.t.run_dir), {},
-                              {})
+            segment = Segment(
+                seq, boot, boot != s.first_boot, 0.0, 0.0, os.path.relpath(directory, self.t.run_dir), {}, {}
+            )
             _read(segment, directory, obs.samplers)
             obs.segments.setdefault(n.name, []).append(segment)
 

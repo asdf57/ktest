@@ -19,17 +19,8 @@ def pause_pod(namespace: str, name: str) -> JSON:
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {
-            "name": name,
-            "namespace": namespace
-        },
-        "spec": {
-            "containers": [{
-                "name": "pause",
-                "image": PAUSE
-            }],
-            "terminationGracePeriodSeconds": 0
-        }
+        "metadata": {"name": name, "namespace": namespace},
+        "spec": {"containers": [{"name": "pause", "image": PAUSE}], "terminationGracePeriodSeconds": 0},
     }
 
 
@@ -51,10 +42,12 @@ def run(t: Test, count: int, namespace: str) -> None:
         for i in range(count):
             t.k8s.apply(pause_pod(namespace, f"pause-{i}"))
 
-        running = t.wait.until(lambda: len(t.k8s.running_pods(namespace)) == count,
-                               timeout="3m",
-                               what=f"{count} pods run",
-                               on_timeout="return")
+        running = t.wait.until(
+            lambda: len(t.k8s.running_pods(namespace)) == count,
+            timeout="3m",
+            what=f"{count} pods run",
+            on_timeout="return",
+        )
 
         t.check(f"all {count} pods run", running is not None, evidence={p.name: p.state for p in t.k8s.pods(namespace)})
         t.check("each pod has a node", all(p.node for p in t.k8s.pods(namespace)))
@@ -65,13 +58,12 @@ def run(t: Test, count: int, namespace: str) -> None:
         for pod in t.k8s.pods(namespace):
             t.k8s.delete("v1", "Pod", pod.name, namespace=namespace)
 
-        gone = t.wait.until(lambda: not t.k8s.pods(namespace),
-                            timeout="2m",
-                            what="the pods are gone",
-                            on_timeout="return")
+        gone = t.wait.until(
+            lambda: not t.k8s.pods(namespace), timeout="2m", what="the pods are gone", on_timeout="return"
+        )
 
-        t.check("all pods are gone after the delete",
-                gone is not None,
-                evidence=[p.name for p in t.k8s.pods(namespace)])
+        t.check(
+            "all pods are gone after the delete", gone is not None, evidence=[p.name for p in t.k8s.pods(namespace)]
+        )
 
         t.metric("pods_gone_after", time.monotonic() - started, unit="s")

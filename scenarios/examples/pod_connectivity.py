@@ -21,20 +21,10 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {
-            "name": name,
-            "namespace": namespace,
-            "labels": {
-                "app": "ktest-connectivity"
-            }
-        },
+        "metadata": {"name": name, "namespace": namespace, "labels": {"app": "ktest-connectivity"}},
         "spec": {
             "nodeName": node,  # no scheduler: the pod goes directly to the node
-            "containers": [{
-                "name": "pause",
-                "image": PAUSE,
-                "imagePullPolicy": "IfNotPresent"
-            }],
+            "containers": [{"name": "pause", "image": PAUSE, "imagePullPolicy": "IfNotPresent"}],
             "terminationGracePeriodSeconds": 0,
         },
     }
@@ -57,18 +47,22 @@ def run(t: Test, mtu: int, namespace: str) -> None:
     with t.step("start one pod on each node"):
         for node in nodes:
             t.k8s.apply(pause_pod(namespace, f"pod-{node.name}", node.name))
-        t.wait.until(lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes),
-                     timeout="3m",
-                     what="the pods are ready")
+        t.wait.until(
+            lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes),
+            timeout="3m",
+            what="the pods are ready",
+        )
         pods = t.k8s.pods(namespace)
 
     with t.step("each pod has a working eth0"):
         for pod in pods:
             eth0 = [i for i in pod.interfaces() if i.name == "eth0"]
-            t.check(f"{pod.label}: eth0 is up and has an address",
-                    bool(eth0 and eth0[0].up and eth0[0].addresses),
-                    node=pod.node,
-                    evidence=eth0)
+            t.check(
+                f"{pod.label}: eth0 is up and has an address",
+                bool(eth0 and eth0[0].up and eth0[0].addresses),
+                node=pod.node,
+                evidence=eth0,
+            )
 
     with t.step("each pod reaches the other pods"):
         for source in pods:

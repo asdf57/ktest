@@ -46,15 +46,13 @@ def compute_status(checks: list[Record], errors: list[str], started: bool, compl
 
 
 class Results:
-
     def __init__(self, directory: str) -> None:
         self.dir = directory
         self._lock = threading.Lock()
         self.checks: list[Record] = []
         self.metrics: list[Record] = []
         self.errors: list[str] = []
-        self._timeline = open(os.path.join(directory, "timeline.jsonl"), "a",
-                              encoding="utf-8")  # noqa: SIM115 - closed in finish
+        self._timeline = open(os.path.join(directory, "timeline.jsonl"), "a", encoding="utf-8")  # noqa: SIM115 - closed in finish
 
     def event(self, source: str, name: str, node: str = "", attrs: dict[str, Any] | None = None) -> None:
         """Add an event to the timeline."""
@@ -113,7 +111,7 @@ class Results:
         with self._lock:
             v: Record = {
                 "status": compute_status(self.checks, self.errors, started, completed),
-                "checks": list(self.checks)
+                "checks": list(self.checks),
             }
             if self.errors:
                 v["errors"] = list(self.errors)
@@ -137,8 +135,10 @@ def print_verdicts(v: Record, out: Callable[[str], None], run_dir: str) -> None:
     for e in v.get("errors") or []:
         lines.append(f"  ERROR {first_line(e)}")
     if v["status"] == STOPPED:
-        lines.append("  STOPPED: the test stopped before its end. Its cleanup may not have run."
-                     " The next run of the test removes the leftovers at its start.")
+        lines.append(
+            "  STOPPED: the test stopped before its end. Its cleanup may not have run."
+            " The next run of the test removes the leftovers at its start."
+        )
     lines.append("")
     lines.append(f"{v['status']}  ({run_dir})")
     out("\n".join(lines) + "\n")
@@ -155,18 +155,24 @@ def write_junit(path: str, scenario: str, v: Record) -> None:
     for c in v.get("checks") or []:
         if c["verdict"] == "fail":
             evidence = json.dumps(c.get("evidence"))
-            cases.append(f'  <testcase name="{_xml(c["name"])}">\n'
-                         f'    <failure message="check failed">{_xml(evidence)}</failure>\n  </testcase>')
+            cases.append(
+                f'  <testcase name="{_xml(c["name"])}">\n'
+                f'    <failure message="check failed">{_xml(evidence)}</failure>\n  </testcase>'
+            )
             failures += 1
         else:
             cases.append(f'  <testcase name="{_xml(c["name"])}"></testcase>')
     for e in v.get("errors") or []:
-        cases.append(f'  <testcase name="scenario error">\n'
-                     f'    <error message="{_xml(first_line(e))}">{_xml(e)}</error>\n  </testcase>')
+        cases.append(
+            f'  <testcase name="scenario error">\n'
+            f'    <error message="{_xml(first_line(e))}">{_xml(e)}</error>\n  </testcase>'
+        )
         errors += 1
     if v["status"] == STOPPED:
-        cases.append('  <testcase name="end of the test">\n'
-                     '    <error message="the test stopped before its end"></error>\n  </testcase>')
+        cases.append(
+            '  <testcase name="end of the test">\n'
+            '    <error message="the test stopped before its end"></error>\n  </testcase>'
+        )
         errors += 1
     head = f'<testsuite name="{_xml(scenario)}" tests="{len(cases)}" failures="{failures}" errors="{errors}">'
     body = head + ("\n" + "\n".join(cases) + "\n" if cases else "") + "</testsuite>"

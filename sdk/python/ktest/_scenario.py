@@ -27,11 +27,13 @@ class Param:
     """A typed param of a test. `type` is int, float, bool, str or "duration".
     A duration is a text such as "10m" or "1h30m", or a number of seconds."""
 
-    def __init__(self,
-                 type: ParamType = "str",
-                 default: Value | None | _Missing = MISSING,
-                 choices: list[Value] | None = None,
-                 doc: str = "") -> None:
+    def __init__(
+        self,
+        type: ParamType = "str",
+        default: Value | None | _Missing = MISSING,
+        choices: list[Value] | None = None,
+        doc: str = "",
+    ) -> None:
         name = type
         if isinstance(type, builtins.type):
             name = _TYPES.get(type, "")
@@ -53,10 +55,12 @@ class Param:
         return out
 
 
-def param(type: ParamType = "str",
-          default: Value | None | _Missing = MISSING,
-          choices: list[Value] | None = None,
-          doc: str = "") -> Param:
+def param(
+    type: ParamType = "str",
+    default: Value | None | _Missing = MISSING,
+    choices: list[Value] | None = None,
+    doc: str = "",
+) -> Param:
     return Param(type, default, choices, doc)
 
 
@@ -76,12 +80,9 @@ def _as_param(value: "Param | Value") -> Param:
 
 
 class Scenario:
-
-    def __init__(self,
-                 fn: Callable[..., object],
-                 name: str,
-                 params: Mapping[str, Param | Value] | None,
-                 parallel: bool = False) -> None:
+    def __init__(
+        self, fn: Callable[..., object], name: str, params: Mapping[str, Param | Value] | None, parallel: bool = False
+    ) -> None:
         self.fn = fn
         self.name = name
         self.parallel = parallel
@@ -97,10 +98,7 @@ class Scenario:
             "name": self.name,
             "doc": self.doc,
             "parallel": self.parallel,
-            "params": {
-                key: p.describe()
-                for key, p in self.params.items()
-            },
+            "params": {key: p.describe() for key, p in self.params.items()},
         }
 
 
@@ -108,8 +106,7 @@ registry: list[Scenario] = []
 
 
 @overload
-def scenario(fn: F, /) -> F:
-    ...
+def scenario(fn: F, /) -> F: ...
 
 
 @overload
@@ -118,8 +115,7 @@ def scenario(
     name: str | None = None,
     params: Mapping[str, Param | Value] | None = None,
     parallel: bool = False,
-) -> Callable[[F], F]:
-    ...
+) -> Callable[[F], F]: ...
 
 
 def scenario(

@@ -16,7 +16,6 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 
 
 class CommandsTest(unittest.TestCase):
-
     def test_the_list_has_the_commands_in_cmd(self) -> None:
         res = CliRunner().invoke(main, ["--help"])
         self.assertEqual(res.exit_code, 0, res.output)
@@ -65,13 +64,13 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(click.unstyle(paint(text)), text)
 
     def test_a_directory_gives_the_scenario_files_and_not_lib(self) -> None:
-        files = [os.path.relpath(f, REPO) for f in scenario_files((os.path.join(REPO, "scenarios"), ))]
+        files = [os.path.relpath(f, REPO) for f in scenario_files((os.path.join(REPO, "scenarios"),))]
         self.assertEqual(files[0], "scenarios/cluster/cordon.py")  # the order: sorted, by directory
         self.assertIn("scenarios/flannel/trial.py", files)
         self.assertFalse([f for f in files if "/lib/" in f], files)
 
     def test_the_cluster_scenarios_have_no_required_params(self) -> None:
-        for path in scenario_files((os.path.join(REPO, "scenarios", "cluster"), )):
+        for path in scenario_files((os.path.join(REPO, "scenarios", "cluster"),)):
             required = [name for name, p in describe(path).params.items() if p.default is MISSING]
             self.assertEqual(required, [], f"{path}: tests in cluster/ select their nodes, so they take no params")
 
