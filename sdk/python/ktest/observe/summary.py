@@ -56,6 +56,16 @@ def _window(records: list[Record]) -> dict[str, Any] | None:
     return {"from": _num(records[0], "t"), "to": _num(records[-1], "t")}
 
 
+def _end_hold(current: dict[str, Any] | None, at: float, longest: dict[str, Any],
+              longest_seconds: float) -> tuple[dict[str, Any], float]:
+    """End the current hold at `at`. Returns the longest hold and its length: the current hold if it
+    is longer, else the old longest hold."""
+    if current is None or at - current["start"] <= longest_seconds:
+        return longest, longest_seconds
+    d = at - current["start"]
+    return {"comm": current["comm"], "cmd": current["cmd"], "seconds": round(d, 3), "at": round(current["start"], 3)}, d
+
+
 def _lock(records: list[Record]) -> dict[str, Any]:
     """A step function: the state of each record stays until the next record."""
     held = waiting = max_waiters = 0.0
@@ -64,21 +74,6 @@ def _lock(records: list[Record]) -> dict[str, Any]:
     current: dict[str, Any] | None = None
     longest: dict[str, Any] = {}
     longest_seconds = 0.0
-
-    def end_hold(at: float) -> None:
-        nonlocal current, longest, longest_seconds
-        if current is None:
-            return
-        d = at - current["start"]
-        if d > longest_seconds:
-            longest_seconds = d
-            longest = {
-                "comm": current["comm"],
-                "cmd": current["cmd"],
-                "seconds": round(d, 3),
-                "at": round(current["start"], 3)
-            }
-        current = None
 
     for i, r in enumerate(records):
         nxt = _num(records[i + 1], "t") if i + 1 < len(records) else _num(r, "t")
@@ -94,17 +89,18 @@ def _lock(records: list[Record]) -> dict[str, Any]:
                     waiters_by_comm[comm] = n
         holders = r.get("holders")
         if not isinstance(holders, list) or not holders:
-            end_hold(_num(r, "t"))
+            longest, longest_seconds = _end_hold(current, _num(r, "t"), longest, longest_seconds)
+            current = None
             continue
         h: Record = holders[0]
         held += span
         comm = _str(h, "comm")
         by_comm[comm] = by_comm.get(comm, 0.0) + span
         if current is None or current["pid"] != _num(h, "pid"):
-            end_hold(_num(r, "t"))
+            longest, longest_seconds = _end_hold(current, _num(r, "t"), longest, longest_seconds)
             current = {"pid": _num(h, "pid"), "comm": comm, "cmd": _str(h, "cmd"), "start": _num(r, "t")}
     if records:
-        end_hold(_num(records[-1], "t"))
+        longest, longest_seconds = _end_hold(current, _num(records[-1], "t"), longest, longest_seconds)
     return {
         "records": len(records),
         "window": _window(records),
@@ -120,19 +116,21 @@ def _lock(records: list[Record]) -> dict[str, Any]:
     }
 
 
+def _pct(values: list[float], p: float) -> float:
+    """The p-quantile of the sorted values."""
+    return round(values[math.ceil(p * len(values)) - 1], 3)
+
+
 def _stats(values: list[float]) -> dict[str, Any]:
     if not values:
         return {"count": 0}
     values = sorted(values)
 
-    def pct(p: float) -> float:
-        return round(values[math.ceil(p * len(values)) - 1], 3)
-
     return {
         "count": len(values),
         "total": round(sum(values), 3),
-        "p50": pct(0.5),
-        "p90": pct(0.9),
+        "p50": _pct(values, 0.5),
+        "p90": _pct(values, 0.9),
         "max": round(values[-1], 3)
     }
 

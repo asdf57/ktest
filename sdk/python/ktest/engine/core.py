@@ -27,7 +27,7 @@ from ktest_api import Cancelled, KtestError, in_call, interrupt, seconds
 from ktest_api.engine.engine import Engine, Env, is_local
 from ktest_api.engine.engine import load_env as api_load_env
 from ktest_api.engine.kube import KubeError, ListOptions
-from ktest_api.engine.proc import Canceled, Context
+from ktest_api.engine.proc import Canceled, Context, background
 from ktest_api.engine.site import Node
 
 from .. import _run, runner
@@ -274,6 +274,9 @@ class Run:
                              log=self.log.line,
                              event=lambda name, node, attrs: self.r.event("engine", name, node, attrs))
         self._lock = threading.Lock()
+        self._signals = 0  # the signals that arrived during execute
+        self._phase = "scenario"  # "collect" after the test
+        self._stop = background()  # execute sets it: the second signal cancels it
         self.collectors: list[Collector] = []
 
     @property
@@ -333,28 +336,10 @@ class Run:
         one time in the test, so its finally blocks still run. The second ends the running call and
         each later call, and stops the collectors. The third exits at once."""
         self.log.line(f"run {self.id}: test {self.name} params {json.dumps(self.params)}")
-        stop = parent.child()  # the second signal cancels it: the test calls and the collectors
+        stop = self._stop = parent.child()  # the second signal cancels it: the test calls and the collectors
         scenario_ctx = stop.child()
-        phase, signals = "scenario", 0
-
-        def on_signal(signum: int, frame: Any) -> None:
-            nonlocal signals
-            signals += 1
-            interrupted.set()  # a sweep stops after this run
-            if signals > 2:  # a forced stop: no wait for a thread or a lock
-                os.write(2, b"third signal: ktest stops now\n")
-                os._exit(128 + signum)
-            if signals == 1 and phase == "scenario":
-                self.log.line("interrupted: the test stops after its running call. Its finally blocks run"
-                              " (send the signal again to stop at once)")
-                if in_call():
-                    interrupt()  # the call finishes, then raises Cancelled
-                    return
-                raise Cancelled("interrupted")  # no call runs: raise in the test code now
-            self.log.line("the calls and the collectors stop now (send the signal again to exit)")
-            stop.cancel()
-
-        previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
+        self._signals, self._phase = 0, "scenario"
+        previous = {s: signal.signal(s, self._on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
         control = tempfile.mkdtemp(prefix="ktest-")
         started = completed = False
         try:
@@ -371,9 +356,9 @@ class Run:
                 self.r.error(str(e))
             finally:
                 output.flush()
-            if started and not completed and signals:
+            if started and not completed and self._signals:
                 self.r.error("interrupted: a signal stopped the test before its end")
-            phase = "collect"
+            self._phase = "collect"
             scenario_ctx.cancel()  # the background threads of the test stop
             verdicts = self.end(stop.with_timeout(30 * 60), started_at, started, completed)
             return EXIT_CODES[str(verdicts["status"])]
@@ -382,6 +367,23 @@ class Run:
             shutil.rmtree(control, ignore_errors=True)
             for s, h in previous.items():
                 signal.signal(s, h)
+
+    def _on_signal(self, signum: int, _frame: Any) -> None:
+        """The signal handler of execute. See execute for the three signals."""
+        self._signals += 1
+        interrupted.set()  # a sweep stops after this run
+        if self._signals > 2:  # a forced stop: no wait for a thread or a lock
+            os.write(2, b"third signal: ktest stops now\n")
+            os._exit(128 + signum)
+        if self._signals == 1 and self._phase == "scenario":
+            self.log.line("interrupted: the test stops after its running call. Its finally blocks run"
+                          " (send the signal again to stop at once)")
+            if in_call():
+                interrupt()  # the call finishes, then raises Cancelled
+                return
+            raise Cancelled("interrupted")  # no call runs: raise in the test code now
+        self.log.line("the calls and the collectors stop now (send the signal again to exit)")
+        self._stop.cancel()
 
     @contextlib.contextmanager
     def connect(self, ctx: Context) -> Generator[None]:
@@ -422,30 +424,31 @@ class Run:
         for c in collectors:
             slot = slots.setdefault(c.node, threading.Semaphore(4))
 
-            def one(c: Collector = c, slot: threading.Semaphore = slot) -> None:
-                with slot:
-                    try:
-                        n = self.node(c.node)
-                    except KtestError as e:
-                        self.log.line(f"collector {c.node}/{c.name}: {e}")
-                        return
-                    path = os.path.join(directory, c.node, c.name)
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    try:
-                        res = self.ssh.run(ctx.with_timeout(300), n, c.cmd, c.sudo)
-                    except Exception as e:
-                        self.log.line(f"collector {c.node}/{c.name} failed: {e}")
-                        _write(path + ".error", str(e) + "\n")
-                        return
-                    _write(path, res.stdout)
-                    if res.rc != 0 or res.stderr:
-                        _write(path + ".stderr", f"rc={res.rc}\n{res.stderr}")
-
-            th = threading.Thread(target=one)
+            th = threading.Thread(target=self._collect_one, args=(ctx, directory, c, slot))
             th.start()
             threads.append(th)
         for th in threads:
             th.join()
+
+    def _collect_one(self, ctx: Context, directory: str, c: Collector, slot: threading.Semaphore) -> None:
+        """Run one collector on its node, and write its output. Log a failure."""
+        with slot:
+            try:
+                n = self.node(c.node)
+            except KtestError as e:
+                self.log.line(f"collector {c.node}/{c.name}: {e}")
+                return
+            path = os.path.join(directory, c.node, c.name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            try:
+                res = self.ssh.run(ctx.with_timeout(300), n, c.cmd, c.sudo)
+            except Exception as e:
+                self.log.line(f"collector {c.node}/{c.name} failed: {e}")
+                _write(path + ".error", str(e) + "\n")
+                return
+            _write(path, res.stdout)
+            if res.rc != 0 or res.stderr:
+                _write(path + ".stderr", f"rc={res.rc}\n{res.stderr}")
 
     # --- the methods that the SDK calls ---
 

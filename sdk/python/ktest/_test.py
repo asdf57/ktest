@@ -154,12 +154,13 @@ class Test(Platform):
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
         Call it before the reboot. If the test ends first, the task stops and does not run the action."""
         old_boot = self.k8s.boot_id(node)
+        return self.background(name, lambda stopping: self._after_boot(node, old_boot, action, delay, stopping))
 
-        def run(stopping: threading.Event) -> None:
-            if self.wait.new_boot(node, old_boot, interval=1, stopping=stopping) and not stopping.wait(seconds(delay)):
-                action()
-
-        return self.background(name, run)
+    def _after_boot(self, node: "Node | str", old_boot: str, action: Callable[[], object], delay: Duration,
+                    stopping: threading.Event) -> None:
+        """Wait for a new boot of the node, then `delay` seconds, then run action(). Stop if `stopping` is set."""
+        if self.wait.new_boot(node, old_boot, interval=1, stopping=stopping) and not stopping.wait(seconds(delay)):
+            action()
 
     def progress(self, items: Iterable[T], what: str) -> Iterator[T]:
         """Give the items of `items` one by one. Each PROGRESS_EVERY seconds, log the number of items

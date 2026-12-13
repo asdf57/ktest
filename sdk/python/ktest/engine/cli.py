@@ -3,6 +3,7 @@ and one command for each Python file in the cmd/ directory of ktest."""
 
 import ast
 import importlib.util
+import functools
 import json
 import os
 import signal
@@ -121,14 +122,15 @@ def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: 
     In a sweep, the tests with parallel=True run together, at most --jobs at the same time. Each
     other test runs alone. `ktest plan` shows the schedule."""
 
-    paths = tuple(scenario_path(p) for p in paths)
+    found = tuple(scenario_path(p) for p in paths)
+    _finish(lambda ctx: _run_paths(ctx, site, found, list(sets), Sweep(repeat, resume, jobs)))
 
-    def start(ctx: Context) -> int:
-        if len(paths) == 1 and not os.path.isdir(paths[0]) and repeat == 1 and not resume:
-            return run(ctx, Options(site, paths[0], list(sets), sys.stdout))
-        return sweep(ctx, site, scenario_files(paths), list(sets), Sweep(repeat, resume, jobs), sys.stdout)
 
-    _finish(start)
+def _run_paths(ctx: Context, site: str, paths: tuple[str, ...], sets: list[str], opts: "Sweep") -> int:
+    """One run for one test file, or a sweep for more."""
+    if len(paths) == 1 and not os.path.isdir(paths[0]) and opts.repeat == 1 and not opts.resume:
+        return run(ctx, Options(site, paths[0], sets, sys.stdout))
+    return sweep(ctx, site, scenario_files(paths), sets, opts, sys.stdout)
 
 
 @main.command("plan")
@@ -139,13 +141,13 @@ def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: 
 def plan_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, jobs: int) -> None:
     """Show the schedule of `ktest run PATHS`, and run nothing. The schedule shows the order of the
     tests, the tests that run alone, and the tests that run together."""
+    _finish(lambda _: _show_plan(paths, list(sets), repeat, jobs))
 
-    def show(_: Context) -> int:
-        items = collect(scenario_files(tuple(scenario_path(p) for p in paths)), list(sets))
-        click.echo(plan_text(items, jobs, repeat), nl=False)
-        return 0
 
-    _finish(show)
+def _show_plan(paths: tuple[str, ...], sets: list[str], repeat: int, jobs: int) -> int:
+    items = collect(scenario_files(tuple(scenario_path(p) for p in paths)), sets)
+    click.echo(plan_text(items, jobs, repeat), nl=False)
+    return 0
 
 
 @main.command("_run-one", hidden=True)
@@ -155,15 +157,15 @@ def plan_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, jobs: i
 @site_option
 def run_one_cmd(path: str, params: str, report: str, site: str) -> None:
     """Do one run of a group of parallel runs. The sweep starts this command."""
+    _finish(lambda ctx: _run_one(ctx, path, params, report, site))
 
-    def start(ctx: Context) -> int:
-        env = load_env(ctx, site, sys.stdout)
-        code, run_dir = run_scenario(ctx, env, path, describe(path), json.loads(params),
-                                     Options(site, path, [], sys.stdout))
-        write_json(report, {"code": code, "run_dir": run_dir})
-        return code
 
-    _finish(start)
+def _run_one(ctx: Context, path: str, params: str, report: str, site: str) -> int:
+    env = load_env(ctx, site, sys.stdout)
+    code, run_dir = run_scenario(ctx, env, path, describe(path), json.loads(params),
+                                 Options(site, path, [], sys.stdout))
+    write_json(report, {"code": code, "run_dir": run_dir})
+    return code
 
 
 def scenario_path(path: str) -> str:
@@ -185,27 +187,27 @@ def ls_cmd(path: str) -> None:
     """List the tests of ktest (or the tests in PATH), each with the first line of its docstring.
     Each directory has its own line, and its files are indented below it. `ktest run` accepts the
     directory and the file name joined."""
+    _finish(lambda _: _show_list(path))
 
-    def show(_: Context) -> int:
-        root = shipped("scenarios")
-        files = scenario_files((scenario_path(path) if path else root, ))
-        rows: list[tuple[str, str]] = []
-        for f in files:
-            inside = os.path.commonpath([os.path.abspath(f), root]) == root
-            name = os.path.join("scenarios", os.path.relpath(f, root)) if inside else f
-            with open(f, encoding="utf-8") as text:
-                doc = ast.get_docstring(ast.parse(text.read(), f)) or ""
-            rows.append((name, doc.partition("\n")[0]))
-        width = max(len(os.path.basename(name)) for name, _ in rows) + 2
-        directory = None
-        for name, doc in rows:
-            if os.path.dirname(name) != directory:
-                directory = os.path.dirname(name)
-                click.echo(f"{directory or '.'}/")
-            click.echo(f"  {os.path.basename(name):<{width}}{doc}".rstrip())
-        return 0
 
-    _finish(show)
+def _show_list(path: str) -> int:
+    root = shipped("scenarios")
+    files = scenario_files((scenario_path(path) if path else root, ))
+    rows: list[tuple[str, str]] = []
+    for f in files:
+        inside = os.path.commonpath([os.path.abspath(f), root]) == root
+        name = os.path.join("scenarios", os.path.relpath(f, root)) if inside else f
+        with open(f, encoding="utf-8") as text:
+            doc = ast.get_docstring(ast.parse(text.read(), f)) or ""
+        rows.append((name, doc.partition("\n")[0]))
+    width = max(len(os.path.basename(name)) for name, _ in rows) + 2
+    directory = None
+    for name, doc in rows:
+        if os.path.dirname(name) != directory:
+            directory = os.path.dirname(name)
+            click.echo(f"{directory or '.'}/")
+        click.echo(f"  {os.path.basename(name):<{width}}{doc}".rstrip())
+    return 0
 
 
 def scenario_files(paths: tuple[str, ...]) -> list[str]:
@@ -257,17 +259,16 @@ def describe_cmd(paths: tuple[str, ...]) -> None:
     """Show the docstring and the params of tests, as JSON. A path is a test file or a directory, as
     in `ktest run`. One file gives one object. Other paths give a list, and each object has the path
     of its file."""
-    found = tuple(scenario_path(p) for p in paths)
+    _finish(lambda _: _show_description(tuple(scenario_path(p) for p in paths)))
 
-    def show(_: Context) -> int:
-        if len(found) == 1 and not os.path.isdir(found[0]):
-            out: Any = describe(found[0]).describe()
-        else:
-            out = [{"path": path, **describe(path).describe()} for path in scenario_files(found)]
-        click.echo(json.dumps(out, indent=2))
-        return 0
 
-    _finish(show)
+def _show_description(found: tuple[str, ...]) -> int:
+    if len(found) == 1 and not os.path.isdir(found[0]):
+        out: Any = describe(found[0]).describe()
+    else:
+        out = [{"path": path, **describe(path).describe()} for path in scenario_files(found)]
+    click.echo(json.dumps(out, indent=2))
+    return 0
 
 
 @main.command("doctor")
@@ -341,6 +342,65 @@ def collect(scenarios: list[str], sets: list[str]) -> list[Item]:
     return items
 
 
+class _SweepState:
+    """The state of a sweep: the statuses of the runs, the worst exit code, and why it stopped."""
+
+    def __init__(self, items: list[Item], repeat: int, directory: str, out: TextIO) -> None:
+        self.items, self.repeat, self.directory, self.out = items, repeat, directory, out
+        self.total = len(items) * repeat
+        self.ledger = os.path.join(directory, "trials.jsonl")
+        self.done = {
+            int(e.get("index", 0)): e
+            for e in read_ledger(self.ledger) or [] if e.get("status") in (PASSED, FAILED)
+        }
+        self.statuses = {i: str(e.get("status")) for i, e in self.done.items()}
+        self.worst, self.stopped = 0, ""
+
+    def say(self, text: str) -> None:
+        self.out.write(paint(text) if is_terminal(self.out) else text)
+        self.out.flush()
+
+    def label(self, index: int) -> str:
+        r = index // len(self.items) + 1
+        path = os.path.relpath(self.items[index % len(self.items)].path)
+        return f"[{index + 1}/{self.total}] {path}" + (f" (repeat {r})" if self.repeat > 1 else "")
+
+    def finish(self, index: int, code: int, run_dir: str) -> None:
+        """Record a finished run. Stop the sweep if the system has a problem."""
+        item = self.items[index % len(self.items)]
+        self.statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: STOPPED}.get(code, ERROR)
+        append_ledger(
+            self.ledger, {
+                "index": index,
+                "scenario": item.path,
+                "repeat": index // len(self.items) + 1,
+                "run_dir": run_dir,
+                "status": self.statuses[index],
+                "exit": code,
+                "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            })
+        self.worst = max(self.worst, code)
+        if self.stopped:
+            return
+        if interrupted.is_set():
+            self.worst = max(self.worst, 3)
+            self.stopped = f"sweep interrupted. To continue: ktest run ... --resume {self.directory}"
+        elif code == 3:
+            self.stopped = (
+                f"sweep stopped: {item.scenario.name} stopped before its end, and the site can have its "
+                f"leftovers. See {run_dir}. Its next run removes them. To continue: --resume {self.directory}")
+
+    def summary(self) -> str:
+        lines = ["", "summary:"]
+        for index in range(self.total):
+            path = self.items[index % len(self.items)].path
+            name = os.path.relpath(path) + (f" (repeat {index // len(self.items) + 1})" if self.repeat > 1 else "")
+            lines.append(f"  {self.statuses.get(index, 'not run'):<10} {name}")
+        lines.append("")
+        lines.append(self.stopped or f"sweep done: {self.directory} (compare: ktest compare {self.directory})")
+        return "\n".join(lines) + "\n"
+
+
 def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], opts: Sweep, out: TextIO) -> int:
     """Run each test `repeat` times in alternating order (all one time, then all again). Thus a slow
     change in the system has the same effect on each test. In a round, the tests with parallel=True
@@ -348,77 +408,31 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
     sweep skips the finished runs and runs the other runs again. A sweep stops after a run that
     stopped before its end (exit code 3: the site can have leftovers), or after an interrupt. At the
     end, show the status of each run."""
-
-    def say(text: str) -> None:
-        out.write(paint(text) if is_terminal(out) else text)
-        out.flush()
-
     repeat = max(opts.repeat, 1)
     items = collect(scenarios, sets)
     env = load_env(ctx, site_path, out)
     directory = opts.resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)
-    ledger = os.path.join(directory, "trials.jsonl")
-    done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
-    total = len(items) * repeat
-    say(f"sweep {directory}: {len(items)} tests x {repeat} = {total} runs ({len(done)} already done)\n")
-    statuses = {i: str(e.get("status")) for i, e in done.items()}
-    worst, stopped = 0, ""
-
-    def label(index: int) -> str:
-        r = index // len(items) + 1
-        return f"[{index + 1}/{total}] {os.path.relpath(items[index % len(items)].path)}" + (f" (repeat {r})"
-                                                                                             if repeat > 1 else "")
-
-    def finish(index: int, code: int, run_dir: str) -> None:
-        """Record a finished run. Stop the sweep if the system has a problem."""
-        nonlocal worst, stopped
-        item = items[index % len(items)]
-        statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: STOPPED}.get(code, ERROR)
-        append_ledger(
-            ledger, {
-                "index": index,
-                "scenario": item.path,
-                "repeat": index // len(items) + 1,
-                "run_dir": run_dir,
-                "status": statuses[index],
-                "exit": code,
-                "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            })
-        worst = max(worst, code)
-        if stopped:
-            return
-        if interrupted.is_set():
-            worst = max(worst, 3)
-            stopped = f"sweep interrupted. To continue: ktest run ... --resume {directory}"
-        elif code == 3:
-            stopped = (f"sweep stopped: {item.scenario.name} stopped before its end, and the site can have its "
-                       f"leftovers. See {run_dir}. Its next run removes them. To continue: --resume {directory}")
-
+    state = _SweepState(items, repeat, directory, out)
+    state.say(f"sweep {directory}: {len(items)} tests x {repeat} = {state.total} runs "
+              f"({len(state.done)} already done)\n")
     for r in range(repeat):
         for group in groups(items, opts.jobs):
-            todo = [r * len(items) + i for i in group if r * len(items) + i not in done]
-            if stopped or not todo:
+            todo = [r * len(items) + i for i in group if r * len(items) + i not in state.done]
+            if state.stopped or not todo:
                 continue
             if len(todo) == 1:
                 index = todo[0]
                 item = items[index % len(items)]
-                say(f"\n━━ {label(index)}\n")
+                state.say(f"\n━━ {state.label(index)}\n")
                 code, run_dir = run_scenario(ctx, env, item.path, item.scenario, item.params,
                                              Options(site_path, item.path, [], out))
-                finish(index, code, run_dir)
+                state.finish(index, code, run_dir)
                 continue
-            say(f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
-            _together(site_path, directory, [(i, items[i % len(items)]) for i in todo], opts, say, finish)
-    lines = ["", "summary:"]
-    for index in range(total):
-        path = items[index % len(items)].path
-        name = os.path.relpath(path) + (f" (repeat {index // len(items) + 1})" if repeat > 1 else "")
-        lines.append(f"  {statuses.get(index, 'not run'):<10} {name}")
-    lines.append("")
-    lines.append(stopped or f"sweep done: {directory} (compare: ktest compare {directory})")
-    say("\n".join(lines) + "\n")
-    return worst
+            state.say(f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
+            _together(site_path, directory, [(i, items[i % len(items)]) for i in todo], opts, state.say, state.finish)
+    state.say(state.summary())
+    return state.worst
 
 
 @dataclass
@@ -437,13 +451,10 @@ def _together(site_path: str, directory: str, runs: list[tuple[int, Item]], opts
     same time."""
     pending = list(runs)
     running: list[_Child] = []
-
-    def on_signal(signum: int, _frame: Any) -> None:
-        interrupted.set()  # start no more runs. Each child stops its test.
-        for c in running:
-            c.proc.send_signal(signum)
-
-    previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
+    previous = {
+        s: signal.signal(s, functools.partial(_forward_signal, running))
+        for s in (signal.SIGINT, signal.SIGTERM)
+    }
     try:
         while pending or running:
             while pending and len(running) < opts.jobs and not interrupted.is_set():
@@ -463,6 +474,14 @@ def _together(site_path: str, directory: str, runs: list[tuple[int, Item]], opts
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
+
+
+def _forward_signal(running: list[_Child], signum: int, _frame: Any) -> None:
+    """The signal handler of a group of parallel runs: start no more runs, and give the signal to
+    each child. Each child stops its test."""
+    interrupted.set()
+    for c in running:
+        c.proc.send_signal(signum)
 
 
 def _start_child(site_path: str, directory: str, index: int, item: Item) -> _Child:
@@ -526,21 +545,14 @@ def table(rows: list[list[str]]) -> str:
 
 def compare(paths: list[str], out: TextIO) -> None:
     """For each test, write the statuses and the median, min and max of each metric over its runs."""
-    runs: dict[str, list[str]] = {}
-    order: list[str] = []
-
-    def add(name: str, d: str) -> None:
-        if name not in runs:
-            order.append(name)
-            runs[name] = []
-        runs[name].append(d)
+    runs: dict[str, list[str]] = {}  # in the order of the first run of each test
 
     for p in paths:
         entries = read_ledger(os.path.join(p, "trials.jsonl"))
         if entries is not None:
             for e in entries:
                 scenario = os.path.basename(str(e.get("scenario") or ""))
-                add(scenario.removesuffix(".py"), str(e.get("run_dir") or ""))
+                runs.setdefault(scenario.removesuffix(".py"), []).append(str(e.get("run_dir") or ""))
             continue
         try:
             with open(os.path.join(p, "run.json"), encoding="utf-8") as f:
@@ -549,12 +561,12 @@ def compare(paths: list[str], out: TextIO) -> None:
             raise KtestError(f"{p}: not a sweep directory or a run directory") from None
         except ValueError:
             info = {}
-        add(str(((info or {}).get("meta") or {}).get("name") or ""), p)
+        runs.setdefault(str(((info or {}).get("meta") or {}).get("name") or ""), []).append(p)
     rows: list[list[str]] = []
-    for name in order:
+    for name, dirs in runs.items():
         values: dict[str, list[float]] = {}
         statuses: dict[str, int] = {}
-        for d in runs[name]:
+        for d in dirs:
             status = ""
             try:
                 with open(os.path.join(d, "verdicts.json"), encoding="utf-8") as f:
@@ -570,7 +582,7 @@ def compare(paths: list[str], out: TextIO) -> None:
             for m in metrics:
                 values.setdefault(str(m.get("name") or ""), []).append(float(m.get("value") or 0))
         st = sorted(f"{k}={n}" for k, n in statuses.items())
-        rows.append([name, f"{len(runs[name])} runs", " ".join(st)])
+        rows.append([name, f"{len(dirs)} runs", " ".join(st)])
         for k in sorted(values):
             v = sorted(values[k])
             rows.append(
@@ -604,11 +616,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     sdk = sdk_path()
     out.write(f"sdk:      {sdk} ({sys.executable})\n\n")
     reports: list[dict[str, Any]] = [{} for _ in env.nodes]
-
-    def check(i: int) -> None:
-        reports[i] = check_node(ctx, env, i)
-
-    threads = [threading.Thread(target=check, args=(i, )) for i in range(len(env.nodes))]
+    threads = [threading.Thread(target=_check_into, args=(ctx, env, i, reports)) for i in range(len(env.nodes))]
     for th in threads:
         th.start()
     for th in threads:
@@ -627,6 +635,10 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
             code = 1
     out.write(table(rows))
     return code
+
+
+def _check_into(ctx: Context, env: Env, i: int, reports: list[dict[str, Any]]) -> None:
+    reports[i] = check_node(ctx, env, i)
 
 
 def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:

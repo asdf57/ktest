@@ -1,6 +1,7 @@
 """A fake run for Test. The calls of Test and of its platform objects go to plain Python functions,
 not to a run and an engine."""
 
+import functools
 import unittest
 from collections.abc import Callable
 from typing import Any, TypeAlias, override
@@ -24,15 +25,15 @@ class FakeEngine:
         self.engine = self  # the platform calls go to the same fake
 
     def __getattr__(self, method: str) -> Handler:
+        return functools.partial(self.handle, method)
 
-        def handle(*args: Any, **params: Any) -> Any:
-            if args:  # a function attribute of the engine (log) takes its value without a name
-                params["args"] = list(args)
-            self.calls.append((method, dict(params)))
-            handler = self.answers.get(method)
-            return handler(**params) if handler else {}
-
-        return handle
+    def handle(self, method: str, *args: Any, **params: Any) -> Any:
+        """Record the call, and return the answer that the test set for the method, or {}."""
+        if args:  # a function attribute of the engine (log) takes its value without a name
+            params["args"] = list(args)
+        self.calls.append((method, dict(params)))
+        handler = self.answers.get(method)
+        return handler(**params) if handler else {}
 
 
 class SDKTestCase(unittest.TestCase):

@@ -45,11 +45,8 @@ def plan_text(items: Sequence[Item], jobs: int, repeat: int) -> str:
     if not items:
         return ""
     base = os.path.commonpath([os.path.dirname(i.path) for i in items])
-
-    def name(i: int) -> str:
-        return os.path.relpath(items[i].path, base).removesuffix(".py")
-
+    names = [os.path.relpath(i.path, base).removesuffix(".py") for i in items]
     lines = [f"{repeat} rounds of:"] if repeat > 1 else []
     for group in groups(items, jobs):
-        lines.append("[" + ", ".join(name(i) for i in group) + "]" if len(group) > 1 else name(group[0]))
+        lines.append("[" + ", ".join(names[i] for i in group) + "]" if len(group) > 1 else names[group[0]])
     return "\n".join(lines) + "\n"

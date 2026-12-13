@@ -33,14 +33,9 @@ class ExplainTest(unittest.TestCase):
 
     def test_a_call_runs_once_and_shows_its_arguments(self) -> None:
         calls: list[int] = []
-
-        def count(items: list[str]) -> int:
-            calls.append(1)
-            return len(items)
-
         pods = ["a"]
-        found = check("x", count(pods) == 2)
-        self.assertEqual(found, ("count(pods) == 2", {"pods": "['a']"}))
+        found = check("x", count(pods, calls) == 2)
+        self.assertEqual(found, ("count(pods, calls) == 2", {"pods": "['a']", "calls": "[1]"}))
         self.assertEqual(calls, [1])
 
     def test_a_call_over_several_lines_and_ok_as_a_keyword(self) -> None:
@@ -67,6 +62,12 @@ class ExplainTest(unittest.TestCase):
         scope = {"check": check}
         exec("found = check('x', 1 == 2)", scope)  # pylint: disable=exec-used
         self.assertIsNone(scope["found"])
+
+
+def count(items: list[str], calls: list[int]) -> int:
+    """Count the items, and record the call in `calls`."""
+    calls.append(1)
+    return len(items)
 
 
 if __name__ == "__main__":

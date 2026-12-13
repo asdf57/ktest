@@ -2,7 +2,7 @@
 
 import click
 
-from ktest_api import Node, NodeGroup, Session
+from ktest_api import NodeGroup, Session
 from ktest.cli import command
 
 
@@ -11,9 +11,6 @@ from ktest.cli import command
 def uptime(api: Session, nodes: tuple[str, ...]) -> None:
     """Show the time since the last boot of each node (default: all nodes)."""
     group = NodeGroup(api.node(n) for n in nodes) if nodes else NodeGroup(api.nodes)
-
-    def read(node: Node) -> str:
-        return node.run("uptime --pretty").stdout.strip()
-
-    for node, text in zip(group, group.run(read)):  # all nodes at the same time
+    texts = group.run(lambda node: node.run("uptime --pretty").stdout.strip())  # all nodes at the same time
+    for node, text in zip(group, texts):
         click.echo(f"{node.name:<20} {text}")
