@@ -83,6 +83,11 @@ all:
     infra: { hosts: { $name-control-plane: ${host[$name-control-plane]} } }
     workers: { hosts: { $name-worker: ${host[$name-worker]} } }
 INVENTORY
+  # Shields, the product that ktest_api.ext.shields wraps. The host does not need kubectl: the
+  # control plane node has it.
+  manifest=$(cd "$here" && uv run python -c 'from ktest_api.ext.shields import MANIFEST; print(MANIFEST)')
+  echo "install Shields ($manifest)"
+  docker exec -i "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f - < "$manifest"
   echo
   echo "ready: uv run ktest doctor --site $dir/site.yaml"
   echo "       uv run ktest run scenarios/cluster --site $dir/site.yaml"

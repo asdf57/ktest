@@ -170,8 +170,9 @@ runs/<UTC time>-<scenario>-<id>/
   or a measurement returns a result. Checks (`t.check`) judge the results. An `expect_*` method returns an
   `Expectation` and records nothing; `t.check` records it.
   Thus a test can record numbers without checks.
-- Put the methods that a site adds to a node in an extension (`ktest_api/ext/` in ktest-api). An extension is a
-  class that wraps the node. Put reboot methods there or next to the tests that use them.
+- Put the methods of a product or a system in an extension (`ktest_api/ext/` in ktest-api). A node
+  extension wraps a node. A cluster extension wraps the API. Put an extension or a reboot method
+  that only one family of tests uses next to those tests.
 - Put the quick sanity tests with no params in `scenarios/cluster/`. They select their nodes from
   inventory groups (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no
   `--set`. Put slow or disruptive test families in their own directory (`scenarios/portmap/`).

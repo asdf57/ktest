@@ -2,8 +2,8 @@
 # the oldest Python that ktest supports.
 TY := uv run --python 3.12 ty
 PYTHON := uv run --python 3.12 python
-PY_SRC := sdk/python scenarios demos hack cmd
-PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/lib:demos
+PY_SRC := sdk/python scenarios hack cmd
+PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/lib
 
 .PHONY: agent wheel test typecheck lint fmt clean kind kind-down kind-api
 

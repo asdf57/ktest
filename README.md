@@ -27,7 +27,7 @@ uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 nodes from an Ansible inventory, add `--from-ansible-inventory <file> --group <group>`.
 The inventory names must be the Kubernetes node names.
 
-`uv run` installs Python 3.12+, PyYAML and click into `.venv`. The node agent is a Go
+`uv run` installs Python 3.12+, ktest-api, PyYAML and click into `.venv`. The node agent is a Go
 binary. If Go is installed, ktest builds the agent when a node first needs it.
 If Go is not installed, run `make agent` on a different machine and copy
 `.cache/ktest-agent-linux-*` into `.cache/`.
@@ -384,7 +384,6 @@ from ktest_api import reboot
 
 node.reboot(via=reboot.Command("./bmc-cycle.sh"))   # runs on this machine, with KTEST_NODE,
                                                     # KTEST_NODE_ADDRESS and KTEST_BOOT_ID set
-node.reboot(via=reboot.IloColdBoot())
 ```
 
 A reboot method is a subclass of `RebootMethod`. It implements `start(node)`.
@@ -397,48 +396,24 @@ class PowerCycle(reboot.RebootMethod):
         shell(f"ipmitool -H {node.address}-bmc chassis power cycle")
 ```
 
-`ktest_api.reboot` has the built-in reboot methods. `IpmiPowerCycle` and
-`IloColdBoot` are stubs. Select the reboot method in the test, not in the site
-file.
+`ktest_api.reboot` has the built-in reboot methods. Select the reboot method in
+the test, not in the site file.
 
 ### Extensions
 
-An extension adds methods to a node. It is a class in `ktest_api/ext/` (ktest-api) that wraps
-the node:
+An extension adds the methods of one product or one system to the API. It is a
+part of ktest-api:
 
 ```python
-from ktest_api.ext.osb import Osb, OsbColdBoot
-
-Osb(node).entry().lom              # the LOM address of the node, from the OSB API
-node.reboot(via=OsbColdBoot())     # a cold boot through the LOM
-```
-
-`ktest_api/ext/__init__.py` and `demos/extension.py` show how to write an extension.
-
-An extension for a custom resource, or for a product that runs on the cluster, is
-one class that gets the API:
-
-```python
-class Shields:
-    def __init__(self, api: Platform) -> None:
-        self.api = api
-
-    def pods(self, namespace: str | None = None) -> list[Pod]: ...
-    def expect_all_protected(self, namespace: str | None = None) -> Expectation: ...
+from ktest_api.ext.shields import Shields
 
 shields = Shields(t)
 t.check(shields.expect_all_protected(namespace="a"))
-t.wait.until(lambda: shields.expect_all_protected(namespace="a"))
 ```
 
-- Each method gets the objects that it needs. The scope (the namespace, a
-  selector) is a keyword of each call, not of the constructor.
-- A check method (`expect_*`) returns an `Expectation`. The other methods return
-  the usual objects: `Json`, `Pod`, `Node`.
-- The kind, its fields and its labels are only in the class. Do not add them to
-  the core `k8s` API.
-
-`demos/crd_extension.py` makes a small CRD and shows a full extension.
+The [extension guide](https://github.com/asdf57/ktest-api/blob/main/src/ktest_api/ext/README.md)
+tells how to write and use an extension. Put an extension that only one family
+of tests uses in the `lib/` directory of that family.
 
 ### Ansible plays
 
@@ -487,6 +462,7 @@ Each summary also has `records` and `window` (the first and last time, in
 seconds since the boot). `obs.segments[node.name]` has one segment for each
 boot, with the summaries of that boot and `path`, the file of the raw records
 (JSON lines), relative to the run directory.
+
 ### Background tasks
 
 A background task runs during the test, for example a loop that restarts a
@@ -554,66 +530,21 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 
 ## Use the platform from Python
 
-ktest-api gives the same platform objects as `t`, without a test file:
+[ktest-api](https://github.com/asdf57/ktest-api) gives the same platform objects
+as `t` in a program without a test file. Its README tells how to use a session,
+and its `demos/` directory has examples.
+
+To use a ktest site file in such a program, read it with ktest and give the
+`Site` to ktest-api. The `cmd/` commands do this:
 
 ```python
 import ktest_api
-
-with ktest_api.connect(
-    inventory="/homelab/inventory/inventory.yaml",
-    ssh_key="~/.ssh/id_ansible_mgmt",          # or one key per node: {"beelink": "..."}
-) as api:
-    node = api.node("beelink")
-    print([i.name for i in node.interfaces()])
-    node.run("sysctl -w net.ipv4.tcp_keepalive_time=600", undo="sysctl -w net.ipv4.tcp_keepalive_time=7200")
-# At the end of the block, the session undoes the changes.
-```
-
-A session has the platform objects only: no checks, metrics, collectors or
-observations. Those are ktest functions. A session prints nothing; pass
-`out=sys.stderr` to see the log. Its undo journal is in a temporary directory.
-If an undo fails, or if the process stops before the end, the session keeps
-the directory. Then run `ktest-api recover <that directory>`.
-
-ktest-api reads no site file. `connect()` takes three items: `kubeconfig`,
-`inventory` (required: the nodes come from it) and `ssh_key`. See the ktest-api
-README. To use a ktest site file,
-ktest reads it and gives the `Site` to ktest-api:
-
-```python
 from ktest.engine.site import load
 
 site, _ = load("site.yaml")          # the Site, and the ktest settings
 with ktest_api.connect(site=site) as api:
     ...
 ```
-
-The `cmd/` commands do this.
-
-### Demos
-
-`demos/` has short examples. Each one is a complete program that uses a ktest-api
-session, not a ktest test. `report()` in `demos/lab.py` prints a result line:
-
-| Demo | Shows |
-|---|---|
-| `tour_node.py` | files, sysctls, units, the API object of a node, a command on all nodes, undo |
-| `tour_network.py`, `tour_containers.py` | the network state and the containers of a node (read-only) |
-| `journal.py` | journal entries with filters |
-| `node_report.py`, `boot_story.py` | a node report; the milestones of a boot |
-| `crash_safe.py` | a crash after a change: the session still undoes the change |
-| `pod_latency.py`, `network_check.py` | a change in a pod network namespace; network checks |
-| `reboot.py` | one reboot, step by step |
-| `reboot_methods.py` | reboot methods: a custom one, and a failed one |
-| `reboot_timeline.py` | a reboot and the recovery times (`scenarios/examples/observe_reboot.py` has the samplers) |
-| `extension.py` | a node extension |
-| `crd_extension.py` | an extension for a custom resource: a check, its pods, a wait |
-| `k8s_objects.py` | a namespace, labels, annotations and scale, with the undo |
-
-`demos/lab.py` has the settings. Set `KTEST_SITE` and `KTEST_NODE` to use a
-different cluster. ktest reads the site file and gives the `Site` to the session.
-
-ktest-api has a demo of its HTTP server: `demos/server.sh` in ktest-api.
 
 ## Commands
 

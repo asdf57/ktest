@@ -90,16 +90,16 @@ disable = [
 
 [tool.ty.environment]
 python-version = "3.12"
-extra-paths = ["sdk/python", "scenarios/flannel/lib", "scenarios/portmap/lib", "demos"]
+extra-paths = ["sdk/python", "scenarios/flannel/lib", "scenarios/portmap/lib"]
 
 # For pyright/Pylance/basedpyright: the same paths, and the project venv.
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
-extraPaths = ["sdk/python", "scenarios/flannel/lib", "scenarios/portmap/lib", "demos"]
+extraPaths = ["sdk/python", "scenarios/flannel/lib", "scenarios/portmap/lib"]
 
 [tool.ty.src]
-include = ["sdk/python", "scenarios", "demos", "hack", "cmd"]
+include = ["sdk/python", "scenarios", "hack", "cmd"]
 
 [tool.ty.terminal]
 error-on-warning = true
