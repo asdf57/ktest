@@ -27,7 +27,7 @@ from ktest_api import Cancelled, KtestError, seconds
 from ktest_api.engine.engine import Engine, Env, ask_on_terminal, is_local
 from ktest_api.engine.engine import load_env as api_load_env
 from ktest_api.engine.kube import KubeError, ListOptions
-from ktest_api.engine.proc import Context, background
+from ktest_api.engine.proc import Canceled, Context, background
 from ktest_api.engine.site import Node
 
 from .. import _run, runner
@@ -148,7 +148,7 @@ class Logger:
 
     def __init__(self, *outs: TextIO) -> None:
         self._outs = outs
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # the signal handler writes on the thread that can hold the lock
 
     def line(self, s: str) -> None:
         text = f"{time.strftime('%H:%M:%S')} {s.rstrip(chr(10))}\n"
@@ -365,8 +365,12 @@ class Run:
                               " (send the signal again to stop them)")
                 scenario_ctx.cancel()
                 raise Cancelled("interrupted")  # in the test code, at the line that runs now
+            if signals > 2:  # a forced stop: no wait for a thread or a lock
+                os.write(2,
+                         f"third signal: ktest stops now. The undo is incomplete: ktest recover {self.dir}\n".encode())
+                os._exit(128 + signum)
             if signals > 1:
-                self.log.line("second signal: the collectors and the undo stop")
+                self.log.line("second signal: the collectors and the undo stop (send the signal again to stop now)")
                 cleanup_ctx.cancel()
 
         previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
@@ -418,9 +422,12 @@ class Run:
             "events.json": ListOptions("v1", "Event", all_namespaces=True),
         }
         for name, opts in cluster_lists.items():
+            if ctx.err() is not None:
+                self.log.line("the collectors stop: a signal cancelled them")
+                return
             try:
                 items = self.kube.list(ctx, opts)
-            except KubeError as e:
+            except (KubeError, Canceled) as e:
                 self.log.line(f"collector {name} failed: {e}")
                 continue
             write_json(os.path.join(cluster, name), items)

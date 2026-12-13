@@ -131,6 +131,42 @@ class RunTest(unittest.TestCase):
         self.assertIn("scenario| marker made", (run.dir / "log.txt").read_text(encoding="utf-8"))
         self.assertFalse(self.marker.exists())
 
+    def test_a_second_interrupt_stops_the_undo_and_tells_how_to_recover(self) -> None:
+        slow_undo = 't.node("a").run("touch $KTEST_FAKE_NODE/marker", undo="sleep 600; rm -f $KTEST_FAKE_NODE/marker")'
+        proc = self.cluster.start(body(slow_undo, 't.node("a").run("sleep 600")'))
+        deadline = time.monotonic() + 30
+        while not self.marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.5)
+        started = time.monotonic()
+        proc.send_signal(signal.SIGINT)
+        time.sleep(1)  # the second signal arrives while the undo runs
+        proc.send_signal(signal.SIGINT)
+        run = self.cluster.finish(proc)
+        self.assertLess(time.monotonic() - started, 15, run.output)
+        self.assertEqual(run.code, 3, run.output)
+        self.assertIn("ktest recover", run.output)
+        self.assertTrue(self.marker.exists())
+
+    def test_a_third_interrupt_stops_at_once(self) -> None:
+        # A thread that does not stop at a cancel (time.sleep) keeps the test in its NodeGroup.run.
+        proc = self.cluster.start(
+            body(TOUCH_MARKER, "import time", "from ktest_api import NodeGroup", 'print("marker made")',
+                 'NodeGroup([t.node("a")]).run(lambda n: time.sleep(600))'))
+        deadline = time.monotonic() + 30
+        while not self.marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.5)
+        started = time.monotonic()
+        for _ in range(3):
+            proc.send_signal(signal.SIGINT)
+            time.sleep(0.3)
+        run = self.cluster.finish(proc)
+        self.assertLess(time.monotonic() - started, 15, run.output)
+        self.assertEqual(run.code, 128 + signal.SIGINT, run.output)
+        self.assertIn("third signal: ktest stops now. The undo is incomplete: ktest recover", run.output)
+        self.assertTrue(self.marker.exists())  # no undo ran: ktest recover removes it
+
 
 if __name__ == "__main__":
     unittest.main()

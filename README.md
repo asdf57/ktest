@@ -155,6 +155,13 @@ heading, and a summary at the end gives the status of each test.
 Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
 a temporary cluster first (`make kind`).
 
+To stop a run, press Ctrl-C (SIGINT or SIGTERM):
+
+1. The first signal stops the test. Then the collectors and the undo run.
+2. The second signal stops the collectors and the undo.
+3. The third signal stops ktest at once, with exit code 130. No undo runs.
+   Run `uv run ktest recover runs/<id>` to complete the undo.
+
 ### Run tests at the same time
 
 A test does not depend on another test. Each test makes its own environment and
