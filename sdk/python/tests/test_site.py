@@ -22,14 +22,13 @@ class SiteFileTest(unittest.TestCase):
         return load(str(path))
 
     def test_defaults_and_paths_relative_to_the_site_file(self) -> None:
-        site, s = self.load("kubeconfig: k\nhealth: [health.py]\n")
+        site, s = self.load("kubeconfig: k\n")
         self.assertEqual(site.kubeconfig, os.path.join(self.dir, "k"))
-        self.assertTrue(s.confirm_reboot)
         self.assertEqual(s.results.dir, os.path.join(self.dir, "runs"))
-        self.assertEqual(s.health, [os.path.join(self.dir, "health.py")])
 
     def test_mistakes_are_rejected(self) -> None:
-        for text, message in (("kubeconfig: k\nconfirm_reboot: maybe\n", "true or false"),
+        for text, message in (("kubeconfig: k\nconfirm_reboot: true\n",
+                               "confirm_reboot"), ("kubeconfig: k\nhealth: [x.py]\n", "health"),
                               ("kubeconfig: k\nresults: {path: x}\n", "path"), ("kubeconfig: k\nbogus: 1\n", "bogus"),
                               ("kubeconfig: k\nkubeconfig: j\n", "given twice")):
             with self.subTest(text), self.assertRaisesRegex(SiteError, message):
@@ -40,7 +39,7 @@ class SiteFileTest(unittest.TestCase):
         opts.kubeconfig, opts.user, opts.identity = "/k", "u", "/id"
         site, s = self.load(render(opts))
         self.assertEqual((site.ssh.user, site.ssh.become), ("u", "sudo"))
-        self.assertTrue(s.confirm_reboot)
+        self.assertTrue(s.results.dir.endswith("runs"))
 
 
 if __name__ == "__main__":

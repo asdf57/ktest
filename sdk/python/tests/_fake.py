@@ -48,7 +48,7 @@ class SDKTestCase(unittest.TestCase):
         for patcher in (runs, engines):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.t = Test(Json({"run_id": "r1", "run_label": "l1", "run_dir": "/tmp", "params": {}}))
+        self.t = Test(Json({"run_id": "r1", "scenario": "s", "run_dir": "/tmp", "params": {}}))
 
     def answer(self, method: str, value: Any) -> None:
         self.engine.answers[method] = value if callable(value) else (lambda **_: value)

@@ -1,7 +1,7 @@
 """Is the tc rule there, in the expected mode, and does it match traffic?
 
 Add a clsact qdisc and an ingress flower filter for ICMP to an interface of the first node of the
-workers group. The undo removes them. Then check:
+workers group. The test removes them at its start and at its end. Then check:
 - the kernel accepts the filter, and the qdisc and the filter are there;
 - the filter is in software, or with --set offloaded=true in hardware. On a NIC that offloads flower
   rules, this check finds a kernel or driver upgrade that stops the offload;
@@ -9,6 +9,8 @@ workers group. The undo removes them. Then check:
 
 On a real site, do not add the rule. Use the checks on the rules that the system adds.
 """
+
+from ktest_api import Node
 
 from ktest import Test, param, scenario
 
@@ -20,34 +22,49 @@ PARAMS = {
 }
 
 
+def target(t: Test) -> Node:
+    return t.nodes.group("workers")[0]
+
+
+def clean(t: Test, dev: str) -> None:
+    """Idempotent: delete the clsact qdisc (and with it the filter) only if it is there."""
+    target(t).run(f"! tc qdisc show dev {dev} | grep -q clsact || tc qdisc del dev {dev} clsact", sudo=True)
+
+
 @scenario(params=PARAMS)
 def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
-    target = t.nodes.group("workers")[0]
-    sender = t.nodes.others(target)[0]
+    node = target(t)
+    sender = t.nodes.others(node)[0]
+    with t.step("clean up leftovers", node=node):
+        clean(t, dev)
 
-    with t.step("add the rule", node=target):
-        target.run(f"tc qdisc add dev {dev} clsact",
-                   undo=f"! tc qdisc show dev {dev} | grep -q clsact || tc qdisc del dev {dev} clsact")
-        skip = "skip_sw" if offloaded else "skip_hw"
-        added = target.run(
-            f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass", check=False)
-        # If the kernel or the NIC cannot use the mode (for example skip_sw without offload), it refuses the rule.
-        if not t.check("the kernel accepts the filter", added.ok, node=target, evidence=added):
-            return
+    try:
+        with t.step("add the rule", node=node):
+            node.run(f"tc qdisc add dev {dev} clsact", sudo=True)
+            skip = "skip_sw" if offloaded else "skip_hw"
+            added = node.run(
+                f"tc filter add dev {dev} ingress pref 10 protocol ip flower {skip} ip_proto icmp action pass",
+                sudo=True,
+                check=False)
+            if not t.check("the kernel accepts the filter", added.ok, node=node, evidence=added):
+                return
 
-    with t.step("the rule is there", node=target):
-        rules = target.tc(dev)
-        t.check(rules.expect_qdisc("clsact"))
-        t.check(rules.expect_filter("ingress", kind="flower", match=ICMP, offloaded=offloaded))
+        with t.step("the rule is there", node=node):
+            rules = node.tc(dev)
+            t.check(rules.expect_qdisc("clsact"))
+            t.check(rules.expect_filter("ingress", kind="flower", match=ICMP, offloaded=offloaded))
 
-    with t.step("the rule matches traffic", node=target):
-        before = target.tc(dev).packets("ingress", kind="flower", match=ICMP)
-        t.check(sender.probe(target).count(PINGS).run().expect_reachable())
-        after = target.tc(dev).packets("ingress", kind="flower", match=ICMP)
-        t.check(f"the filter counts the {PINGS} pings",
-                after - before >= PINGS,
-                node=target,
-                evidence={
-                    "packets_before": before,
-                    "packets_after": after
-                })
+        with t.step("the rule matches traffic", node=node):
+            before = node.tc(dev).packets("ingress", kind="flower", match=ICMP)
+            t.check(sender.probe(node).count(PINGS).run().expect_reachable())
+            after = node.tc(dev).packets("ingress", kind="flower", match=ICMP)
+            t.check(f"the filter counts the {PINGS} pings",
+                    after - before >= PINGS,
+                    node=node,
+                    evidence={
+                        "packets_before": before,
+                        "packets_after": after
+                    })
+    finally:
+        with t.step("cleanup", node=node):
+            clean(t, dev)

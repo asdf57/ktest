@@ -11,9 +11,9 @@
     def drain_and_reboot(api: Session, node: str, cold: bool) -> None:
         \"\"\"Drain the node, reboot it, and wait until it is Ready.\"\"\"
 
-The function must have the name of the file. @command adds --site and --yes. It opens a ktest_api
-session and gives it to the function as the first argument. When the function returns or fails,
-the session closes and runs the undo entries.
+The function must have the name of the file. @command adds --site. It opens a ktest_api session
+and gives it to the function as the first argument. When the function returns or fails, the session
+closes. The session undoes nothing: the command cleans up its own changes.
 """
 
 import functools
@@ -32,7 +32,6 @@ site_option = click.option("--site",
                            default=lambda: os.environ.get("KTEST_SITE") or "site.yaml",
                            show_default="$KTEST_SITE or ./site.yaml",
                            help="The site file.")
-yes_option = click.option("--yes", is_flag=True, help="Do not ask before reboots.")
 
 
 def fail(e: Exception) -> NoReturn:
@@ -46,11 +45,11 @@ def command(fn: Callable[..., None]) -> click.Command:
     """Make fn a ktest command. Put the click arguments and options of fn below @command."""
 
     @functools.wraps(fn)
-    def run(site: str, yes: bool, **params: Any) -> None:
+    def run(site: str, **params: Any) -> None:
         try:
-            with connect(site=load(site)[0], yes=yes) as api:
+            with connect(site=load(site)[0]) as api:
                 fn(api, **params)
         except Exception as e:  # the same output as the built-in commands
             fail(e)
 
-    return click.command()(site_option(yes_option(run)))
+    return click.command()(site_option(run))

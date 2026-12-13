@@ -1,23 +1,27 @@
 """Observation: the samplers of ktest-agent on the nodes (t.observe). This is a ktest extension. It
-uses only the public platform calls (node.run, node.pull) and the reboot hooks (Hooks).
+uses only the public platform calls (node.run, node.pull).
 
 The modules:
-  __init__.py   Observer (the hooks), Observation and Segment (the results)
+  __init__.py   Observer, Observation and Segment (the results)
   agent.py      the ktest-agent binary, and its copy on a node
   summary.py    the summary of the records of each sampler
 
-If an observed node reboots, the observation continues. Before the reboot, the observer stops the
-samplers and pulls their data. Then it arms a unit that starts the samplers early in the next boot.
-Each boot gives one segment.
+An observation is a systemd unit on each node. The unit starts the samplers now, and early in each
+next boot, before containerd and kubelet. Thus a reboot from any source (the test, an Ansible play,
+a crash) continues the observation. The samplers write one directory for each boot ID, on disk:
+/var/lib/ktest/<test name>/o<id>/<boot id>/. obs.stop() pulls the directories, and each boot gives
+one segment. Then it disables the unit and removes the files. The unit does not start after its
+deadline (max_duration). The first observation of a test removes the leftovers of an earlier run.
 """
 
 import json
 import os
+import shlex
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any
 
-from ktest_api import Boot, Handle, Hooks, Json, KtestError, Node
+from ktest_api import Json, KtestError, Node
 
 from . import agent
 from .summary import summarize
@@ -26,6 +30,8 @@ if TYPE_CHECKING:
     from .._test import Test
 
 SAMPLERS = ["cni_exec", "kube_proxy", "pressure", "procs", "xtables_lock"]
+NODE_ROOT = "/var/lib/ktest"  # on disk: the data survives a reboot
+MAX_FILE_MB = 256  # the maximum size of each sampler file, for each boot
 
 
 @dataclass
@@ -34,7 +40,7 @@ class Segment:
 
     seq: int
     boot_id: str
-    from_boot: bool  # the boot unit started the samplers, before containerd and kubelet
+    from_boot: bool  # the boot unit started the samplers early in the boot, before containerd and kubelet
     started: float  # seconds since the boot
     stopped: float
     path: str  # the raw records, relative to the run directory
@@ -44,12 +50,10 @@ class Segment:
 
 @dataclass
 class _Running:
-    """The samplers that run now on one node."""
-    seq: int
+    """The unit of an observation on one node."""
     unit: str
-    dir: str  # on the node
-    handle: Handle | None  # the undo that stops the unit; None for the boot unit
-    boot: bool = False  # the armed boot unit started the samplers
+    dir: str  # the data on the node: one directory for each boot ID
+    first_boot: str  # the boot ID when the observation started
 
 
 @dataclass
@@ -76,24 +80,23 @@ class Observation:
         return segments[-1].summaries.get(sampler) or Json()
 
 
-class Observer(Hooks):
+class Observer:
     """The observations of one test."""
 
     def __init__(self, t: "Test") -> None:
         self.t = t
         self.observations: list[Observation] = []
-        self.paused: dict[str, list[Observation]] = {}  # node name: the observations during its reboot
-        self.agent_undo: set[str] = set()  # the nodes that have an undo for the agent
+        self.cleaned: set[str] = set()  # the nodes where this test removed the leftovers of an earlier run
         self._lock = threading.Lock()
 
     @property
     def node_dir(self) -> str:
-        """The directory of a run on a node: /run/ktest/<run>, on a tmpfs. A reboot removes it."""
-        return "/run/ktest/" + self.t.run_id
+        """The directory of the test on a node. The name comes from the test name: the next run finds
+        the leftovers."""
+        return f"{NODE_ROOT}/{self.t.name}"
 
-    @property
-    def boot_dir(self) -> str:
-        return "/var/lib/ktest/" + self.t.run_id
+    def _unit(self, obs: Observation) -> str:
+        return f"ktest-agent-{self.t.name}-o{obs.id}.service"
 
     def start(self, nodes: list[Node], samplers: list[str], max_age: float) -> Observation:
         for s in samplers:
@@ -106,133 +109,113 @@ class Observer(Hooks):
             self.observations.append(obs)
         for n in nodes:
             try:
-                self._start_segment(obs, n)
+                self._start(obs, n)
             except KtestError as e:
                 raise KtestError(f"observe on {n.name}: {e}") from None
         return obs
 
     def stop(self, obs: Observation) -> None:
         for name in list(obs.running):
-            self._stop_segment(obs, self.t.node(name))
+            self._stop(obs, self.t.node(name))
 
-    def _agent(self, n: Node) -> str:
+    def _remove_leftovers(self, n: Node) -> None:
+        """Remove the units and the files of an earlier run of this test (one time for each node)."""
         with self._lock:
-            undo = n.name not in self.agent_undo
-            self.agent_undo.add(n.name)
-        return agent.install(n, self.node_dir, undo, self.t.log)
+            if n.name in self.cleaned:
+                return
+            self.cleaned.add(n.name)
+        units = f"/etc/systemd/system/ktest-agent-{self.t.name}-o*.service"
+        n.run(f"""for f in {units}; do
+  [ -e "$f" ] || continue
+  systemctl disable --quiet --now "$(basename "$f")" 2>/dev/null
+  rm -f "$f"
+done
+systemctl daemon-reload
+rm -rf {self.node_dir}""",
+              timeout=120,
+              sudo=True)
 
-    def _start_segment(self, obs: Observation, n: Node) -> None:
-        """Start the samplers as a transient unit. If ktest stops before the undo, RuntimeMaxSec stops them."""
-        path = self._agent(n)
-        seq = len(obs.segments.get(n.name, [])) + 1
-        unit = f"ktest-agent-{self.t.run_id}-o{obs.id}-s{seq}"
-        directory = f"{self.node_dir}/o{obs.id}-s{seq}"
-        cmd = (f"systemd-run --quiet --collect --unit={unit} --property=RuntimeMaxSec={int(obs.max_age)} {path} sample "
-               f"--out={directory} --samplers={','.join(obs.samplers)}")
-        res = n.run(cmd, timeout=30, check=False, undo=f"systemctl stop {unit} 2>/dev/null; true")
-        if not res.ok:
-            raise KtestError(f"cannot start {unit}: rc={res.rc} {res.stderr.strip()}")
-        obs.running[n.name] = _Running(seq, unit, directory, res.handle)
+    def _start(self, obs: Observation, n: Node) -> None:
+        """Install and start the unit of the observation on the node.
 
-    def _stop_segment(self, obs: Observation, n: Node) -> None:
-        """Stop the samplers on a node, pull their data, and make the summaries."""
-        s = obs.running.pop(n.name)
-        local = os.path.join("series", n.name, f"o{obs.id}-s{s.seq}")
-        segment = Segment(s.seq, "", s.boot, 0.0, 0.0, local, {}, {})
-        try:
-            res = n.run(f"systemctl stop {s.unit} 2>/dev/null; test -d {s.dir}", timeout=30, check=False)
-            if res.ok:
-                if s.handle is not None:
-                    s.handle.release()
-                n.pull(s.dir, os.path.join(self.t.run_dir, local))
-                n.run(f"rm -rf {s.dir}", timeout=60, check=False)
-            else:
-                segment.errors["segment"] = "no data on the node (possibly the node rebooted without the engine)"
-        except KtestError as e:
-            segment.errors["segment"] = str(e)
-        if "segment" in segment.errors:
-            self.t.log(f"observe {obs.id} on {n.name}: segment {s.seq} lost: {segment.errors['segment']}")
-        else:
-            _read(segment, os.path.join(self.t.run_dir, local), obs.samplers)
-        obs.segments.setdefault(n.name, []).append(segment)
-
-    def _boot_unit(self, obs: Observation) -> str:
-        return f"ktest-boot-{self.t.run_id}-o{obs.id}.service"
-
-    def _arm_boot_sampler(self, obs: Observation, n: Node) -> None:
-        """Install a unit that runs the samplers from early in the next boot, before containerd and
-        kubelet. The unit runs in one boot only: its first start deletes the arm file. RuntimeMaxSec
-        stops it, and the undo removes it.
-
-        Raises KtestError if the unit cannot be installed."""
-        self._agent(n)
-        unit = self._boot_unit(obs)
-        directory = self.boot_dir
-        unit_file = "/etc/systemd/system/" + unit
-        cleanup = (f"systemctl disable --now {unit} 2>/dev/null; rm -f {unit_file}; rm -rf {directory};"
-                   " systemctl daemon-reload; true")
+        Raises KtestError if the unit does not start."""
+        self._remove_leftovers(n)
+        path = agent.install(n, self.node_dir, self.t.log)
+        unit = self._unit(obs)
+        data = f"{self.node_dir}/o{obs.id}"
+        script = f"{self.node_dir}/o{obs.id}.sh"
+        samplers = ",".join(obs.samplers)
         body = f"""[Unit]
-Description=ktest boot sampler for run {self.t.run_id} (one boot only)
+Description=ktest samplers: test {self.t.name}, observation {obs.id}
 DefaultDependencies=no
 After=local-fs.target
 Before=containerd.service kubelet.service
-ConditionPathExists={directory}/arm
 
 [Service]
-ExecStartPre=/bin/rm -f {directory}/arm
-ExecStart={directory}/ktest-agent sample --out={self.node_dir}/boot-o{obs.id} --samplers={','.join(obs.samplers)}
+ExecStart=/bin/sh {script}
 RuntimeMaxSec={int(obs.max_age)}
 
 [Install]
 WantedBy=sysinit.target
 """
-        script = f"""set -e
-mkdir -p {directory}
-chmod 700 {directory}
-cp {self.node_dir}/ktest-agent {directory}/ktest-agent
-cat > {unit_file}
-touch {directory}/arm
+        install = f"""set -e
+deadline=$(( $(date +%s) + {int(obs.max_age)} ))
+mkdir -p {data}
+cat > {script} <<EOF
+# The unit starts the samplers in each boot until the deadline.
+[ "\\$(date +%s)" -lt $deadline ] || exit 0
+exec {path} sample --out={data}/\\$(cat /proc/sys/kernel/random/boot_id) --samplers={samplers} \\
+  --max-file-mb={MAX_FILE_MB}
+EOF
+cat > /etc/systemd/system/{unit}
 systemctl daemon-reload
-systemctl enable --quiet {unit}"""
-        res = n.run(script, timeout=60, stdin=body, check=False, undo=cleanup)
+systemctl enable --quiet --now {unit}
+cat /proc/sys/kernel/random/boot_id"""
+        res = n.run(install, timeout=60, stdin=body, check=False, sudo=True)
         if not res.ok:
-            raise KtestError(f"rc={res.rc} {res.stderr.strip()}")
+            raise KtestError(f"cannot start {unit}: rc={res.rc} {res.stderr.strip()}")
+        obs.running[n.name] = _Running(unit, data, res.stdout.strip())
 
-    @override
-    def before_reboot(self, node: Node) -> None:
-        """Stop the running segments of the node and pull their data. Arm a boot sampler for each."""
-        with self._lock:
-            paused = [o for o in self.observations if node.name in o.running]
-            self.paused[node.name] = paused
-        for o in paused:
-            self._stop_segment(o, node)
-            try:
-                self._arm_boot_sampler(o, node)
-            except KtestError as e:
-                self.t.log(f"observe {o.id}: cannot arm the boot sampler on {node.name} ({e});"
-                           " the samplers start again when SSH is available")
+    def _stop(self, obs: Observation, n: Node) -> None:
+        """Stop the unit on the node, pull the data of each boot, and remove the unit and the data.
+        Make one segment for each boot."""
+        s = obs.running.pop(n.name)
+        local = os.path.join(self.t.run_dir, "series", n.name, f"o{obs.id}")
+        try:
+            n.run(
+                f"systemctl disable --quiet --now {s.unit} 2>/dev/null; rm -f /etc/systemd/system/{s.unit};"
+                " systemctl daemon-reload",
+                timeout=60,
+                sudo=True)
+            if n.run(f"test -d {s.dir}", timeout=30, check=False, sudo=True).ok:
+                n.pull(s.dir, local)
+            others = any(n.name in o.running for o in self.observations)
+            remove = f"rm -rf {shlex.quote(s.dir)}" if others else f"rm -rf {shlex.quote(self.node_dir)}; rmdir {NODE_ROOT} 2>/dev/null || true"
+            n.run(remove, timeout=60, sudo=True)
+        except KtestError as e:
+            self.t.log(f"observe {obs.id} on {n.name}: the data is lost: {e}")
+            obs.segments.setdefault(n.name, []).append(
+                Segment(1, "", False, 0.0, 0.0, os.path.relpath(local, self.t.run_dir), {}, {"segment": str(e)}))
+            return
+        boots = os.listdir(local) if os.path.isdir(local) else []
+        boots.sort(key=lambda b: _started_ts(os.path.join(local, b)))
+        if not boots:
+            self.t.log(f"observe {obs.id} on {n.name}: no data on the node")
+        for seq, boot in enumerate(boots, start=1):
+            directory = os.path.join(local, boot)
+            segment = Segment(seq, boot, boot != s.first_boot, 0.0, 0.0, os.path.relpath(directory, self.t.run_dir), {},
+                              {})
+            _read(segment, directory, obs.samplers)
+            obs.segments.setdefault(n.name, []).append(segment)
 
-    @override
-    def after_reboot(self, node: Node, boot: Boot | None) -> None:
-        """For each paused observation, use the armed boot sampler, or start a new segment."""
-        with self._lock:
-            paused = self.paused.pop(node.name, [])
-        for o in paused:
-            seq = len(o.segments.get(node.name, [])) + 1
-            unit = self._boot_unit(o)
-            try:
-                active = node.run("systemctl is-active " + unit, timeout=30, check=False).stdout.strip() == "active"
-            except KtestError:
-                active = False
-            if active:
-                o.running[node.name] = _Running(seq, unit, f"{self.node_dir}/boot-o{o.id}", None, True)
-                self.t.log(f"observe {o.id} on {node.name}: the boot sampler runs since early in the boot")
-                continue
-            self.t.log(f"observe {o.id} on {node.name}: the boot sampler did not run; the samplers start now")
-            try:
-                self._start_segment(o, node)
-            except KtestError as e:
-                self.t.log(f"observe {o.id} on {node.name}: {e}")
+
+def _started_ts(directory: str) -> float:
+    """The wall time at which the samplers started in a boot directory (0 if unknown)."""
+    try:
+        with open(os.path.join(directory, "meta.json"), encoding="utf-8") as f:
+            return float((json.load(f) or {}).get("started_ts") or 0)
+    except (OSError, ValueError, TypeError):
+        return 0.0
 
 
 def _read(segment: Segment, directory: str, samplers: list[str]) -> None:
@@ -243,7 +226,9 @@ def _read(segment: Segment, directory: str, samplers: list[str]) -> None:
             meta = json.load(f) or {}
     except (OSError, ValueError):
         pass
-    segment.boot_id = str(meta.get("boot_id") or "")
+    segment.boot_id = str(meta.get("boot_id") or segment.boot_id)
+    for s in meta.get("full") or []:
+        segment.errors[str(s)] = f"the file has its maximum size ({MAX_FILE_MB} MiB): later records are lost"
     segment.started = float(meta.get("started") or 0)
     segment.stopped = float(meta.get("stopped") or 0)
     for s in samplers:

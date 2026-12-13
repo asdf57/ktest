@@ -11,6 +11,7 @@ from .versions import Version, portmap_binary
 
 CNI_BIN_DIR = "/opt/cni/bin"
 CNI_CONF_DIR = "/etc/cni/net.d"
+NAMESPACE = "ktest-portmap"  # the Services and the pods of the tests
 
 # The load.
 SERVICES = 25000  # the number of Services in the cluster after the setup
@@ -26,8 +27,19 @@ class Testbed:
         self.t = t
         self.version = version
         self.node: Node = t.nodes.group("workers")[0]
-        self.namespace = "ktest-portmap-" + t.run_id[-4:]
+        self.namespace = NAMESPACE
         self.pods = 0
+
+    def clean(self, cni_hold_label: str = "") -> None:
+        """Idempotent: set the known good state. Restore the original portmap, set the CNI label
+        again, and delete the namespace with the Services and the pods. It needs no data from an
+        earlier run."""
+        t, node = self.t, self.node
+        node.restore_file(CNI_BIN_DIR + "/portmap")
+        if cni_hold_label:
+            key, _, value = cni_hold_label.partition("=")
+            t.k8s.label("v1", "Node", node.name, {key: value})
+        t.k8s.delete("v1", "Namespace", self.namespace, wait="30m")
 
     def prepare(self) -> None:
         with self.t.step("preflight", node=self.node):
@@ -53,7 +65,7 @@ class Testbed:
                      what="no portmap or iptables process runs on the node")
 
     def install_portmap(self) -> None:
-        """Install the portmap of the test version. The undo installs the original portmap again."""
+        """Install the portmap of the test version. clean() installs the original portmap again."""
         node = self.node
         if node.run("uname -m").stdout.strip() != "x86_64":
             raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
@@ -69,7 +81,7 @@ class Testbed:
     def add_services(self) -> None:
         """Add Services with one port until the cluster has the specified number. Each Service selects
         one backend pod. As a result, kube-proxy writes the rules for one endpoint for each Service.
-        In the undo, ktest deletes the namespace. This also deletes the Services and the pods."""
+        clean() deletes the namespace. This also deletes the Services and the pods."""
         t = self.t
         t.k8s.namespace(self.namespace)
         have = len(t.k8s.list("v1", "Service", all_namespaces=True))
@@ -88,13 +100,12 @@ class Testbed:
                 "effect": "NoSchedule"
             } for key in ("node-role.kubernetes.io/master", "node-role.kubernetes.io/control-plane")],
         }
-        t.k8s.apply(pause_set("StatefulSet", "backend", self.namespace, backends, spec), undo=False)
+        t.k8s.apply(pause_set("StatefulSet", "backend", self.namespace, backends, spec))
         t.wait.until(lambda: len(t.k8s.running_pods(self.namespace, selector="app=backend")) == backends,
                      timeout="10m",
                      what=f"{backends} backend pods run")
         for first in t.progress(range(0, add, 1000), what=f"add {add} Services in batches of 1000"):
-            t.k8s.apply([service(i, self.namespace, backends) for i in range(first, min(first + 1000, add))],
-                        undo=False)
+            t.k8s.apply([service(i, self.namespace, backends) for i in range(first, min(first + 1000, add))])
 
     def start_pods(self) -> None:
         """Start the work pods on the target node. The number is PODS, or fewer if the node has no
@@ -107,7 +118,7 @@ class Testbed:
             raise RuntimeError(f"{node.name} has room for {room} pods ({allocatable} allocatable); the test needs"
                                f" {MIN_PODS} or more. Remove pods from the node, then run the test again")
         spec: JSON = {"nodeSelector": {"kubernetes.io/hostname": node.name}}
-        t.k8s.apply(pause_set("Deployment", "work", self.namespace, self.pods, spec), undo=False)
+        t.k8s.apply(pause_set("Deployment", "work", self.namespace, self.pods, spec))
         t.wait.until(lambda: self.running() == self.pods,
                      timeout="15m",
                      what=f"{self.pods} work pods run on {node.name}",
@@ -148,5 +159,5 @@ class Testbed:
         cmd = ("iptables-save -t nat > /run/ktest-nat.txt; wc -l < /run/ktest-nat.txt;"
                " for c in KUBE-SVC CNI-DN CNI-SN; do grep -c \"^:$c-\" /run/ktest-nat.txt; done;"
                " rm -f /run/ktest-nat.txt")
-        values = [int(v) for v in self.node.run(cmd, timeout=300).lines()]
+        values = [int(v) for v in self.node.run(cmd, timeout=300, sudo=True).lines()]
         return dict(zip(("nat lines", "KUBE-SVC chains", "CNI-DN chains", "CNI-SN chains"), values))

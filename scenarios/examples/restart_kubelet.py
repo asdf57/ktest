@@ -24,7 +24,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
-            target.run("systemctl restart kubelet")
+            target.run("systemctl restart kubelet", sudo=True)
             # If the node is not Ready in time, this raises an exception, and the test stops.
             t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.

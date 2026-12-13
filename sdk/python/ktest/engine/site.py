@@ -1,5 +1,5 @@
-"""The ktest site file. ktest reads it and removes its own keys: confirm_reboot, results and
-health. ktest_api parses the other keys (the nodes, SSH, the kubeconfig, Ansible). This module
+"""The ktest site file. ktest reads it and removes its own key: results. ktest_api parses the
+other keys (the nodes, SSH, the kubeconfig, Ansible). This module
 also writes the site file of `ktest init`."""
 
 import json
@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from ktest_api.engine.site import Site, SiteError, fill, inventory_nodes, parse, resolve_path
 
-KEYS = ("confirm_reboot", "results", "health")
+KEYS = ("results", )
 
 
 class _Loader(yaml.SafeLoader):
@@ -49,9 +49,7 @@ class Results:
 
 @dataclass
 class Settings:
-    confirm_reboot: bool = True  # ask on the terminal before a reboot, unless --yes
     results: Results = field(default_factory=Results)
-    health: list[str] = field(default_factory=list)
 
 
 def load(path: str) -> tuple[Site, Settings]:
@@ -66,7 +64,6 @@ def load(path: str) -> tuple[Site, Settings]:
         raise SiteError(f"{path}: {e}") from None
     base = os.path.dirname(site.path)
     s.results.dir = resolve_path(base, s.results.dir or "runs")
-    s.health = [resolve_path(base, h) for h in s.health]
     return site, s
 
 
@@ -116,7 +113,6 @@ def render(opts: InitOptions) -> str:
                 out.append("    options: " + json.dumps(n.options))
     else:
         out.append("nodes: []")
-    out += ["", "confirm_reboot: true        # ask on the terminal before a reboot, unless --yes"]
     if opts.project_dir or opts.inventory:
         out += ["", "ansible:"]
         if opts.project_dir:

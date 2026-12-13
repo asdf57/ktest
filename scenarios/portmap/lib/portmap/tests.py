@@ -3,7 +3,7 @@
 import statistics
 import time
 
-from ktest_api import Node, reboot
+from ktest_api import Json, Node, reboot
 from ktest import Test
 
 from .checks import KUBELET_CNI_LIMIT
@@ -17,7 +17,17 @@ CNI_HOLD = 120  # seconds after the new boot until the reboot test lets the CNI 
 def delete_test(t: Test, version: Version) -> None:
     """Stop all work pods at the same time (scale to 0). Look for the pile-up while the pods stop."""
     testbed = Testbed(t, version)
-    testbed.prepare()
+    with t.step("clean up leftovers", node=testbed.node):
+        testbed.clean()
+    try:
+        testbed.prepare()
+        _delete(t, testbed)
+    finally:
+        with t.step("cleanup", node=testbed.node):
+            testbed.clean()
+
+
+def _delete(t: Test, testbed: Testbed) -> None:
 
     def stop_pods() -> None:
         with t.step(f"stop the {testbed.pods} work pods", node=testbed.node):
@@ -68,11 +78,34 @@ def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: 
     """Reboot the node that has the work pods. Look for the pile-up while the pods start again. The
     samplers record from early in the boot, before containerd starts."""
     testbed = Testbed(t, version)
-    testbed.prepare()
+    with t.step("clean up leftovers", node=testbed.node):
+        testbed.clean(cni_hold_label)
+    try:
+        testbed.prepare()
+        _reboot(t, testbed, reboot_command, cni_hold_label)
+    finally:
+        with t.step("cleanup", node=testbed.node):
+            testbed.clean(cni_hold_label)
+
+
+def others_not_ready(t: Test, node: Node) -> list[str]:
+    """The names of the other nodes that are not Ready."""
+    down = []
+    for other in t.nodes.others(node):
+        ready = [c for c in (other.k8s_object() or Json()).objs("status", "conditions") if c.str("type") == "Ready"]
+        if not ready or ready[0].str("status") != "True":
+            down.append(other.name)
+    return down
+
+
+def _reboot(t: Test, testbed: Testbed, reboot_command: str, cni_hold_label: str) -> None:
     method: reboot.RebootMethod = reboot.Command(reboot_command) if reboot_command else reboot.Ssh()
 
     def reboot_node() -> None:
         node = testbed.node
+        down = others_not_ready(t, node)
+        if not t.check("the other nodes are Ready before the reboot", not down, node=node, evidence={"down": down}):
+            return
         if cni_hold_label:
             hold(t, node, cni_hold_label, CNI_HOLD)
         with t.step("reboot the node", node=node):
@@ -103,12 +136,13 @@ def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: 
 
 
 def hold(t: Test, node: Node, label: str, delay: int) -> None:
-    """Remove the label now. Set it again `delay` seconds after the new boot."""
+    """Remove the label now. Set it again `delay` seconds after the new boot. If the test stops first,
+    the cleanup sets the label again."""
     key, _, value = label.partition("=")
-    t.k8s.label("v1", "Node", node.name, {key: None})  # the undo sets the label again
+    t.k8s.label("v1", "Node", node.name, {key: None})
 
     def release() -> None:
-        t.k8s.label("v1", "Node", node.name, {key: value}, undo=False)
+        t.k8s.label("v1", "Node", node.name, {key: value})
         t.log(f"{node.name}: the label {label} is set again. The CNI can start.")
 
     t.after_new_boot("release-the-cni", node, release, delay=delay)

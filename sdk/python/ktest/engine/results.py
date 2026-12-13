@@ -1,5 +1,5 @@
-"""The checks, metrics, health findings and timeline of one run. At the end, this module writes
-verdicts.json, metrics.json and junit.xml."""
+"""The checks, metrics and timeline of one run. At the end, this module writes verdicts.json,
+metrics.json and junit.xml."""
 
 import datetime
 import json
@@ -11,9 +11,9 @@ from typing import Any, TypeAlias
 
 PASSED = "passed"
 FAILED = "failed"
-ERROR = "error"
-INCOMPLETE = "cleanup-incomplete"
-EXIT_CODES = {PASSED: 0, FAILED: 1, ERROR: 2, INCOMPLETE: 3}
+ERROR = "error"  # the test did not start
+STOPPED = "stopped"  # the test stopped before its end: its cleanup may not have run
+EXIT_CODES = {PASSED: 0, FAILED: 1, ERROR: 2, STOPPED: 3}
 
 Record: TypeAlias = dict[str, Any]
 
@@ -33,13 +33,14 @@ def first_line(s: str) -> str:
     return s if i < 0 else s[:i] + " ..."
 
 
-def compute_status(checks: list[Record], errors: list[str], undo_left: int) -> str:
-    """The status of a run. The order of priority is: cleanup-incomplete, error, failed, passed."""
-    if undo_left > 0:
-        return INCOMPLETE
-    if errors:
+def compute_status(checks: list[Record], errors: list[str], started: bool, completed: bool) -> str:
+    """The status of a run: error if the test did not start, stopped if it did not reach its end,
+    failed if a check failed or an error occurred, else passed."""
+    if not started:
         return ERROR
-    if any(c.get("verdict") == "fail" for c in checks):
+    if not completed:
+        return STOPPED
+    if errors or any(c.get("verdict") == "fail" for c in checks):
         return FAILED
     return PASSED
 
@@ -52,7 +53,6 @@ class Results:
         self.checks: list[Record] = []
         self.metrics: list[Record] = []
         self.errors: list[str] = []
-        self.health_findings: list[Record] = []
         self._timeline = open(os.path.join(directory, "timeline.jsonl"), "a",
                               encoding="utf-8")  # noqa: SIM115 - closed in finish
 
@@ -72,23 +72,6 @@ class Results:
                 return
             self._timeline.write(text + "\n")
             self._timeline.flush()
-
-    def health(self, findings: list[Record]) -> None:
-        with self._lock:
-            for f in findings:
-                f["ts"] = timestamp()
-                self.health_findings.append(f)
-        for f in findings:
-            self.event("health", str(f["recipe"]), "", {
-                "phase": f["phase"],
-                "problem": f["problem"],
-                "fixed": f["fixed"]
-            })
-
-    def counts(self) -> tuple[int, int]:
-        """The number of failed checks and the number of errors until now."""
-        with self._lock:
-            return sum(1 for c in self.checks if c["verdict"] == "fail"), len(self.errors)
 
     def metric(self, name: str, value: float, unit: str, node: str) -> None:
         m: Record = {"name": name, "value": value, "ts": timestamp()}
@@ -124,18 +107,18 @@ class Results:
         with self._lock:
             self._timeline.close()
 
-    def finish(self, scenario: str, started: str, undo_left: int) -> Record:
-        """Compute the status. Write verdicts.json, metrics.json and junit.xml (started: an RFC 3339 time)."""
+    def finish(self, scenario: str, started_at: str, started: bool, completed: bool) -> Record:
+        """Compute the status. Write verdicts.json, metrics.json and junit.xml (started_at: an RFC 3339
+        time; started: the test body started; completed: the test body reached its end)."""
         with self._lock:
-            v: Record = {"status": compute_status(self.checks, self.errors, undo_left), "checks": list(self.checks)}
+            v: Record = {
+                "status": compute_status(self.checks, self.errors, started, completed),
+                "checks": list(self.checks)
+            }
             if self.errors:
                 v["errors"] = list(self.errors)
-            if self.health_findings:
-                v["health"] = list(self.health_findings)
-            if any(not f["fixed"] for f in self.health_findings):
-                v["health_broken"] = True
-            v["undo_left"] = undo_left
-            v["started_at"] = started
+            v["completed"] = completed
+            v["started_at"] = started_at
             v["finished_at"] = timestamp(fraction=False)
             self._timeline.close()
             write_json(os.path.join(self.dir, "metrics.json"), list(self.metrics))
@@ -153,14 +136,9 @@ def print_verdicts(v: Record, out: Callable[[str], None], run_dir: str) -> None:
         lines.append(f"  {label:<4} {c['name']}{node}")
     for e in v.get("errors") or []:
         lines.append(f"  ERROR {first_line(e)}")
-    for f in v.get("health") or []:
-        state = "fixed" if f["fixed"] else "NOT FIXED"
-        lines.append(f"  health {f['phase']:<6} {f['recipe']}: {first_line(f['problem'])} ({state})")
-    if v.get("undo_left", 0) > 0:
-        lines.append(f"  CLEANUP INCOMPLETE: {v['undo_left']} undo entries left; run: ktest recover {run_dir}")
-    if v.get("health_broken"):
-        lines.append(
-            "  SYSTEM UNHEALTHY: a health problem is not fixed. Check the system before more tests (ktest health)")
+    if v["status"] == STOPPED:
+        lines.append("  STOPPED: the test stopped before its end. Its cleanup may not have run."
+                     " The next run of the test removes the leftovers at its start.")
     lines.append("")
     lines.append(f"{v['status']}  ({run_dir})")
     out("\n".join(lines) + "\n")
@@ -186,9 +164,9 @@ def write_junit(path: str, scenario: str, v: Record) -> None:
         cases.append(f'  <testcase name="scenario error">\n'
                      f'    <error message="{_xml(first_line(e))}">{_xml(e)}</error>\n  </testcase>')
         errors += 1
-    if v.get("undo_left", 0) > 0:
-        cases.append(f'  <testcase name="cleanup">\n'
-                     f'    <error message="{v["undo_left"]} undo entries left"></error>\n  </testcase>')
+    if v["status"] == STOPPED:
+        cases.append('  <testcase name="end of the test">\n'
+                     '    <error message="the test stopped before its end"></error>\n  </testcase>')
         errors += 1
     head = f'<testsuite name="{_xml(scenario)}" tests="{len(cases)}" failures="{failures}" errors="{errors}">'
     body = head + ("\n" + "\n".join(cases) + "\n" if cases else "") + "</testsuite>"

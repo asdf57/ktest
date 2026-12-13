@@ -86,7 +86,7 @@ class ParallelRunTest(unittest.TestCase):
         proc = subprocess.run([
             sys.executable, "-m", "ktest.engine", "run",
             str(self.dir), "--site",
-            str(self.cluster.root / "site.yaml"), "--yes", *flags
+            str(self.cluster.root / "site.yaml"), *flags
         ],
                               capture_output=True,
                               text=True,
@@ -99,21 +99,19 @@ class ParallelRunTest(unittest.TestCase):
         code, output = self.sweep("parallel=True", 20, "--jobs", "2")
         self.assertEqual(code, 0, output)
         self.assertIn("together: 2 runs", output)
-        self.assertIn("health before the group", output)
-        self.assertIn("health after the group", output)
 
     def test_serial_scenarios_run_one_after_the_other(self) -> None:
         code, output = self.sweep("", 2, "--jobs", "2")
         self.assertEqual(code, 1, output)  # the first test waits for the second test, and the wait times out
         self.assertNotIn("together", output)
 
-    def test_an_interrupt_stops_each_run_of_the_group_and_undoes(self) -> None:
+    def test_an_interrupt_stops_each_run_of_the_group_and_its_finally_runs(self) -> None:
         for name in ("one", "two"):
             (self.dir / f"{name}.py").write_text(HANG.format(name=name), encoding="utf-8")
         proc = subprocess.Popen([
             sys.executable, "-m", "ktest.engine", "run",
             str(self.dir), "--site",
-            str(self.cluster.root / "site.yaml"), "--yes", "--jobs", "2"
+            str(self.cluster.root / "site.yaml"), "--jobs", "2"
         ],
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT,
@@ -123,21 +121,25 @@ class ParallelRunTest(unittest.TestCase):
         deadline = time.monotonic() + 60
         while not all(m.exists() for m in markers) and time.monotonic() < deadline:
             time.sleep(0.1)
-        time.sleep(0.5)  # both tests now run "sleep 600"
+        time.sleep(0.5)  # both tests now run their loop
         proc.send_signal(signal.SIGINT)
         output, _ = proc.communicate(timeout=60)
-        self.assertEqual(proc.returncode, 2, output)
+        self.assertEqual(proc.returncode, 3, output)
         self.assertIn("sweep interrupted", output)
         self.assertFalse([m for m in markers if m.exists()], output)
 
 
-# A test that makes a marker on node a (with an undo), then waits for a long time.
+# A test that makes a marker on node a, then loops until a signal stops it. Its finally removes the marker.
 HANG = '''from ktest import Test, scenario
 
 @scenario(parallel=True)
 def {name}(t: Test) -> None:
-    t.node("a").run("touch $KTEST_FAKE_NODE/{name}", undo="rm -f $KTEST_FAKE_NODE/{name}")
-    t.node("a").run("sleep 600")
+    t.node("a").run("touch $KTEST_FAKE_NODE/{name}")
+    try:
+        while True:
+            t.node("a").run("sleep 1")
+    finally:
+        t.node("a").run("rm -f $KTEST_FAKE_NODE/{name}")
 '''
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ from ktest_api import Json, reboot
 from ktest import Observation, Test
 
 from .cases import Case
-from .conditions import SETTLE_MAX, SUBNET_ENV, TRIAL_MAX, Lab, apply
+from .conditions import SETTLE_MAX, SUBNET_ENV, TRIAL_MAX, Lab, apply, disarm
 from .load import NS
 
 SAMPLERS = ("xtables_lock", "cni_exec", "pressure", "kube_proxy")
@@ -34,7 +34,33 @@ class Trial:
         self.lab = Lab.from_test(t)
         self.node = self.lab.node
 
+    def clean(self) -> None:
+        """Idempotent: undo the changes of a trial that are not conditions. Set the Flannel label
+        again, and remove the boot chaos runner. The conditions stay: each trial sets all of them."""
+        self.t.k8s.label("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"})
+        disarm(self.node)
+
+    def others_not_ready(self) -> list[str]:
+        """The names of the other nodes that are not Ready."""
+        down = []
+        for other in self.t.nodes.others(self.node):
+            conditions = (other.k8s_object() or Json()).objs("status", "conditions")
+            ready = [c for c in conditions if c.str("type") == "Ready"]
+            if not ready or ready[0].str("status") != "True":
+                down.append(other.name)
+        return down
+
     def run(self) -> None:
+        t, node = self.t, self.node
+        with t.step("clean up leftovers", node=node):
+            self.clean()
+        try:
+            self._run()
+        finally:
+            with t.step("cleanup", node=node):
+                self.clean()
+
+    def _run(self) -> None:
         t, node = self.t, self.node
         t.log(self.case.question)
         with t.step("set the conditions", node=node):
@@ -53,6 +79,9 @@ class Trial:
                          interval=30,
                          what="the node is settled and programmed",
                          on_timeout="return")
+        down = self.others_not_ready()
+        if not t.check("the other nodes are Ready before the reboot", not down, node=node, evidence={"down": down}):
+            return
         with t.observe(node, *SAMPLERS) as obs:
             with t.step("reboot the node", node=node):
                 boot = node.reboot(via=reboot.Command(OPERATOR_SCRIPT), timeout="20m")
@@ -86,7 +115,8 @@ class Trial:
         because of the churn)."""
         expected = sum(1 for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True)
                        if e.str("subsets", 0, "addresses", 0, "ip", default=""))
-        chains = self.node.run("iptables-save -t nat | grep -c '^:KUBE-SVC-'", timeout=120, check=False).stdout.strip()
+        chains = self.node.run("iptables-save -t nat | grep -c '^:KUBE-SVC-'", timeout=120, check=False,
+                               sudo=True).stdout.strip()
         return chains.isdigit() and abs(int(chains) - expected) <= 20
 
     def stalled(self) -> bool:
@@ -94,7 +124,7 @@ class Trial:
         True if the node does not answer."""
         cmd = f'test -s {SUBNET_ENV} || [ "$(cut -d. -f1 /proc/uptime)" -lt {STALL_AFTER} ]'
         try:
-            return not self.node.run(cmd, timeout=10, check=False).ok
+            return not self.node.run(cmd, timeout=10, check=False, sudo=True).ok
         except Exception:
             return True
 
@@ -114,7 +144,6 @@ class Trial:
     def _check(self, recovered: float | None, stalled: bool) -> None:
         t, node = self.t, self.node
         if recovered is not None:
-            # This ends the disrupted state of the node. Then the run can reboot a node again.
             t.wait.node_ready(node, timeout="2m", on_timeout="return")
         not_running = {p.name: p.state for p in t.k8s.pods(node=node) if not p.running}
         t.check(f"all pods run within {TRIAL_MAX}s of the reboot",
@@ -125,7 +154,7 @@ class Trial:
                     "not running": not_running
                 })
         t.check(f"no STALL (Flannel is ready within {STALL_AFTER // 60} min of the boot)", not stalled, node=node)
-        frozen = node.run(KUBE_PROXY_FROZEN, check=False).stdout.strip()
+        frozen = node.run(KUBE_PROXY_FROZEN, check=False, sudo=True).stdout.strip()
         mounts = node.run("grep -c flannel-startup-hold /proc/self/mountinfo", check=False).stdout.strip()
         t.check("end state: kube-proxy is not frozen", frozen in ("THAWED", ""), node=node, evidence=frozen)
         t.check("end state: no hold mounts", mounts == "0", node=node, evidence=mounts)
@@ -138,7 +167,8 @@ class Trial:
         if recovered is not None:
             t.metric("all_pods_running_after_reboot", recovered, unit="s", node=node)
         ready = node.run(f"echo $(( $(stat -c %Y {SUBNET_ENV}) - $(awk '/^btime/{{print $2}}' /proc/stat) ))",
-                         check=False)
+                         check=False,
+                         sudo=True)
         if ready.ok and ready.stdout.strip().isdigit():
             t.metric("flannel_ready_after_boot", float(ready.stdout), unit="s", node=node)
         lock = obs.summary("xtables_lock", node)
@@ -151,11 +181,11 @@ class Trial:
         ends."""
         t, node, conditions = self.t, self.node, self.case.conditions
         if delay := conditions.flannel_delay:
-            # The undo puts the label back if the run stops.
+            # If the trial stops before the release, the cleanup sets the label again.
             t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: None})
             t.after_new_boot("keep-flannel-off", node, self._allow_flannel, delay=delay)
         else:
-            t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: "yes"}, undo=False)
+            t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: "yes"})
         if conditions.delete_kube_proxy_while_held:
             t.after_new_boot("delete-kube-proxy", node, self._delete_kube_proxy)
         if conditions.delete_pods_before_flannel:
@@ -164,7 +194,7 @@ class Trial:
             t.background("churn", lambda stop: churn(t, every, stop))
 
     def _allow_flannel(self) -> None:
-        self.t.k8s.label("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"}, undo=False)
+        self.t.k8s.label("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"})
         self.t.log(f"Flannel can run on {self.node.name} again")
 
     def _delete_kube_proxy(self) -> None:

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -80,5 +82,24 @@ func TestCountProcs(t *testing.T) {
 	}
 	if c.ByParent["iptables<-portmap"] != 1 || c.ByParent["portmap<-multus"] != 1 || c.ByParent["portmap<-systemd"] != 1 {
 		t.Fatalf("by parent: %v", c.ByParent)
+	}
+}
+
+func TestWriterDropsRecordsAtTheMaximumSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	w, err := newWriter(path, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		w.Write(map[string]any{"i": i})
+	}
+	w.close()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > 60 || info.Size() == 0 || !w.isFull() {
+		t.Fatalf("size %d, full %v: want at most 60 bytes and full", info.Size(), w.isFull())
 	}
 }

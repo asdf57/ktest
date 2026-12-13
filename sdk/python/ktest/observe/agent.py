@@ -15,14 +15,13 @@ from .._paths import bundle_path, ktest_home
 ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
-def install(node: Node, directory: str, undo: bool, log: Callable[[str], None]) -> str:
-    """Copy ktest-agent to directory/ktest-agent on the node, if it is not there. Returns its path.
-    The directory is on a private tmpfs, /run/ktest, because /run is often mounted noexec. With undo,
-    the undo stops the agents of the directory and removes the directory.
+def install(node: Node, directory: str, log: Callable[[str], None]) -> str:
+    """Copy ktest-agent to directory/ktest-agent on the node, as root, if it is not there. Returns
+    its path. The directory is on disk, so a boot unit can start the agent after a reboot.
 
     Raises KtestError if the architecture is not supported, or if the copy fails."""
     path = directory + "/ktest-agent"
-    res = node.run(f"uname -m; sha256sum {path} 2>/dev/null | cut -d' ' -f1", timeout=30, check=False)
+    res = node.run(f"uname -m; sha256sum {path} 2>/dev/null | cut -d' ' -f1", timeout=30, check=False, sudo=True)
     lines = res.stdout.strip().split("\n")
     arch = ARCHS.get(lines[0].strip())
     if arch is None:
@@ -30,17 +29,7 @@ def install(node: Node, directory: str, undo: bool, log: Callable[[str], None]) 
     binary = agent_binary(arch)
     if len(lines) > 1 and lines[1].strip() == hashlib.sha256(binary).hexdigest():
         return path
-    cleanup = f"""systemctl stop 'ktest-agent-{os.path.basename(directory)}-*' 2>/dev/null
-rm -rf {directory}
-if mountpoint -q /run/ktest && [ -z "$(ls -A /run/ktest)" ]; then
-  umount /run/ktest
-fi
-true"""
     upload = f"""set -e
-if ! mountpoint -q /run/ktest; then
-  mkdir -p /run/ktest
-  mount -t tmpfs -o mode=0700,size=256m tmpfs /run/ktest
-fi
 d={directory}
 mkdir -p "$d"
 chmod 700 "$d"
@@ -48,7 +37,7 @@ cat > "$d/ktest-agent.tmp"
 chmod 700 "$d/ktest-agent.tmp"
 mv "$d/ktest-agent.tmp" "$d/ktest-agent"
 """
-    res = node.run(upload, timeout=300, stdin=binary, check=False, undo=cleanup if undo else None)
+    res = node.run(upload, timeout=300, stdin=binary, check=False, sudo=True)
     if not res.ok:
         raise KtestError(f"cannot copy ktest-agent to {node.name}: rc={res.rc} {res.stderr.strip()}")
     log(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {node.name}")

@@ -196,7 +196,7 @@ def toggle(t: Test,
            vars: JSON | None = None,
            env: dict[str, str] | None = None) -> None:
     """Run an experiment play: mode=install with its vars, or mode=uninstall. Use node=None for the
-    localhost plays. There is no undo, because each trial sets all experiments."""
+    localhost plays. The trial does not undo it, because each trial sets all experiments."""
     if on:
         t.ansible.play(play, limit=node, vars={"mode": "install", **(vars or {})}, env=env)
     else:
@@ -238,12 +238,12 @@ def apply(t: Test, lab: Lab, conditions: Conditions, script: str) -> None:
     _startup_script(t, lab, script)
     toggle(t, f"{work}/multus_atomic_install/play.yml", None, True, env=kubectl)
     if conditions.hostport_pods is not None:
-        # This changes the long-lived load of the lab, so there is no undo.
-        t.k8s.apply(work_load(node.name, 80, conditions.hostport_pods), undo=False)
+        # This changes the long-lived load of the lab. The trial does not undo it.
+        t.k8s.apply(work_load(node.name, 80, conditions.hostport_pods))
     toggle(t, f"{work}/cpu_hog/play.yml", node, conditions.cpu_hog_loops > 0,
            {"cpu_hog_loops": conditions.cpu_hog_loops})
     if conditions.hostport_daemonset:
-        t.k8s.apply(hostport_daemonset(node.name), undo=False)
+        t.k8s.apply(hostport_daemonset(node.name))
         # The trial does not need this wait. It gives the rollout more time after the contention of the
         # previous trial.
         t.wait.until(lambda: _daemonset_ready(t),
@@ -317,11 +317,18 @@ WantedBy=multi-user.target
 def at_next_boot(node: Node, boot_command: BootCommand) -> None:
     """Run the command one time in the next boot of the node, at its uptime. The runner removes the
     armed file (and syncs) before the command runs. Thus a command that crashes the node cannot run
-    again. The undo removes the runner."""
+    again. disarm() removes the runner."""
     node.run(
         f"cat > /usr/local/sbin/{TAG} <<'EOF_RUNNER'\n{RUNNER}EOF_RUNNER\nchmod 0755 /usr/local/sbin/{TAG}\n"
         f"cat > /etc/systemd/system/{TAG}.service <<'EOF_UNIT'\n{UNIT}EOF_UNIT\n"
         f"printf '%s\\n%s\\n' {boot_command.at} {shlex.quote(boot_command.command)} > /var/lib/{TAG}.armed\n"
         f"systemctl daemon-reload && systemctl enable --quiet {TAG}.service",
-        undo=f"systemctl disable --quiet {TAG}.service 2>/dev/null; rm -f /etc/systemd/system/{TAG}.service "
-        f"/usr/local/sbin/{TAG} /var/lib/{TAG}.armed; systemctl daemon-reload")
+        sudo=True)
+
+
+def disarm(node: Node) -> None:
+    """Idempotent: remove the boot chaos runner, its unit and its armed file, if they are there."""
+    node.run(
+        f"systemctl disable --quiet {TAG}.service 2>/dev/null; rm -f /etc/systemd/system/{TAG}.service "
+        f"/usr/local/sbin/{TAG} /var/lib/{TAG}.armed; systemctl daemon-reload",
+        sudo=True)

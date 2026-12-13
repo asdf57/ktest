@@ -81,8 +81,8 @@ class Test(Platform):
 
     def __init__(self, info: Json) -> None:
         super().__init__()
-        self.run_id: str = info.str("run_id")
-        self.run_label: str = info.str("run_label")  # the value of the ktest.io/run label on the objects of this run
+        self.name: str = info.str("scenario")  # the test name: use it for fixed resource names
+        self.run_id: str = info.str("run_id")  # for the run directory, not for resource names
         self.run_dir: str = info.str("run_dir")
         self.params: Json = info.obj("params")
         self._background: list[Background] = []
@@ -139,7 +139,7 @@ class Test(Platform):
 
     def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
         """At the end of the run, run cmd on the node and write its output to collect/<node>/<name> in
-        the run directory. The collectors run before the undo."""
+        the run directory. The collectors run after the test function returns."""
         call(_run.run().register_collector,
              node=node.name if isinstance(node, Node) else node,
              name=name,
@@ -193,15 +193,16 @@ class Test(Platform):
         *samplers: str,
         max_duration: Duration = "6h",
     ) -> Generator[Observation]:
-        """Run node samplers (xtables_lock, cni_exec, procs, pressure, kube_proxy) during
-        the block. If an observed node reboots, the observation continues in the new boot.
-        It starts before containerd and kubelet start. Each boot is a segment.
+        """Run node samplers (xtables_lock, cni_exec, procs, pressure, kube_proxy) during the block.
+        The samplers also start early in each new boot of an observed node, before containerd and
+        kubelet, until the block ends or max_duration. A reboot from any source continues the
+        observation. Each boot is a segment. The samplers run as root, from /var/lib/ktest/<test name>
+        on the node. At the end of the block, ktest pulls the data and removes the files.
 
         Raises KtestError if a sampler is unknown, if nodes or samplers are empty, or if the samplers
         do not start on a node."""
         if self._observer is None:
             self._observer = Observer(self)
-            self.hooks.append(self._observer)
         targets = nodes if isinstance(nodes, list) else [nodes]
         obs = self._observer.start([n if isinstance(n, Node) else self.node(n) for n in targets], list(samplers),
                                    seconds(max_duration))

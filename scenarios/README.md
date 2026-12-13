@@ -39,7 +39,9 @@ first node of the `workers` group.
 The tests install a portmap version on the node. They add Services until the
 cluster has 25,000, and they start up to 100 pods on the node. The reboot tests
 reboot the node. Thus these tests take several minutes each, and they change
-the cluster while they run. The undo removes all the changes.
+the cluster while they run. Each test cleans up at its start and at its end: it
+restores the original portmap, sets the CNI label again, and deletes the namespace
+`ktest-portmap`.
 
 The reboot tests take two optional params. `reboot_command` is a command that reboots the
 node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
@@ -65,7 +67,8 @@ missing, ktest stops before the first test and names the param.
 | `vlan_connectivity.py` | the same VLAN connects, and different VLANs stay isolated |
 | `tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
 | `observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
-| `observe_reboot.py` | the node samplers continue across a reboot, from early in the new boot |
+| `observe_reboot.py` | the node samplers record each boot: a reboot by the test and a reboot that ktest-api does not start |
+| `kubelet_config.py` | the kubelet starts again with a changed config file, and a sysctl change applies (cleanup to known good values) |
 | `image_version.py` | a binary in a container image shows the expected version (default: the Flannel CNI plugin), without Docker |
 
 ## Flannel boot trials

@@ -133,10 +133,10 @@ class Cluster:
         return {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "KTEST_FAKE_NODES": str(self.root / "nodes")}
 
     def start(self, scenario: str, *flags: str) -> subprocess.Popen[str]:
-        """Start `ktest run` with --yes for a test that is given as source."""
+        """Start `ktest run` for a test that is given as source."""
         path = self.root / "scenario.py"
         path.write_text(scenario, encoding="utf-8")
-        args = [sys.executable, "-m", "ktest.engine", "run", str(path), "--site", str(self.root / "site.yaml"), "--yes"]
+        args = [sys.executable, "-m", "ktest.engine", "run", str(path), "--site", str(self.root / "site.yaml")]
         return subprocess.Popen([*args, *flags],
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT,
@@ -150,5 +150,5 @@ class Cluster:
         return Run(proc.returncode, output, (self.root / "runs" / "latest").resolve())
 
     def run(self, scenario: str, *flags: str) -> Run:
-        """Run `ktest run` with --yes for a test that is given as source."""
+        """Run `ktest run` for a test that is given as source."""
         return self.finish(self.start(scenario, *flags))

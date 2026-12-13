@@ -1,6 +1,6 @@
 """The run of one test. Run runs the Python test in this process and answers its SDK calls (the
-public methods of Run). On each exit path, it runs the collectors and the undo journal. Then it
-writes the verdicts."""
+public methods of Run). Then it runs the collectors and writes the verdicts. It changes nothing on
+the site: the test cleans up its own resources."""
 
 import contextlib
 import copy
@@ -23,15 +23,14 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import Cancelled, KtestError, seconds
-from ktest_api.engine.engine import Engine, Env, ask_on_terminal, is_local
+from ktest_api import Cancelled, KtestError, in_call, interrupt, seconds
+from ktest_api.engine.engine import Engine, Env, is_local
 from ktest_api.engine.engine import load_env as api_load_env
 from ktest_api.engine.kube import KubeError, ListOptions
-from ktest_api.engine.proc import Canceled, Context, background
+from ktest_api.engine.proc import Canceled, Context
 from ktest_api.engine.site import Node
 
 from .. import _run, runner
-from .._paths import sdk_path
 from .._scenario import Scenario, _Missing
 from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
 from .site import Settings
@@ -227,9 +226,7 @@ class Options:
     site_path: str = ""
     scenario: str = ""
     sets: list[str] = field(default_factory=list)
-    yes: bool = False
     out: TextIO = sys.stdout
-    health_recipes: bool = True  # False: the run does not use the health recipes (a run in a parallel group)
 
 
 def _new_run_dir(results: str, run_id: str) -> str:
@@ -254,12 +251,8 @@ class Run:
                  out: TextIO | None,
                  directory: str = "",
                  path: str = "",
-                 params: dict[str, Any] | None = None,
-                 yes: bool = False,
-                 health_recipes: bool = True) -> None:
-        """scenario: the test in the file at path, or only a name (ktest recover).
-        health_recipes=False: the run does not use the health recipes. The sweep runs them before and
-        after a group of parallel runs."""
+                 params: dict[str, Any] | None = None) -> None:
+        """scenario: the test in the file at path, or only a name."""
         self.path = path
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
@@ -269,12 +262,7 @@ class Run:
         self.kube = env.kube
         self.ssh = env.ssh
         self.params = params or {}
-        self.yes = yes
-        self.health_recipes = health_recipes
-        suffix = secrets.token_hex(2)
-        now = stamp()
-        self.label = f"{now}-{suffix}"
-        self.id = f"{now}-{self.name}-{suffix}"
+        self.id = f"{stamp()}-{self.name}-{secrets.token_hex(2)}"  # the run directory; not for resource names
         self.dir = directory or _new_run_dir(self.settings.results.dir, self.id)
         self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
         self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
@@ -283,15 +271,10 @@ class Run:
                              env.kube,
                              env.ssh,
                              env.nodes,
-                             os.path.join(self.dir, "undo.jsonl"),
-                             self.label,
                              log=self.log.line,
-                             event=lambda name, node, attrs: self.r.event("engine", name, node, attrs),
-                             confirm=self.confirm)
+                             event=lambda name, node, attrs: self.r.event("engine", name, node, attrs))
         self._lock = threading.Lock()
-        self._ask = ask_on_terminal(": pass --yes")
         self.collectors: list[Collector] = []
-        self.collected = False
 
     @property
     def ctx(self) -> Context:
@@ -308,7 +291,6 @@ class Run:
         write_json(
             os.path.join(self.dir, "run.json"), {
                 "id": self.id,
-                "label": self.label,
                 "scenario": self.path,
                 "meta": self.description,
                 "site": self.site.path,
@@ -330,16 +312,12 @@ class Run:
         self.r.event("engine", "scenario.start", "", {"params": self.params})
         return timestamp(fraction=False)
 
-    def end(self, ctx: Context, started: str, collect: bool) -> dict[str, Any]:
-        """Run the collectors (if collect) and the undo journal. Then write and print the verdicts."""
-        self.r.event("engine", "scenario.end", "", None)
-        with self._lock:
-            collected = self.collected
-        if collect and not collected:
-            self.collect(ctx)
-        left = self.engine.undo_all(ctx)
+    def end(self, ctx: Context, started_at: str, started: bool, completed: bool) -> dict[str, Any]:
+        """Run the collectors. Then write and print the verdicts."""
+        self.r.event("engine", "scenario.end", "", {"completed": completed})
+        self.collect(ctx)
         try:
-            verdicts = self.r.finish(self.name, started, left)
+            verdicts = self.r.finish(self.name, started_at, started, completed)
         except OSError as e:
             self.log.line(f"cannot write the verdicts: {e}")
             raise
@@ -349,49 +327,55 @@ class Run:
     # --- execute ---
 
     def execute(self, parent: Context) -> int:
-        """Run the test in this process. Then run the collectors and the undo journal. Write the verdicts."""
+        """Run the test in this process. Then run the collectors and write the verdicts.
+
+        Signals (SIGINT, SIGTERM): the first lets the running API call finish, then raises Cancelled
+        one time in the test, so its finally blocks still run. The second ends the running call and
+        each later call, and stops the collectors. The third exits at once."""
         self.log.line(f"run {self.id}: test {self.name} params {json.dumps(self.params)}")
-        scenario_ctx = parent.child()
-        cleanup_ctx = background()
+        stop = parent.child()  # the second signal cancels it: the test calls and the collectors
+        scenario_ctx = stop.child()
         phase, signals = "scenario", 0
 
         def on_signal(signum: int, frame: Any) -> None:
-            nonlocal phase, signals
+            nonlocal signals
             signals += 1
             interrupted.set()  # a sweep stops after this run
-            if phase == "scenario":
-                phase = "stopping"
-                self.log.line("interrupted: the test stops. Then the collectors and the undo run"
-                              " (send the signal again to stop them)")
-                scenario_ctx.cancel()
-                raise Cancelled("interrupted")  # in the test code, at the line that runs now
             if signals > 2:  # a forced stop: no wait for a thread or a lock
-                os.write(2,
-                         f"third signal: ktest stops now. The undo is incomplete: ktest recover {self.dir}\n".encode())
+                os.write(2, b"third signal: ktest stops now\n")
                 os._exit(128 + signum)
-            if signals > 1:
-                self.log.line("second signal: the collectors and the undo stop (send the signal again to stop now)")
-                cleanup_ctx.cancel()
+            if signals == 1 and phase == "scenario":
+                self.log.line("interrupted: the test stops after its running call. Its finally blocks run"
+                              " (send the signal again to stop at once)")
+                if in_call():
+                    interrupt()  # the call finishes, then raises Cancelled
+                    return
+                raise Cancelled("interrupted")  # no call runs: raise in the test code now
+            self.log.line("the calls and the collectors stop now (send the signal again to exit)")
+            stop.cancel()
 
         previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
         control = tempfile.mkdtemp(prefix="ktest-")
+        started = completed = False
         try:
-            started = self.start(control)
+            started_at = self.start(control)
             output = _LineWriter(self.log.prefixed("scenario| "))
             try:
+                scenario = runner.load(self.path)  # a new import: each run of a sweep starts with new module state
+                started = True
                 with self.connect(scenario_ctx), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                    runner.run(runner.load(self.path))  # a new import: each run of a sweep starts with new module state
+                    completed = runner.run(scenario)
             except Cancelled:
                 pass  # the signal arrived between two steps of the runner
             except runner.LoadError as e:
                 self.r.error(str(e))
             finally:
                 output.flush()
-            if phase == "stopping":
+            if started and not completed and signals:
                 self.r.error("interrupted: a signal stopped the test before its end")
-            phase = "cleanup"
+            phase = "collect"
             scenario_ctx.cancel()  # the background threads of the test stop
-            verdicts = self.end(cleanup_ctx.with_timeout(30 * 60), started, collect=True)
+            verdicts = self.end(stop.with_timeout(30 * 60), started_at, started, completed)
             return EXIT_CODES[str(verdicts["status"])]
         finally:
             self.engine.close()
@@ -467,14 +451,7 @@ class Run:
 
     def info(self) -> dict[str, Any]:
         # Copies: a test that changes them must not change the run.
-        return copy.deepcopy({
-            "run_id": self.id,
-            "run_label": self.label,
-            "health": self.settings.health if self.health_recipes else [],
-            "run_dir": self.dir,
-            "scenario": self.name,
-            "params": self.params
-        })
+        return copy.deepcopy({"run_id": self.id, "run_dir": self.dir, "scenario": self.name, "params": self.params})
 
     def error(self, message: str) -> None:
         self.r.error(message)
@@ -523,32 +500,10 @@ class Run:
         with self._lock:
             self.collectors.append(Collector(name, node, cmd, sudo))
 
-    def confirm(self, node: str) -> None:
-        """Ask on the terminal before a reboot (confirm_reboot), unless --yes."""
-        if not self.yes and self.settings.confirm_reboot:
-            self._ask(node)
-
     def metric(self, name: str, value: float, unit: str | None = None, node: str | None = None) -> None:
         if not name:
             raise KtestError("a metric must have a name")
         self.r.metric(name, value, (unit or ""), (node or ""))
-
-    def health_report(self, phase: str, findings: list[dict[str, Any]]) -> None:
-        """Record the health findings of a phase. The record leaves out empty texts."""
-        self.r.health([{"phase": phase, **{k: v for k, v in f.items() if v != ""}} for f in findings])
-
-    def collect_run(self) -> None:
-        """Run the collectors now, before the recovery changes the state that they record."""
-        ctx = self.ctx
-        with self._lock:
-            already = self.collected
-            self.collected = True
-        if not already:
-            self.collect(ctx)
-
-    def run_status(self) -> tuple[int, int]:
-        """The number of failed checks and of errors."""
-        return self.r.counts()
 
 
 def _write(path: str, text: str) -> None:
@@ -590,7 +545,7 @@ class _LineWriter(io.TextIOBase):
 def run_scenario(ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any],
                  opts: Options) -> tuple[int, str]:
     """Run a described test against a loaded environment. Return the exit code and the run directory."""
-    r = Run(env, scenario, opts.out, path=path, params=params, yes=opts.yes, health_recipes=opts.health_recipes)
+    r = Run(env, scenario, opts.out, path=path, params=params)
     try:
         r.write_info()
         return r.execute(ctx), r.dir
@@ -605,13 +560,3 @@ def run(ctx: Context, opts: Options) -> int:
     env = load_env(ctx, opts.site_path, opts.out)
     code, _ = run_scenario(ctx, env, scenario, described, params, opts)
     return code
-
-
-def health(ctx: Context, site_path: str, out: TextIO) -> int:
-    """Run the built-in health test. The health recipes of the site check the system and fix the problems."""
-    return run(
-        ctx,
-        Options(site_path=site_path,
-                scenario=os.path.join(sdk_path(), "ktest", "builtin", "health_check.py"),
-                yes=True,
-                out=out))

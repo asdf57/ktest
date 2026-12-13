@@ -1,6 +1,6 @@
 """Do VLAN subinterfaces connect the correct interfaces, and only those?
 
-Add VLAN subinterfaces on two nodes. The undo removes them.
+Add VLAN subinterfaces on two nodes. The test removes them at its start and at its end.
 
     node A: <parent>.100  192.168.100.1/24  MTU 1400     <parent>.200  192.168.150.1/24
     node B: <parent>.100  192.168.100.2/24  MTU 1400     <parent>.300  192.168.150.2/24
@@ -20,6 +20,7 @@ from ktest_api import Node
 from ktest import Test, param, scenario
 
 SAME_VLAN = 100
+APART = (200, 300)
 MTU = 1400
 PARAMS = {"parent": param(str, "eth0", doc="the parent interface of the VLANs")}
 
@@ -30,24 +31,40 @@ def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | Non
     if mtu is not None:
         cmd += f" mtu {mtu}"
     cmd += f" type vlan id {vlan_id} && ip addr add {address} dev {name} && ip link set {name} up"
-    # ktest records the undo before the change runs. Thus the undo must also work if the interface is not there.
-    node.run(cmd, undo=f"! ip link show {name} > /dev/null 2>&1 || ip link del {name}")
+    node.run(cmd, sudo=True)
     return name
+
+
+def clean(nodes: list[Node], parent: str) -> None:
+    """Idempotent: delete the VLAN interfaces of the test, if they are there."""
+    for node in nodes:
+        for vlan_id in (SAME_VLAN, *APART):
+            name = f"{parent}.{vlan_id}"
+            node.run(f"! ip link show {name} > /dev/null 2>&1 || ip link del {name}", sudo=True)
 
 
 @scenario(params=PARAMS)
 def vlan_connectivity(t: Test, parent: str) -> None:
     node_a, node_b = list(t.nodes)[:2]
+    with t.step("clean up leftovers"):
+        clean([node_a, node_b], parent)
+    try:
+        run(t, node_a, node_b, parent)
+    finally:
+        with t.step("cleanup"):
+            clean([node_a, node_b], parent)
 
+
+def run(t: Test, node_a: Node, node_b: Node, parent: str) -> None:
     with t.step("add the VLAN interfaces"):
         same_a = add_vlan(node_a, parent, SAME_VLAN, "192.168.100.1/24", MTU)
         same_b = add_vlan(node_b, parent, SAME_VLAN, "192.168.100.2/24", MTU)
-        apart_a = add_vlan(node_a, parent, 200, "192.168.150.1/24")
-        apart_b = add_vlan(node_b, parent, 300, "192.168.150.2/24")
+        apart_a = add_vlan(node_a, parent, APART[0], "192.168.150.1/24")
+        apart_b = add_vlan(node_b, parent, APART[1], "192.168.150.2/24")
 
     with t.step("the interfaces are up and have their VLAN IDs"):
-        vlans = [(node_a, same_a, SAME_VLAN), (node_a, apart_a, 200)]
-        vlans += [(node_b, same_b, SAME_VLAN), (node_b, apart_b, 300)]
+        vlans = [(node_a, same_a, SAME_VLAN), (node_a, apart_a, APART[0])]
+        vlans += [(node_b, same_b, SAME_VLAN), (node_b, apart_b, APART[1])]
         for node, name, vlan_id in vlans:
             interface = next((i for i in node.interfaces() if i.name == name), None)
             t.check(f"{node.name}: {name} is VLAN {vlan_id} and up",

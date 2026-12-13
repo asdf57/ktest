@@ -1,15 +1,15 @@
 # ktest
 
 ktest tests a running Kubernetes cluster: node reboots, pod scheduling,
-networking, node state. A test is a short Python file. ktest records an undo
-for each change that a test makes. When the test ends, ktest undoes the changes.
+networking, node state. A test is a short Python file. A test cleans up its own
+resources: at its start and at its end. ktest does not change the site behind the
+test.
 
 ktest needs three things: a kubeconfig, SSH access to the nodes, and
 [uv](https://docs.astral.sh/uv/).
 
 ktest uses [ktest-api](https://github.com/asdf57/ktest-api), the library
-for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots, the undo
-journal). A test imports `Test`, `scenario` and `param` from `ktest`, and the
+for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots). A test imports `Test`, `scenario` and `param` from `ktest`, and the
 platform types (`Json`, `Node`, `reboot`...) from `ktest_api`.
 
 [DESIGN.md](DESIGN.md) is for changes to ktest itself.
@@ -42,7 +42,7 @@ pip install --break-system-packages uv
 uv tool install --with-executables-from ktest-api git+https://github.com/asdf57/ktest
 ```
 
-The install also gives the `ktest-api` command (`ktest-api recover`, `ktest-api serve`).
+The install also gives the `ktest-api` command (`ktest-api serve`).
 
 The installed package contains `cmd/` and `scenarios/`, so the commands and the
 tests work in any directory. `ktest ls` lists the tests. If a path to
@@ -105,7 +105,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
-            target.run("systemctl restart kubelet")
+            target.run("systemctl restart kubelet", sudo=True)
             # If the node is not Ready in time, this raises an exception, and the test stops.
             t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.
@@ -125,8 +125,44 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
 - **`t.check(name, ok)`:** an assertion. The test passes if no check fails.
 - **`t.metric`:** a number to compare between runs.
 
-Most tests do these steps: make sure that the system is healthy, make a change,
-wait for the result, check it, and record numbers.
+Most tests do these steps: clean up leftovers, make sure that the system is
+healthy, make a change, wait for the result, check it, record numbers, and clean up.
+
+### Clean up
+
+A test is idempotent. It removes its own resources at its start and at its end.
+If a run fails, stops or is killed, the next run starts by removing what is left.
+ktest records no undo and adds no labels.
+
+```python
+NAMESPACE = "ktest-net"     # a fixed name from the test name: no run ID, UUID or time
+
+
+@scenario()
+def pod_connectivity(t: Test) -> None:
+    with t.step("clean up leftovers"):
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")   # no error if it does not exist
+    namespace = t.k8s.namespace(NAMESPACE)
+    try:
+        ...                                                    # the test
+    finally:
+        with t.step("cleanup"):
+            namespace.undo()                                   # deletes the namespace
+```
+
+- **Fixed names:** the next run must find the leftovers. Thus a name comes from
+  the test name, not from the run.
+- **Only its own resources:** the clean step selects by the names and the labels
+  of the test.
+- **Known good values:** a clean function sets the good value (a sysctl, a
+  label). It uses no data from an earlier run. `node.restore_file(path)` puts back
+  the original of a file that `node.replace_file` changed.
+- **`finally`:** the cleanup step runs also after an exception or the first
+  Ctrl-C. Without `finally`, the cleanup runs only when the body reaches its end.
+- **Handles:** a change returns a `Handle` with the old state. `handle.undo()`
+  restores it. Nothing calls `undo()` unless the test calls it.
+- **Check it:** run a new test two times in a row (`--repeat 2`) on a temporary
+  cluster. The second run passes only if the clean steps work.
 
 ### Run a test
 
@@ -157,15 +193,20 @@ a temporary cluster first (`make kind`).
 
 To stop a run, press Ctrl-C (SIGINT or SIGTERM):
 
-1. The first signal stops the test. Then the collectors and the undo run.
-2. The second signal stops the collectors and the undo.
-3. The third signal stops ktest at once, with exit code 130. No undo runs.
-   Run `uv run ktest recover runs/<id>` to complete the undo.
+1. The first signal lets the API call that runs finish. Then the test stops with
+   `Cancelled`. The `finally` blocks of the test run, and later calls work. Thus
+   the cleanup step in a `finally` runs.
+2. The second signal ends the API call that runs at once. Each later call and the
+   collectors stop.
+3. The third signal stops ktest at once, with exit code 128 + the signal number.
+
+A test that stops before its end has exit code 3 (`stopped`). Its cleanup may not
+have run. The next run of the test cleans up at its start.
 
 ### Run tests at the same time
 
-A test does not depend on another test. Each test makes its own environment and
-removes it with the undo. Thus the order of the tests has no meaning, and ktest
+A test does not depend on another test. Each test cleans up its own resources at
+its start and at its end. Thus the order of the tests has no meaning, and ktest
 only decides which tests can run at the same time.
 
 ```python
@@ -182,8 +223,6 @@ def smoke(t: Test) -> None: ...
   a time.
 - Each run of a group is a process with its own run directory. Its output is in
   `<sweep>/<n>-<name>.out`.
-- The health recipes check and fix the system before and after a group, never
-  during it.
 
 `ktest plan` shows the schedule and runs nothing. Each line is one step, in
 order. A test alone on a line runs alone. The tests in `[...]` run together:
@@ -199,14 +238,15 @@ cordon
 ```python
 node = t.node("beelink")                # t.nodes: all nodes; t.nodes[0]: the first node
 load = node.run("cat /proc/loadavg").stdout
-node.run("systemctl restart kubelet")   # raises CommandFailed if the exit code is not 0
+node.run("systemctl restart kubelet", sudo=True)          # raises CommandFailed if the exit code is not 0
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
-node.run("touch /run/marker", undo="rm -f /run/marker")   # the undo runs when the test ends
 t.shell("./tools/flip-switch-port.sh 12")                 # on this machine; the output is in the result
 ```
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
-and `.json_list()`. Node commands use sudo. Use `sudo=False` to run as the SSH user.
+and `.json_list()`. A node command runs as the SSH user. Use `sudo=True` to run it as
+root. A method that needs root for its own work (`node.journal()`, `node.replace_file()`)
+uses sudo, and its docstring tells this.
 
 ```python
 node.file("/run/flannel/subnet.env")        # the content, or None if the file does not exist
@@ -215,10 +255,11 @@ node.interfaces()                           # name, kind, vlan_id, mtu, up, addr
 node.pods()                                 # the pods on this node
 node.k8s_object()                           # the Node object from the API
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
-node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; the undo restores the original
-node.replace_file("/etc/motd", b"hi\n", undo=False)           # the change stays
-node.cordon()                               # no new pods on the node; the undo uncordons it
-node.uncordon()
+changed = node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; keeps the original
+changed.undo()                              # puts the original back
+node.restore_file("/opt/cni/bin/portmap")   # the same, also in a later run; nothing to do if no original is kept
+cordoned = node.cordon()                    # no new pods on the node; returns a Handle
+cordoned.undo()                             # the same as node.uncordon()
 sandboxes = node.run("crictl pods -o json").json().objs("items")
 sandboxes[0].str("metadata", "name")
 ```
@@ -238,8 +279,7 @@ JSON values are `Json` objects. Read them with `.str`, `.int`, `.float`,
 `.bool`, `.obj`, `.objs`, `.strs`, `.list` and `.has`. Each method takes a path.
 If the path is wrong, the method raises `JSONError`. The error gives the path.
 
-ktest writes an undo to the journal before the change runs. Thus an undo must
-also work if the change did not occur:
+A clean step must also work if the change did not occur:
 `! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
 
 To run on all nodes at the same time, give `t.nodes.run` a function:
@@ -261,21 +301,22 @@ test fails.
 ### The cluster
 
 ```python
-t.k8s.namespace("ktest-demo")                                 # the undo deletes it and all objects in it
+namespace = t.k8s.namespace("ktest-demo")                     # returns a Handle; namespace.undo() deletes it
 t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "ktest-demo"}})
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="ktest-demo")  # None if it does not exist
 pods = t.k8s.pods(node=node)
 running = t.k8s.running_pods("default", selector="app=web")   # the same filters as pods()
-t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; the undo sets the old values
+label = t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; label.undo() sets the old values
 t.k8s.annotate("v1", "Node", node.name, {"demo/note": "x"})
-t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}},
-            undo={"spec": {"unschedulable": False}})          # any other change: give the undo patch
-t.k8s.delete("v1", "Pod", "web-0", namespace="default")
+t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}})  # a merge patch; .undo() applies the inverse
+t.k8s.delete("v1", "Pod", "web-0", namespace="default")         # no error if it does not exist
 t.k8s.rollout_restart("Deployment", "web", "default")
-t.k8s.scale("Deployment", "web", "default", 0, undo=3)       # undo: the number of replicas that the undo sets
+t.k8s.scale("Deployment", "web", "default", 0)                 # .undo() sets the old number of replicas
 ```
 
-ktest deletes applied objects when the test ends. Use `undo=False` to keep them.
+ktest applies the manifest as it is. It adds no labels and deletes nothing when
+the test ends. Each change returns a `Handle`. `handle.undo()` restores the old
+state.
 
 ### Waits
 
@@ -372,14 +413,20 @@ boot = node.reboot()    # returns when the node has a new boot ID
 t.wait.node_ready(node, boot_id=boot.new_boot_id)
 ```
 
-A reboot is complete only when the boot ID changes. Before a reboot, ktest asks
-for confirmation on the terminal. To skip the question, use `--yes` or set
-`confirm_reboot: false` in the site file. ktest reboots only one node at a time.
-It refuses a second reboot until `t.wait.node_ready` sees the first node again.
+A reboot is complete only when the boot ID changes. ktest does not ask before a
+reboot, and it does not check the other nodes. A test that must not have two nodes
+down checks the other nodes before the reboot:
+
+```python
+down = others_not_ready(t, node)    # the test's own check: see scenarios/examples/observe_reboot.py
+if not t.check("the other nodes are Ready before the reboot", not down, evidence={"down": down}):
+    return
+node.reboot()
+```
 
 A reboot has three steps:
 
-1. ktest checks the guards and reads the boot ID.
+1. ktest reads the boot ID.
 2. The reboot method starts the reboot.
 3. ktest waits for a new boot ID.
 
@@ -425,11 +472,11 @@ of tests uses in the `lib/` directory of that family.
 ### Ansible plays
 
 ```python
-t.ansible.play("plays/thing.yml", limit=node, vars={"mode": "install"}, undo_vars={"mode": "uninstall"})
+t.ansible.play("plays/thing.yml", limit=node, vars={"mode": "install"})
 ```
 
-The play path is relative to `ansible.project_dir` in the site file. With
-`undo_vars` or `undo_play`, the play runs again when the test ends.
+The play path is relative to `ansible.project_dir` in the site file. To undo a
+play, run a play in the cleanup step, for example with `vars={"mode": "uninstall"}`.
 
 ### Node samplers
 
@@ -449,13 +496,20 @@ For other node data, use `node.run`, `node.file` or `node.journal`.
 ```python
 with t.observe(node, "xtables_lock", "cni_exec", "procs") as obs:
     node.reboot()            # the samplers continue in the new boot, before containerd starts
+    t.ansible.play("plays/update.yml", limit=node)   # also a reboot from a play or a crash
     t.wait.pods_settled(node)
 lock = obs.summary("xtables_lock", node)
 t.check("no queue on the iptables lock", lock.float("max_waiters", default=0.0) <= 5, evidence=lock)
 ```
 
-The samplers stop at the end of the `with` block. Then `obs.summary(sampler, node)`
-gives the summary of the latest boot of the node:
+The samplers run in each boot until the `with` block ends. A reboot does not need
+to tell the observer. At the start of the block, the observer installs a systemd unit
+and copies the agent to `/var/lib/ktest/<test name>/` on the node (on disk). The
+unit starts the samplers now and early in each next boot. The samplers write one
+directory for each boot. At the end of the block, the observer disables the unit,
+gets the data and removes the files. It also removes the leftovers of an earlier run
+of the test. Then `obs.summary(sampler, node)` gives the summary of the latest boot
+of the node:
 
 | Sampler | Records | Summary fields |
 |---|---|---|
@@ -526,14 +580,16 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 ### Checklist
 
 1. The docstring states the question in one sentence.
-2. The test makes sure that the system is healthy before it makes a change.
-3. Each change that must not stay after the test has an undo.
+2. The test cleans up its own resources at its start and at its end. The names
+   are fixed and come from the test name.
+3. The test makes sure that the system is healthy before it makes a change.
 4. Each wait has a timeout.
 5. Each check name states the expected result.
 6. The test collects the logs that you need after a failure.
 7. The test does not depend on another test. It has `parallel=True` only if it
    changes no state that another test can see.
-8. `make test` passes (ty, pylint and yapf).
+8. Two runs in a row pass (`--repeat 2`) on a temporary cluster.
+9. `make test` passes (ty, pylint and yapf).
 
 ## Use the platform from Python
 
@@ -558,9 +614,9 @@ with ktest_api.connect(site=site) as api:
 Each Python file in `cmd/` is a `ktest` command. `cmd/drain_and_reboot.py` gives
 `ktest drain-and-reboot`. `ktest --help` shows these commands in the section
 "Custom". ktest uses [click](https://click.palletsprojects.com) for
-the arguments and options. `@command` adds `--site` and `--yes`, opens a
-ktest-api session (`ktest_api.connect`) and gives it to the function. When the
-function ends, the session closes and runs the undo entries.
+the arguments and options. `@command` adds `--site`, opens a ktest-api session
+(`ktest_api.connect`) and gives it to the function. When the function ends, the
+session closes. The session undoes nothing: the command cleans up its own changes.
 
 ```python
 # cmd/uptime.py: `ktest uptime [NODE...]`
@@ -586,19 +642,26 @@ Each run writes a run directory:
 ```
 runs/<UTC time>-<test>-<id>/     (runs/latest is the newest run)
   log.txt            the log, with Ansible output
-  verdicts.json      the status, each check, health results
+  verdicts.json      the status, completed, each check
   metrics.json       the values from t.metric
-  timeline.jsonl     each step, check, change and undo, with a time
+  timeline.jsonl     each step, check and change, with a time
   collect/           cluster state and collector output
   series/            sampler records
   artifacts/         files from t.artifact
-  undo.jsonl         the undo journal
   run.json  params.json  site.yaml
 ```
 
-Exit codes: **0** passed, **1** a check failed, **2** error, **3** the undo is
-incomplete (status `cleanup-incomplete`). For 3, run `uv run ktest recover runs/<id>`. If ktest stopped
-before the end of a run, this command also completes the undo.
+Exit codes:
+
+| Code | Status | Meaning |
+|---|---|---|
+| 0 | `passed` | each check passed |
+| 1 | `failed` | a check failed |
+| 2 | `error` | the test did not start: the test file, the params or the site has an error |
+| 3 | `stopped` | the test stopped before its end (an exception or a signal). Its cleanup may not have run |
+
+`verdicts.json` has `completed`: true if the test function reached its end. A
+sweep stops after a run with exit code 3.
 
 To run tests many times and compare the metrics:
 
@@ -607,37 +670,6 @@ uv run ktest run scenarios/a.py scenarios/b.py --repeat 5   # order: a b a b ...
 uv run ktest run ... --resume runs/sweep-<id>               # continue the sweep; runs with errors run again
 uv run ktest compare runs/sweep-<id>                        # median, min and max of each metric
 ```
-
-## Health recipes
-
-The undo removes the changes of a test. Health recipes repair other problems, for
-example a cordoned node or a missing label. A recipe has a check and an
-optional fix. List recipe files under `health:` in the site file.
-
-```python
-from ktest import Test
-from ktest.health import recipe
-
-
-def uncordon(t: Test, problem: str) -> None:
-    for node in t.nodes:
-        node.uncordon()
-
-
-@recipe("no node is cordoned", fix=uncordon)
-def nothing_cordoned(t: Test) -> str | None:
-    cordoned = [n.name for n in t.nodes if (obj := n.k8s_object()) and obj.bool("spec", "unschedulable", default=False)]
-    return "cordoned: " + ", ".join(cordoned) if cordoned else None
-```
-
-The check returns a description of the problem, or `None`. The check must not
-change the system.
-
-- Recipes run before each test, after a failed test, and with `uv run ktest health`.
-- If a problem stays before a test, the test does not run.
-- A fix runs one time. Then the check runs again. The problem is fixed only if
-  the check returns `None`.
-- `verdicts.json` contains the results. A sweep stops while a problem stays.
 
 ## Development
 

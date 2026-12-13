@@ -1,7 +1,8 @@
 """Do pods start, run, and go away when they are deleted?
 
-Make `count` pause pods in a new namespace, and wait until each pod runs. Then delete the pods, and
-wait until they are gone. Record the time of each part.
+Make `count` pause pods in the namespace ktest-pods, and wait until each pod runs. Then delete the
+pods, and wait until they are gone. Record the time of each part. The test removes its namespace at
+its start and at its end.
 """
 
 import time
@@ -10,6 +11,7 @@ from ktest_api import JSON
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
+NAMESPACE = "ktest-pods"
 PARAMS = {"count": param(int, 10, doc="the number of pods")}
 
 
@@ -33,9 +35,17 @@ def pause_pod(namespace: str, name: str) -> JSON:
 
 @scenario(params=PARAMS, parallel=True)
 def pods(t: Test, count: int) -> None:
-    namespace = "ktest-pods-" + t.run_id[-4:]
-    t.k8s.namespace(namespace)
+    with t.step("clean up leftovers"):
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
+    handle = t.k8s.namespace(NAMESPACE)
+    try:
+        run(t, count, NAMESPACE)
+    finally:
+        with t.step("cleanup"):
+            handle.undo()
 
+
+def run(t: Test, count: int, namespace: str) -> None:
     with t.step("start the pods"):
         started = time.monotonic()
         for i in range(count):

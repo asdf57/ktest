@@ -13,6 +13,7 @@ from ktest_api import JSON
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
+NAMESPACE = "ktest-net"
 PARAMS = {"mtu": param(int, 1500, doc="the expected MTU of the pod network")}
 
 
@@ -41,11 +42,19 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
 
 @scenario(params=PARAMS)
 def pod_connectivity(t: Test, mtu: int) -> None:
-    nodes = list(t.nodes)
-    namespace = "ktest-net-" + t.run_id[-4:]
+    with t.step("clean up leftovers"):
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
+    handle = t.k8s.namespace(NAMESPACE)
+    try:
+        run(t, mtu, NAMESPACE)
+    finally:
+        with t.step("cleanup"):
+            handle.undo()
 
+
+def run(t: Test, mtu: int, namespace: str) -> None:
+    nodes = list(t.nodes)
     with t.step("start one pod on each node"):
-        t.k8s.namespace(namespace)
         for node in nodes:
             t.k8s.apply(pause_pod(namespace, f"pod-{node.name}", node.name))
         t.wait.until(lambda: len([p for p in t.k8s.pods(namespace) if p.ready]) == len(nodes),

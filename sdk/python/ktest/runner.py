@@ -9,13 +9,13 @@ import traceback
 from ktest_api import Cancelled, Json
 from ktest_api._current import call
 
-from . import _scenario, health
+from . import _scenario
 from ._run import run as current
 from ._test import Test
 
 
 class LoadError(Exception):
-    """ktest cannot load a test file or a health recipe file."""
+    """ktest cannot load a test file."""
 
 
 def load(path: str) -> _scenario.Scenario:
@@ -41,45 +41,21 @@ def load(path: str) -> _scenario.Scenario:
     return found
 
 
-def run(scenario: _scenario.Scenario) -> None:
-    """Run the health recipes, then the test. Errors go to the run (run.error), not to the caller."""
+def run(scenario: _scenario.Scenario) -> bool:
+    """Run the test. Returns True if the test function reached its end, False if it raised an
+    exception or was cancelled. Errors go to the run (run.error), not to the caller."""
     info = Json(call(current().info))
     t = Test(info)
     try:
-        for i, path in enumerate(info.strs("health")):
-            _add_path(os.path.dirname(path))
-            _import(path, f"ktest_health_{i}")
-        before = health.ensure_healthy(t, "before")
-        broken = [f for f in before if not f.fixed]
-        if broken:
-            call(current().error,
-                 message="the system is unhealthy before the test; the test does not run: " +
-                 "; ".join(f"{f.recipe}: {f.after or f.problem}" for f in broken))
-            return
         scenario.fn(t, **info.obj("params"))
     except Cancelled:
-        return
+        return False
     except BaseException:  # pylint: disable=broad-exception-caught  # the run records each error
         _report(traceback.format_exc())
-        _after_failure(t)
-        return
+        return False
     finally:
         t.stop_background()
-    failed_checks, errors = call(current().run_status)
-    if failed_checks or errors:
-        _after_failure(t)
-
-
-def _after_failure(t: Test) -> None:
-    """A failed test can leave the system unusable. Save the state (the collectors). Then run the
-    health recipes of the site file."""
-    try:
-        call(current().collect_run)
-        health.ensure_healthy(t, "after")
-    except Cancelled:
-        pass
-    except BaseException:  # pylint: disable=broad-exception-caught
-        _report(traceback.format_exc(), "the recovery after the failure failed: ")
+    return True
 
 
 def _report(text: str, prefix: str = "") -> None:

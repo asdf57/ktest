@@ -25,11 +25,12 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("uptime ", extra)
         self.assertNotIn("run ", extra)
 
-    def test_a_command_in_cmd_gets_site_and_yes(self) -> None:
+    def test_a_command_in_cmd_gets_site(self) -> None:
         res = CliRunner().invoke(main, ["uptime", "--help"])
         self.assertEqual(res.exit_code, 0, res.output)
-        for word in ("[NODES]...", "--site", "--yes"):
+        for word in ("[NODES]...", "--site"):
             self.assertIn(word, res.output)
+        self.assertNotIn("--yes", res.output)
 
     def test_an_error_is_one_line_and_code_2(self) -> None:
         res = CliRunner().invoke(main, ["uptime", "--site", "/nonexistent/site.yaml"])

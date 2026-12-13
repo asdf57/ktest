@@ -3,14 +3,16 @@
 Start and stop pods on the first node of the workers group while the agent samplers run (xtables
 lock, CNI and iptables processes, pressure, kube-proxy). Then read the boot timeline and the
 containerd journal. The test does not disrupt the node. Thus it is a good first test for a new site.
+The test deletes its Deployments at its start and at its end.
 """
 
 import dataclasses
 
-from ktest_api import JSON
+from ktest_api import JSON, Node
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
+DEPLOYMENTS = ("ktest-hostport", "ktest-plain")
 PARAMS = {
     "pods": param(int, 20, doc="the number of pods to start"),
 }
@@ -52,9 +54,25 @@ def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> 
     }
 
 
+def clean(t: Test) -> None:
+    """Idempotent: delete the Deployments of the test, and wait until they are gone."""
+    for name in DEPLOYMENTS:
+        t.k8s.delete("apps/v1", "Deployment", name, namespace="default", wait="2m")
+
+
 @scenario(params=PARAMS)
 def observe_pods(t: Test, pods: int) -> None:
     target = t.nodes.group("workers")[0]
+    with t.step("clean up leftovers"):
+        clean(t)
+    try:
+        run(t, pods, target)
+    finally:
+        with t.step("cleanup"):
+            clean(t)
+
+
+def run(t: Test, pods: int, target: Node) -> None:
     with t.observe(target, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:
         with t.step("start the pods", node=target):
             # Only one pod on a node can use a hostPort. This pod makes the portmap plugin run.

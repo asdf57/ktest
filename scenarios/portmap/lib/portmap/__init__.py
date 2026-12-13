@@ -31,8 +31,9 @@ The Debian package kubernetes-cni 0.8.7-00 contains the v0.8.6 plugins. For this
 use the upstream release archives. They also examine the sha256 of portmap.
 
 The setup:
-  1. Install the portmap version on the first node of the `workers` group. The undo installs the
-     original portmap again.
+  1. Install the portmap version on the first node of the `workers` group. The cleanup installs the
+     original portmap again. The cleanup runs at the start and at the end of each test: it restores
+     portmap, sets the CNI label again and deletes the namespace ktest-portmap.
   2. Add Services until the cluster has SERVICES Services (25,000). Each Service has one
      endpoint: a pause pod on a node that is not the target node.
   3. Start the work pods on the target node. These are pause pods without hostPorts.

@@ -18,7 +18,7 @@ import (
 	"syscall"
 )
 
-const usage = `usage: ktest-agent sample --out DIR --samplers a,b   (runs until SIGTERM)
+const usage = `usage: ktest-agent sample --out DIR --samplers a,b [--max-file-mb 256]   (runs until SIGTERM)
 `
 
 func list(s string) []string {
@@ -46,6 +46,7 @@ func sample(args []string) int {
 	fs := flag.NewFlagSet("sample", flag.ContinueOnError)
 	out := fs.String("out", "", "output directory")
 	names := fs.String("samplers", "", "comma-separated samplers: "+strings.Join(slices.Sorted(maps.Keys(samplers)), ", "))
+	maxMB := fs.Int64("max-file-mb", 256, "the maximum size of each sampler file, in MiB")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -55,7 +56,7 @@ func sample(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	if err := Sample(ctx, *out, list(*names)); err != nil {
+	if err := Sample(ctx, *out, list(*names), *maxMB<<20); err != nil {
 		fmt.Fprintln(os.Stderr, "ktest-agent:", err)
 		return 1
 	}

@@ -51,18 +51,27 @@ var samplers = map[string]sampler{
 }
 
 // Writer appends JSON lines to one file. Each record gets "t" (the seconds since
-// the boot) and "ts" (unix seconds).
+// the boot) and "ts" (unix seconds). When the file has max bytes, the writer
+// drops the next records and sets full.
 type Writer struct {
-	mu sync.Mutex
-	f  *os.File
+	mu      sync.Mutex
+	f       *os.File
+	max     int64
+	written int64
+	full    bool
 }
 
-func newWriter(path string) (*Writer, error) {
+func newWriter(path string, max int64) (*Writer, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	return &Writer{f: f}, nil
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Writer{f: f, max: max, written: info.Size()}, nil
 }
 
 // Write adds the time fields to one record and appends it.
@@ -77,7 +86,19 @@ func (w *Writer) Write(rec map[string]any) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.f.Write(append(data, '\n'))
+	if w.written+int64(len(data))+1 > w.max {
+		w.full = true
+		return
+	}
+	n, _ := w.f.Write(append(data, '\n'))
+	w.written += int64(n)
+}
+
+// isFull reports whether the writer dropped records because the file has max bytes.
+func (w *Writer) isFull() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.full
 }
 
 func (w *Writer) close() error {
@@ -87,9 +108,9 @@ func (w *Writer) close() error {
 }
 
 // Sample runs the named samplers until ctx is done. Each sampler writes
-// <out>/<name>.jsonl. A sampler that fails writes <out>/<name>.error. The other
-// samplers continue.
-func Sample(ctx context.Context, out string, names []string) error {
+// <out>/<name>.jsonl, at most maxBytes. A sampler that fails writes
+// <out>/<name>.error. The other samplers continue.
+func Sample(ctx context.Context, out string, names []string, maxBytes int64) error {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return err
 	}
@@ -100,19 +121,22 @@ func Sample(ctx context.Context, out string, names []string) error {
 	}
 	bootID, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	meta := map[string]any{
-		"boot_id":  strings.TrimSpace(string(bootID)),
-		"started":  round3(Uptime()),
-		"samplers": names,
+		"boot_id":    strings.TrimSpace(string(bootID)),
+		"started":    round3(Uptime()),
+		"started_ts": round3(float64(time.Now().UnixNano()) / 1e9),
+		"samplers":   names,
 	}
 	if err := writeJSONFile(filepath.Join(out, "meta.json"), meta); err != nil {
 		return err
 	}
 	var wg sync.WaitGroup
+	writers := map[string]*Writer{}
 	for _, name := range names {
-		w, err := newWriter(filepath.Join(out, name+".jsonl"))
+		w, err := newWriter(filepath.Join(out, name+".jsonl"), maxBytes)
 		if err != nil {
 			return err
 		}
+		writers[name] = w
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -124,6 +148,15 @@ func Sample(ctx context.Context, out string, names []string) error {
 	}
 	wg.Wait()
 	meta["stopped"] = round3(Uptime())
+	full := []string{}
+	for _, name := range names {
+		if writers[name].isFull() {
+			full = append(full, name)
+		}
+	}
+	if len(full) > 0 {
+		meta["full"] = full
+	}
 	return writeJSONFile(filepath.Join(out, "meta.json"), meta)
 }
 
