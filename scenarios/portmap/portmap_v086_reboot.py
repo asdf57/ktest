@@ -25,10 +25,12 @@ from portmap import V086, reboot_test
 from ktest import Test, param, scenario
 
 PARAMS = {
-    "reboot_command": param(str, default="", doc="a command that reboots the node (reboot.Command); empty: SSH"),
-    "cni_hold_label": param(str,
-                            default="",
-                            doc="the node label key=value that the CNI DaemonSet needs; empty: no hold"),
+    "reboot_command":
+    param(str,
+          default="",
+          doc="a command on this machine that reboots the node (it gets KTEST_NODE and KTEST_BOOT_ID); empty: SSH"),
+    "cni_hold_label":
+    param(str, default="", doc="the node label key=value that the CNI DaemonSet needs; empty: no hold"),
 }
 
 

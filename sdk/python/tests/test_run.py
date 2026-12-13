@@ -8,7 +8,7 @@ from typing import override
 
 from fake.cluster import Cluster
 
-HEADER = ("from ktest_api import reboot\nfrom ktest import Test, scenario\n\n"
+HEADER = ("from ktest import Test, scenario\n\n"
           "@scenario\ndef s(t: Test) -> None:\n")
 
 
@@ -89,19 +89,19 @@ class RunTest(unittest.TestCase):
         for event in ("reboot.issued", "node.unreachable", "node.booted"):
             self.assertIn(event, run.timeline())
 
-    def test_a_reboot_method(self) -> None:
+    def test_a_reboot_start_function(self) -> None:
         run = self.cluster.run(
-            body(f'boot = t.node("a").reboot(via=reboot.Command({REBOOT!r}))',
+            body(f'boot = t.node("a").reboot(via=lambda: t.shell({REBOOT!r}, env={{"KTEST_NODE": "a"}}))',
                  't.check("waits for the new boot", boot.new_boot_id == "boot-cold")'))
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
 
-    def test_a_failed_reboot_method_fails_the_reboot(self) -> None:
+    def test_a_failed_start_fails_the_reboot(self) -> None:
         run = self.cluster.run(
             body(
                 "from ktest_api import CommandFailed",
                 "try:",
-                '    t.node("a").reboot(via=reboot.Command("exit 1"))',
+                '    t.node("a").reboot(via=lambda: t.shell("exit 1"))',
                 '    t.check("exit code 1 fails", False)',
                 "except CommandFailed:",
                 '    t.check("exit code 1 fails", True)',

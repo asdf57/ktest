@@ -48,7 +48,8 @@ no DEL runs, and v0.8.6 passes. For this reason, the reboot test holds the CNI f
 seconds after the boot (see the param cni_hold_label).
 
 The reboot tests take two params:
-  - reboot_command: a command for reboot.Command. Empty: systemctl reboot through SSH.
+  - reboot_command: a command on this machine that reboots the node. It gets KTEST_NODE and
+    KTEST_BOOT_ID. Empty: systemctl reboot through SSH.
   - cni_hold_label: a node label "key=value" that the CNI DaemonSet needs, for example
     lab/flannel=yes. The test removes the label before the reboot. It sets the label again
     CNI_HOLD seconds after the new boot. While the label is removed, the CNI is not ready and each

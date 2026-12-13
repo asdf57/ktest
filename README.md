@@ -426,48 +426,45 @@ node.reboot()
 
 A reboot has three steps:
 
-1. ktest reads the boot ID.
-2. The reboot method starts the reboot.
-3. ktest waits for a new boot ID.
+1. ktest-api reads the boot ID.
+2. `via()` starts the reboot. `via` is a function with no arguments. It returns
+   when the reboot is started, and raises an exception if the reboot did not
+   start. Without `via`, the node reboots with `systemctl reboot` over SSH.
+3. ktest-api waits for a new boot ID.
 
-The default reboot method is `Ssh`: `systemctl reboot` over SSH. Use `via=` to
-select a different one:
-
-```python
-from ktest_api import reboot
-
-node.reboot(via=reboot.Command("./bmc-cycle.sh"))   # runs on this machine, with KTEST_NODE,
-                                                    # KTEST_NODE_ADDRESS and KTEST_BOOT_ID set
-```
-
-A reboot method is a subclass of `RebootMethod`. It implements `start(node)`.
-`start()` returns when the reboot is started. It raises an exception if the
-reboot did not start:
+Each form of a reboot:
 
 ```python
-class PowerCycle(reboot.RebootMethod):
-    def start(self, node: Node) -> None:
-        shell(f"ipmitool -H {node.address}-bmc chassis power cycle")
+node.reboot()                                                      # systemctl reboot over SSH, under sudo (the default)
+node.reboot(via=lambda: osb.cold_boot(node))                       # a client method: osb = Osb(url, cert=...)
+node.reboot(via=lambda: t.shell(f"./bmc-cycle.sh {node.address}")) # a command on this machine
+node.reboot(via=lambda: node.run("reboot -f", sudo=True))          # a command on the node
+node.reboot(via=power_cycle)                                       # your own function: def power_cycle() -> None: ...
+t.shell(f"./bmc-cycle.sh {node.address}")                          # no node.reboot(): ktest-api does not see a reboot
+node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reboot(): ktest-api does not see a reboot
 ```
 
-`ktest_api.reboot` has the built-in reboot methods. Select the reboot method in
+The last two lines reboot the node without `node.reboot()`. The test then waits
+for the new boot itself: `t.wait.new_boot(node, old_boot_id)`. The log names the
+function of `via` (a lambda shows as `<lambda>`). Put the start of a reboot in
 the test, not in the site file.
 
-### Extensions
+### Clients for other systems
 
-An extension adds the methods of one product or one system to the API. It is a
-part of ktest-api:
+A client is a plain class for one system: a product on the cluster, an inventory
+API, a BMC. Its constructor takes its settings. Its methods take the node or the
+object. ktest-api has some (`ktest_api.osb`, `ktest_api.shields`):
 
 ```python
-from ktest_api.ext.shields import Shields
+from ktest_api import shields
 
-shields = Shields(t)
-t.check(shields.expect_all_protected(namespace="a"))
+s = shields.Shields(t)
+t.check(s.expect_all_protected(namespace="a"))
 ```
 
-The [extension guide](https://github.com/asdf57/ktest-api/blob/main/src/ktest_api/ext/README.md)
-tells how to write and use an extension. Put an extension that only one family
-of tests uses in the `lib/` directory of that family.
+The [ktest-api README](https://github.com/asdf57/ktest-api#clients-for-other-systems)
+tells how to write a client. Put a client that only one family of tests uses in
+the `lib/` directory of that family.
 
 ### Ansible plays
 

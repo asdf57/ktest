@@ -4,7 +4,7 @@ the recovery, and check the result."""
 import threading
 import time
 
-from ktest_api import Json, reboot
+from ktest_api import Json
 from ktest import Observation, Test
 
 from .cases import Case
@@ -33,6 +33,16 @@ class Trial:
         self.t, self.case, self.script = t, case, script
         self.lab = Lab.from_test(t)
         self.node = self.lab.node
+
+    def _operator_reboot(self) -> None:
+        """Start the reboot through the platform operator (OPERATOR_SCRIPT), with KTEST_NODE and
+        KTEST_BOOT_ID."""
+        self.t.shell(OPERATOR_SCRIPT,
+                     timeout="30m",
+                     env={
+                         "KTEST_NODE": self.node.name,
+                         "KTEST_BOOT_ID": self.node.boot_id()
+                     })
 
     def clean(self) -> None:
         """Idempotent: undo the changes of a trial that are not conditions. Set the Flannel label
@@ -84,7 +94,7 @@ class Trial:
             return
         with t.observe(node, *SAMPLERS) as obs:
             with t.step("reboot the node", node=node):
-                boot = node.reboot(via=reboot.Command(OPERATOR_SCRIPT), timeout="20m")
+                boot = node.reboot(via=self._operator_reboot, timeout="20m")
                 returned = time.monotonic()
                 t.wait.until(lambda: t.k8s.boot_id(node) == boot.new_boot_id,
                              timeout="30m",

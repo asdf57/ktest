@@ -124,8 +124,8 @@ sudo, clocks and tools on each node.
   known good values. It uses no data from an earlier run. ktest adds no labels.
 - **No guards and no prompts.** A test that must not have two nodes down checks the other nodes
   before it reboots one.
-- **Reboots:** `node.reboot(via=<RebootMethod>)` reads the boot ID, starts the reboot method, and
-  waits for a new boot ID. If the boot ID does not change, the reboot fails.
+- **Reboots:** `node.reboot(via=<function>)` reads the boot ID, calls the function to start the
+  reboot, and waits for a new boot ID. If the boot ID does not change, the reboot fails.
 - **Commands:** `node.run(cmd)` runs as the SSH user. `sudo=True` runs it under sudo.
 - **Verdicts come from state:** a wait that times out fails with the observed state.
 - Check a new test: run it two times in a row on a temporary cluster (`--repeat 2`). The second run
@@ -187,9 +187,9 @@ runs/<UTC time>-<test>-<id>/
   or a measurement returns a result. Checks (`t.check`) judge the results. Thus a test can record
   numbers without checks. An `expect_*` method returns an `Expectation` and records nothing.
   `t.check` records it.
-- Put the methods of a product or a system in an extension (`ktest_api/ext/` in ktest-api). A node
-  extension wraps a node. A cluster extension wraps the API. Put an extension or a reboot method
-  that only one family of tests uses next to those tests.
+- Put the methods of a product or a system in a client: a plain class whose constructor takes its
+  settings and whose methods take the node (`ktest_api.osb`, `ktest_api.shields`). Put a client or
+  a reboot start function that only one family of tests uses next to those tests.
 - Put the quick sanity tests with no params in `scenarios/cluster/`. They select their nodes from
   inventory groups (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no
   `--set`. Put slow or disruptive test families in their own directory (`scenarios/portmap/`).

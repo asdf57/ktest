@@ -83,7 +83,7 @@ all:
     infra: { hosts: { $name-control-plane: ${host[$name-control-plane]} } }
     workers: { hosts: { $name-worker: ${host[$name-worker]} } }
 INVENTORY
-  # Shields, the product that ktest_api.ext.shields wraps. This machine does not need kubectl:
+  # Shields, the product that ktest_api.shields wraps. This machine does not need kubectl:
   # the control plane node has it.
   echo "install Shields (hack/shields.yaml)"
   docker exec -i "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f - < "$here/hack/shields.yaml"

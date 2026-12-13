@@ -3,7 +3,7 @@
 import statistics
 import time
 
-from ktest_api import Json, Node, reboot
+from ktest_api import Json, Node
 from ktest import Test
 
 from .checks import KUBELET_CNI_LIMIT
@@ -99,7 +99,15 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
 
 
 def _reboot(t: Test, testbed: Testbed, reboot_command: str, cni_hold_label: str) -> None:
-    method: reboot.RebootMethod = reboot.Command(reboot_command) if reboot_command else reboot.Ssh()
+
+    def start() -> None:
+        """Run the reboot command on this machine, with KTEST_NODE and KTEST_BOOT_ID."""
+        t.shell(reboot_command,
+                timeout="30m",
+                env={
+                    "KTEST_NODE": testbed.node.name,
+                    "KTEST_BOOT_ID": testbed.node.boot_id()
+                })
 
     def reboot_node() -> None:
         node = testbed.node
@@ -109,7 +117,7 @@ def _reboot(t: Test, testbed: Testbed, reboot_command: str, cni_hold_label: str)
         if cni_hold_label:
             hold(t, node, cni_hold_label, CNI_HOLD)
         with t.step("reboot the node", node=node):
-            boot = node.reboot(via=method, timeout="20m")
+            boot = node.reboot(via=start if reboot_command else None, timeout="20m")
             returned = time.monotonic()
         with t.step("the pods run again", node=node):
             t.wait.node_ready(node, boot_id=boot.new_boot_id, timeout="15m")

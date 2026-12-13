@@ -1,17 +1,25 @@
 """Do the node samplers record each boot, also a reboot that the test does not start itself?
 
 Start the samplers. Reboot the node two times: one reboot with node.reboot(), and one reboot that
-ktest-api does not know about (systemctl reboot in a node command, as from a play or a crash).
+ktest-api does not know about (as from a play or a crash).
 Then read the metrics of each boot. The samplers give one segment for each boot. The segments of
 the new boots start early in the boot, before containerd and kubelet.
 
 The test checks that the other nodes are Ready before each reboot. ktest has no reboot guard.
+
+The param `reboot_command` is a command on this machine that reboots the node, for example through
+a power controller. It gets KTEST_NODE and KTEST_BOOT_ID. The first reboot gives it to node.reboot()
+as the start. The second reboot runs it without node.reboot(), so ktest-api does not see a reboot.
+Empty: systemctl reboot through SSH.
 """
 
 from ktest_api import Json, Node
 from ktest import Test, param, scenario
 
-PARAMS = {"node": param(str, doc="the node to reboot")}
+PARAMS = {
+    "node": param(str, doc="the node to reboot"),
+    "reboot_command": param(str, "", doc="a command on this machine that reboots the node; empty: SSH"),
+}
 SAMPLERS = ("pressure", "xtables_lock", "kube_proxy")
 
 
@@ -26,6 +34,11 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     return down
 
 
+def run_command(t: Test, node: Node, command: str) -> None:
+    """Run the reboot command on this machine, with KTEST_NODE and KTEST_BOOT_ID."""
+    t.shell(command, timeout="30m", env={"KTEST_NODE": node.name, "KTEST_BOOT_ID": node.boot_id()})
+
+
 def settle(t: Test, node: Node) -> None:
     """Idempotent: wait until the node is Ready and its pods are settled."""
     t.wait.node_ready(node, timeout="20m")
@@ -33,7 +46,7 @@ def settle(t: Test, node: Node) -> None:
 
 
 @scenario(params=PARAMS)
-def observe_reboot(t: Test, node: str) -> None:
+def observe_reboot(t: Test, node: str, reboot_command: str) -> None:
     target = t.node(node)
     with t.step("the node is ready", node=target):
         settle(t, target)  # an earlier run that stopped can leave the node in a reboot
@@ -46,7 +59,7 @@ def observe_reboot(t: Test, node: str) -> None:
             down = others_not_ready(t, target)
             if not t.check("the other nodes are Ready before the reboot", not down, evidence={"down": down}):
                 return
-            boot = target.reboot()
+            boot = target.reboot(via=(lambda: run_command(t, target, reboot_command)) if reboot_command else None)
             boots.append(boot.new_boot_id)
             t.check("the node is Ready after the reboot",
                     t.wait.node_ready(target, boot_id=boot.new_boot_id, timeout="15m"))
@@ -55,7 +68,10 @@ def observe_reboot(t: Test, node: str) -> None:
             down = others_not_ready(t, target)
             if not t.check("the other nodes are Ready before the reboot", not down, evidence={"down": down}):
                 return
-            target.run("systemd-run --quiet --on-active=2 systemctl reboot", sudo=True)
+            if reboot_command:
+                run_command(t, target, reboot_command)
+            else:
+                target.run("systemd-run --quiet --on-active=2 systemctl reboot", sudo=True)
             t.wait.new_boot(target, boots[-1], timeout="20m")  # the API reports the new boot ID
             t.check("the node is Ready after the reboot", t.wait.node_ready(target, timeout="15m"))
             boots.append(target.boot_id())

@@ -1,4 +1,4 @@
-# Shields: a small product on the cluster, for the extension ktest_api.ext.shields.
+# Shields: a small product on the cluster, for the client ktest_api.shields.
 # make kind (hack/kind.sh) installs it on the kind cluster.
 # A Shield is a namespaced custom resource. spec.protect is the requested value. The controller
 # sets status.protected to the same value. The controller pods have the label app=shield.
