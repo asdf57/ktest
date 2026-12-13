@@ -55,11 +55,10 @@ def run(t: Test) -> None:
         names = sorted(
             node.str("metadata", "name") for node in t.k8s.list("v1", "Node")
             if not node.bool("spec", "unschedulable", default=False))
-
-        def one_on_each_node() -> bool:
-            return sorted(p.node or "" for p in t.k8s.running_pods(NAMESPACE)) == names
-
-        done = t.wait.until(one_on_each_node, timeout="3m", what="one running pod on each node", on_timeout="return")
+        done = t.wait.until(lambda: sorted(p.node or "" for p in t.k8s.running_pods(NAMESPACE)) == names,
+                            timeout="3m",
+                            what="one running pod on each node",
+                            on_timeout="return")
         t.check(f"one pod runs on each of the {len(names)} nodes",
                 done is not None,
                 evidence={p.name: f"{p.node} {p.state}"

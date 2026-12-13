@@ -133,15 +133,7 @@ class Testbed:
         chains), and until the NAT table stops growing. Then record the size of the table."""
         t = self.t
         sizes: list[dict[str, int]] = []
-
-        def programmed() -> bool:
-            endpoints = sum(1 for e in t.k8s.list("v1", "Endpoints", all_namespaces=True)
-                            if e.str("subsets", 0, "addresses", 0, "ip", default=""))
-            sizes.append(self.rules())
-            last = [s["nat lines"] for s in sizes[-3:]]
-            return sizes[-1]["KUBE-SVC chains"] >= endpoints - 20 and len(last) == 3 and len(set(last)) == 1
-
-        t.wait.until(programmed,
+        t.wait.until(lambda: self._programmed(sizes),
                      timeout="30m",
                      interval=20,
                      what="kube-proxy has programmed the rules",
@@ -153,6 +145,15 @@ class Testbed:
         if "legacy" not in version:
             t.log("NOTE: the node does not use iptables-legacy. Without full-table writes under the xtables"
                   " lock, v0.8.6 can pass")
+
+    def _programmed(self, sizes: list[dict[str, int]]) -> bool:
+        """Append the rule counts to `sizes`. Return True if the KUBE-SVC chains cover the endpoints and
+        the NAT table did not change in the last three counts."""
+        endpoints = sum(1 for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True)
+                        if e.str("subsets", 0, "addresses", 0, "ip", default=""))
+        sizes.append(self.rules())
+        last = [s["nat lines"] for s in sizes[-3:]]
+        return sizes[-1]["KUBE-SVC chains"] >= endpoints - 20 and len(last) == 3 and len(set(last)) == 1
 
     def rules(self) -> dict[str, int]:
         """The number of lines in the NAT table, and the number of KUBE-SVC, CNI-DN and CNI-SN chains."""
