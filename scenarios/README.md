@@ -25,6 +25,7 @@ namespace. `cordon.py` runs alone, because the other tests see the cordoned node
 | `pods.py` | pods start, run and stop |
 | `cordon.py` | a cordoned node gets no new pods until it is uncordoned |
 | `daemonset.py` | a DaemonSet runs one pod on each node |
+| `pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path), and the MTU of each pod fits the path |
 
 ## portmap
 
@@ -63,7 +64,6 @@ missing, ktest stops before the first test and names the param.
 | File | What it checks |
 |---|---|
 | `restart_kubelet.py` | a node and its pods recover after a kubelet restart |
-| `pod_connectivity.py` | pods on different nodes reach each other (loss, latency, path, MTU) |
 | `vlan_connectivity.py` | the same VLAN connects, and different VLANs stay isolated |
 | `tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
 | `observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
@@ -79,6 +79,13 @@ the startup script leaves no files or processes.
 ```sh
 uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <lab site>
 uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 --site <lab site>
+```
+
+`flannel/pod_mtu.py` checks that the pods on the Flannel nodes have the MTU of
+Flannel VXLAN (the constant `MTU = 1450`). It needs no params:
+
+```sh
+uv run ktest run scenarios/flannel/pod_mtu.py --site <lab site>
 ```
 
 `lib/flannel/cases.py` lists the cases. `lib/flannel/conditions.py` sets the
