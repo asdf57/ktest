@@ -10,8 +10,8 @@ PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/l
 # The node agent for both architectures (the engine also builds one on demand when Go is around).
 agent:
 	for arch in amd64 arm64; do \
-		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags "-s -w" \
-			-o .cache/ktest-agent-linux-$$arch ./agent || exit 1; \
+		(cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false \
+			-ldflags "-s -w" -o ../.cache/ktest-agent-linux-$$arch .) || exit 1; \
 	done
 
 # The release wheel in dist/: the package, cmd/, scenarios/ and the agents. The build adds cmd/
@@ -25,8 +25,7 @@ wheel: agent
 	rm -rf $(BUNDLE)
 
 test: typecheck lint
-	go vet ./...
-	go test ./...
+	cd agent && go vet ./... && go test ./...
 	$(PYTHON) -m coverage erase
 	$(PYTHON) -m coverage run -m unittest discover -s sdk/python/tests
 	$(PYTHON) -m coverage combine -q

@@ -75,8 +75,8 @@ def agent_binary(arch: str) -> bytes:
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
-    proc = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "./agent"],
-                          cwd=home,
+    proc = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "."],
+                          cwd=os.path.join(home, "agent"),
                           env=env,
                           capture_output=True,
                           check=False)
@@ -94,7 +94,7 @@ def _agent_stale(home: str, binary: str) -> bool:
         built = os.path.getmtime(binary)
     except OSError:
         return True
-    sources = [os.path.join(home, "go.mod")]
+    sources = []  # agent/ has the Go module: go.mod, go.sum and the sources
     for d, _, files in os.walk(os.path.join(home, "agent")):
         sources += [os.path.join(d, f) for f in files]
     return any(os.path.getmtime(p) > built for p in sources if os.path.exists(p))

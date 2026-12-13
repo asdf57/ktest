@@ -10,3 +10,4 @@ demo-runs/
 /sdk/python/ktest/_bundle/
 .coverage
 .coverage.*
+/core.*

@@ -1,4 +1,4 @@
-module github.com/asdf57/ktest
+module github.com/asdf57/ktest/agent
 
 go 1.27.3
 
