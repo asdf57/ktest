@@ -1,6 +1,6 @@
-"""One scenario run: run the Python test in this process, answer its SDK calls (the public
-methods of Run), and on every exit path run collectors and the undo journal, then write the
-verdicts."""
+"""The run of one test. Run runs the Python test in this process and answers its SDK calls (the
+public methods of Run). On each exit path, it runs the collectors and the undo journal. Then it
+writes the verdicts."""
 
 import contextlib
 import copy
@@ -37,12 +37,12 @@ from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
 from .site import Settings
 from .site import load as load_site
 
-# Set when a run was stopped by a signal, so a sweep stops instead of going on.
+# A signal sets this event when it stops a run. Then the sweep stops and does not continue.
 interrupted = threading.Event()
 
 
 def version() -> str:
-    """The version of the ktest package (in run.json). A checkout has it too: uv sync installs it."""
+    """The version of the ktest package (in run.json). A checkout also has a version: uv sync installs the package."""
     try:
         return importlib.metadata.version("ktest")
     except importlib.metadata.PackageNotFoundError:
@@ -50,7 +50,7 @@ def version() -> str:
 
 
 def stamp() -> str:
-    """Now as a run dir name part: 20261207T100000Z."""
+    """The current time as a part of a run directory name: 20261207T100000Z."""
     return datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
@@ -65,7 +65,7 @@ BOOLS = {"true": True, "yes": True, "on": True, "1": True, "false": False, "no":
 
 
 def convert(typ: str, raw: str) -> Any:
-    """A --set value as the param's declared type (a duration stays a string)."""
+    """A --set value, converted to the type of the param. A duration stays a string."""
     try:
         if typ == "int":
             return int(raw)
@@ -89,10 +89,10 @@ def resolve_params(scenario: Scenario, sets: list[str]) -> dict[str, Any]:
     for s in sets:
         key, sep, value = s.partition("=")
         if not sep:
-            raise ParamError(f'--set "{s}": want key=value')
+            raise ParamError(f'--set "{s}": use the format key=value')
         if key not in scenario.params:
             raise ParamError(
-                f"--set {key}: scenario {scenario.name} has no such param (has: {', '.join(sorted(scenario.params))})")
+                f"--set {key}: test {scenario.name} has no such param (params: {', '.join(sorted(scenario.params))})")
         given[key] = value
     out: dict[str, Any] = {}
     for name, spec in scenario.params.items():
@@ -115,7 +115,7 @@ def resolve_params(scenario: Scenario, sets: list[str]) -> dict[str, Any]:
 
 
 def describe(path: str) -> Scenario:
-    """The scenario in a file: its name, doc and params."""
+    """The test in a file: its name, docstring and params."""
     try:
         return runner.load(path)
     except runner.LoadError as e:
@@ -124,8 +124,8 @@ def describe(path: str) -> Scenario:
 
 # --- logging -----------------------------------------------------------------------------------
 
-DETAIL = " " * 11  # the indent of the detail lines below a log line: past the time, and two more
-MAX_EVIDENCE = 300  # characters of the evidence in the log; verdicts.json has all of it
+DETAIL = " " * 11  # the indent of the detail lines below a log line: the width of the time, and two more
+MAX_EVIDENCE = 300  # the maximum number of evidence characters in the log. verdicts.json has all the evidence.
 
 
 def explain_lines(compared: dict[str, Any] | None, evidence: Any) -> list[str]:
@@ -144,7 +144,7 @@ def explain_lines(compared: dict[str, Any] | None, evidence: Any) -> list[str]:
 
 
 class Logger:
-    """Timestamped lines to the terminal and log.txt."""
+    """Writes lines with the time to the terminal and to log.txt."""
 
     def __init__(self, *outs: TextIO) -> None:
         self._outs = outs
@@ -191,7 +191,7 @@ def paint(text: str) -> str:
 
 
 def is_terminal(out: TextIO) -> bool:
-    """Colors only for a terminal, and not if NO_COLOR is set (no-color.org)."""
+    """True if out is a terminal and NO_COLOR is not set (no-color.org). Only a terminal gets colors."""
     return not os.environ.get("NO_COLOR") and hasattr(out, "isatty") and out.isatty()
 
 
@@ -233,7 +233,7 @@ class Options:
 
 
 def _new_run_dir(results: str, run_id: str) -> str:
-    """Make results/<run_id>, and point results/latest to it."""
+    """Make the directory results/<run_id>. Make results/latest point to it."""
     directory = os.path.join(results, run_id)
     os.makedirs(directory, exist_ok=True)
     latest = os.path.join(results, "latest")
@@ -245,7 +245,7 @@ def _new_run_dir(results: str, run_id: str) -> str:
 
 
 class Run:
-    """One run of a scenario, or a session. Its files go to `directory` (default: a new run
+    """One run of a test, or a session. Its files go to `directory` (default: a new run
     directory, runs/<id>, with runs/latest)."""
 
     def __init__(self,
@@ -257,9 +257,9 @@ class Run:
                  params: dict[str, Any] | None = None,
                  yes: bool = False,
                  health_recipes: bool = True) -> None:
-        """scenario: the scenario in the file at path, or only a name (ktest recover).
-        health_recipes=False: the run does not check or fix with the health recipes (the sweep does it
-        before and after a group of parallel runs)."""
+        """scenario: the test in the file at path, or only a name (ktest recover).
+        health_recipes=False: the run does not use the health recipes. The sweep runs them before and
+        after a group of parallel runs."""
         self.path = path
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
@@ -331,7 +331,7 @@ class Run:
         return timestamp(fraction=False)
 
     def end(self, ctx: Context, started: str, collect: bool) -> dict[str, Any]:
-        """Run the collectors (if collect) and the undo journal, and write and print the verdicts."""
+        """Run the collectors (if collect) and the undo journal. Then write and print the verdicts."""
         self.r.event("engine", "scenario.end", "", None)
         with self._lock:
             collected = self.collected
@@ -341,7 +341,7 @@ class Run:
         try:
             verdicts = self.r.finish(self.name, started, left)
         except OSError as e:
-            self.log.line(f"writing verdicts: {e}")
+            self.log.line(f"cannot write the verdicts: {e}")
             raise
         print_verdicts(verdicts, self.log.write, self.dir)
         return verdicts
@@ -349,8 +349,8 @@ class Run:
     # --- execute ---
 
     def execute(self, parent: Context) -> int:
-        """Run the scenario in this process, then the collectors and undo, and write the verdicts."""
-        self.log.line(f"run {self.id}: scenario {self.name} params {json.dumps(self.params)}")
+        """Run the test in this process. Then run the collectors and the undo journal. Write the verdicts."""
+        self.log.line(f"run {self.id}: test {self.name} params {json.dumps(self.params)}")
         scenario_ctx = parent.child()
         cleanup_ctx = background()
         phase, signals = "scenario", 0
@@ -361,12 +361,12 @@ class Run:
             interrupted.set()  # a sweep stops after this run
             if phase == "scenario":
                 phase = "stopping"
-                self.log.line("interrupted: the scenario stops, then collectors and undo run"
-                              " (send the signal again to stop the cleanup)")
+                self.log.line("interrupted: the test stops. Then the collectors and the undo run"
+                              " (send the signal again to stop them)")
                 scenario_ctx.cancel()
-                raise Cancelled("interrupted")  # in the scenario code, at the point where it is now
+                raise Cancelled("interrupted")  # in the test code, at the line that runs now
             if signals > 1:
-                self.log.line("second signal: the cleanup stops")
+                self.log.line("second signal: the collectors and the undo stop")
                 cleanup_ctx.cancel()
 
         previous = {s: signal.signal(s, on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
@@ -376,17 +376,17 @@ class Run:
             output = _LineWriter(self.log.prefixed("scenario| "))
             try:
                 with self.connect(scenario_ctx), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                    runner.run(runner.load(self.path))  # a new import: each run of a sweep starts clean
+                    runner.run(runner.load(self.path))  # a new import: each run of a sweep starts with new module state
             except Cancelled:
-                pass  # the signal came between two steps of the runner
+                pass  # the signal arrived between two steps of the runner
             except runner.LoadError as e:
                 self.r.error(str(e))
             finally:
                 output.flush()
             if phase == "stopping":
-                self.r.error("interrupted: the scenario was stopped before it finished")
+                self.r.error("interrupted: a signal stopped the test before its end")
             phase = "cleanup"
-            scenario_ctx.cancel()  # background threads of the scenario stop
+            scenario_ctx.cancel()  # the background threads of the test stop
             verdicts = self.end(cleanup_ctx.with_timeout(30 * 60), started, collect=True)
             return EXIT_CODES[str(verdicts["status"])]
         finally:
@@ -407,7 +407,7 @@ class Run:
             _run.attach(None)
 
     def collect(self, ctx: Context) -> None:
-        """The registered and default collectors; failures are logged, never fatal."""
+        """Run the registered collectors and the default collectors. Log each failure, and continue."""
         self.log.write("\n[collecting]\n")
         directory = os.path.join(self.dir, "collect")
         cluster = os.path.join(directory, "cluster")
@@ -426,7 +426,7 @@ class Run:
             write_json(os.path.join(cluster, name), items)
         with self._lock:
             collectors = list(self.collectors)
-        slots: dict[str, threading.Semaphore] = {}  # at most 4 collectors at a time per node
+        slots: dict[str, threading.Semaphore] = {}  # at most 4 collectors at the same time on each node
         threads = []
         for c in collectors:
             slot = slots.setdefault(c.node, threading.Semaphore(4))
@@ -491,7 +491,7 @@ class Run:
         expression and the values of its names) and the evidence."""
         severity = severity or "fail"
         if severity not in ("fail", "warn"):
-            raise KtestError("severity must be fail or warn")
+            raise KtestError("the severity must be fail or warn")
         verdict = self.r.check(name, ok, severity, (node or ""), evidence, compared)
         self.log.line(f"check {verdict}: {name}")
         if verdict != "pass":
@@ -499,20 +499,20 @@ class Run:
 
     def write_artifact(self, name: str, content: str) -> str:
         if not is_local(name):
-            raise KtestError("artifact name must be a relative path inside the run dir")
+            raise KtestError("the artifact name must be a relative path in the run directory")
         path = os.path.join(self.dir, "artifacts", os.path.normpath(name))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
         except OSError as e:
-            raise KtestError(f"writing {path}: {e.strerror or e}") from None
+            raise KtestError(f"cannot write {path}: {e.strerror or e}") from None
         return path
 
     def register_collector(self, node: str, name: str, cmd: str, sudo: bool = True) -> None:
         self.node(node)
         if not is_local(name):
-            raise KtestError("collector name must be a relative path")
+            raise KtestError("the collector name must be a relative path")
         with self._lock:
             self.collectors.append(Collector(name, node, cmd, sudo))
 
@@ -521,25 +521,17 @@ class Run:
         if not self.yes and self.settings.confirm_reboot:
             self._ask(node)
 
-    # --- reboots ---
-
-    # --- cluster ---
-
-    # --- waits ---
-
     def metric(self, name: str, value: float, unit: str | None = None, node: str | None = None) -> None:
         if not name:
-            raise KtestError("metric needs a name")
+            raise KtestError("a metric must have a name")
         self.r.metric(name, value, (unit or ""), (node or ""))
 
-    # --- local commands ---
-
     def health_report(self, phase: str, findings: list[dict[str, Any]]) -> None:
-        """Record the health findings of a phase. Empty texts are left out."""
+        """Record the health findings of a phase. The record leaves out empty texts."""
         self.r.health([{"phase": phase, **{k: v for k, v in f.items() if v != ""}} for f in findings])
 
     def collect_run(self) -> None:
-        """Run the collectors now (before recovery changes the state they should capture)."""
+        """Run the collectors now, before the recovery changes the state that they record."""
         ctx = self.ctx
         with self._lock:
             already = self.collected
@@ -561,7 +553,7 @@ def _write(path: str, text: str) -> None:
 
 
 class _LineWriter(io.TextIOBase):
-    """A text stream that sends each complete line to a function (the scenario's print output)."""
+    """A text stream that sends each complete line to a function (the print output of the test)."""
 
     def __init__(self, out: Callable[[str], None]) -> None:
         super().__init__()
@@ -590,7 +582,7 @@ class _LineWriter(io.TextIOBase):
 
 def run_scenario(ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any],
                  opts: Options) -> tuple[int, str]:
-    """A described scenario against a loaded environment: the exit code and run dir."""
+    """Run a described test against a loaded environment. Return the exit code and the run directory."""
     r = Run(env, scenario, opts.out, path=path, params=params, yes=opts.yes, health_recipes=opts.health_recipes)
     try:
         r.write_info()
@@ -609,7 +601,7 @@ def run(ctx: Context, opts: Options) -> int:
 
 
 def health(ctx: Context, site_path: str, out: TextIO) -> int:
-    """The built-in health scenario: the site's recipes are checked before it and what is broken is fixed."""
+    """Run the built-in health test. The health recipes of the site check the system and fix the problems."""
     return run(
         ctx,
         Options(site_path=site_path,

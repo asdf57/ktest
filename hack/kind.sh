@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# hack/kind.sh up|down: a throwaway kind cluster for trying ktest locally.
-# up: creates the cluster (1 control plane + 1 worker), runs sshd in every node
-# container with a throwaway key, and writes .cache/kind/site.yaml.
-# Rebooting a kind node is not meaningful; use it for everything else.
+# hack/kind.sh up|down: a temporary kind cluster to test ktest on this machine.
+# up: creates the cluster (1 control plane node and 1 worker), runs sshd in each node
+# container with a temporary key, and writes .cache/kind/site.yaml.
+# A reboot of a kind node gives no useful result. Use the cluster for all other tests.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -13,7 +13,7 @@ if ! command -v "$kind" > /dev/null 2>&1; then
   kind=$(go env GOPATH 2> /dev/null)/bin/kind
 fi
 if [[ ${1:-} == up && ! -x $kind ]]; then
-  # On macOS with Homebrew, ask to install kind (only on a terminal).
+  # On macOS with Homebrew, ask the user to install kind (only on a terminal).
   if [[ $(uname -s) == Darwin && -t 0 ]] && command -v brew > /dev/null 2>&1; then
     read -r -p "kind is not installed. Install it with Homebrew (brew install kind)? [y/N] " answer
     if [[ $answer == [yY]* ]]; then
@@ -83,8 +83,8 @@ all:
     infra: { hosts: { $name-control-plane: ${host[$name-control-plane]} } }
     workers: { hosts: { $name-worker: ${host[$name-worker]} } }
 INVENTORY
-  # Shields, the product that ktest_api.ext.shields wraps. The host does not need kubectl: the
-  # control plane node has it.
+  # Shields, the product that ktest_api.ext.shields wraps. This machine does not need kubectl:
+  # the control plane node has it.
   echo "install Shields (hack/shields.yaml)"
   docker exec -i "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f - < "$here/hack/shields.yaml"
   echo

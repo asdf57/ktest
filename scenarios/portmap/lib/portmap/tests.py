@@ -41,8 +41,8 @@ def delete_test(t: Test, version: Version) -> None:
 
 
 def _watch_pods_go(t: Test, testbed: Testbed, started: float) -> dict[str, float]:
-    """Poll each 2 s until no work pod is left (maximum 10 min). Return the seconds until each pod
-    was gone."""
+    """Poll each 2 s until no work pod is left (maximum 10 min). Return, for each pod, the seconds
+    until the pod is gone."""
     gone: dict[str, float] = {}
     present = {p.name for p in t.k8s.pods(testbed.namespace, selector="app=work")}
 

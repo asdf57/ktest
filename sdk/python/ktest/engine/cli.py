@@ -100,28 +100,28 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
               "sets",
               multiple=True,
               metavar="KEY=VALUE",
-              help="A scenario param (repeatable). With more than one scenario, it goes to each scenario that "
+              help="A param of a test (repeatable). With more than one test, ktest gives it to each test that "
               "has the param.")
-@click.option("--repeat", default=1, help="Run each scenario this number of times.")
+@click.option("--repeat", default=1, help="Run each test this number of times.")
 @click.option("--resume", default="", metavar="DIR", help="Continue the sweep in this directory.")
 @click.option("--jobs",
               default=4,
               show_default=True,
-              help="At most this number of runs at the same time. Only scenarios with parallel=True run together.")
+              help="At most this number of runs at the same time. Only tests with parallel=True run together.")
 @site_option
 @yes_option
 def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, jobs: int, site: str,
             yes: bool) -> None:
-    """Run scenarios. A path is a scenario file, or a directory: then each .py file in it and in its
-    subdirectories (not lib/), sorted by name.
+    """Run tests. A path is a test file or a directory. A directory gives each test file in it and in
+    its subdirectories (not lib/), sorted by name.
 
-    One scenario file gives one run. A directory, more than one file, or --repeat gives a sweep:
-    ktest runs the scenarios in alternating order (a b a b), records the runs in runs/sweep-<id>,
-    and shows the status of each run at the end. A sweep skips a scenario that needs a param that
-    --set does not give.
+    One test file gives one run. A directory, more than one file, or --repeat gives a sweep. ktest
+    runs the tests in alternating order (a b a b) and records the runs in runs/sweep-<id>. At the
+    end, it shows the status of each run. If a test needs a param that --set does not give, no test
+    runs.
 
-    In a sweep, the scenarios with parallel=True run together, at most --jobs at the same time. Each
-    other scenario runs alone. `ktest plan` shows the schedule."""
+    In a sweep, the tests with parallel=True run together, at most --jobs at the same time. Each
+    other test runs alone. `ktest plan` shows the schedule."""
 
     paths = tuple(scenario_path(p) for p in paths)
 
@@ -135,12 +135,12 @@ def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: 
 
 @main.command("plan")
 @click.argument("paths", nargs=-1, required=True)
-@click.option("--set", "sets", multiple=True, metavar="KEY=VALUE", help="A scenario param, as in `ktest run`.")
+@click.option("--set", "sets", multiple=True, metavar="KEY=VALUE", help="A param of a test, as in `ktest run`.")
 @click.option("--repeat", default=1, help="The number of rounds, as in `ktest run`.")
 @click.option("--jobs", default=4, show_default=True, help="At most this number of runs at the same time.")
 def plan_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, jobs: int) -> None:
-    """Show the schedule of `ktest run PATHS` and run nothing: the order of the scenarios, and which
-    scenarios run alone and which run together."""
+    """Show the schedule of `ktest run PATHS`, and run nothing. The schedule shows the order of the
+    tests, the tests that run alone, and the tests that run together."""
 
     def show(_: Context) -> int:
         items = collect(scenario_files(tuple(scenario_path(p) for p in paths)), list(sets))
@@ -157,8 +157,8 @@ def plan_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, jobs: i
 @site_option
 @yes_option
 def run_one_cmd(path: str, params: str, report: str, site: str, yes: bool) -> None:
-    """One run of a group of parallel runs. The sweep starts it. The run does not use the health
-    recipes: the sweep checks the system before and after the group."""
+    """Do one run of a group of parallel runs. The sweep starts this command. The run does not use
+    the health recipes: the sweep checks the system before and after the group."""
 
     def start(ctx: Context) -> int:
         env = load_env(ctx, site, sys.stdout)
@@ -171,8 +171,9 @@ def run_one_cmd(path: str, params: str, report: str, site: str, yes: bool) -> No
 
 
 def scenario_path(path: str) -> str:
-    """A path that does not exist in the current directory is a path in the scenarios of ktest.
-    Thus `scenarios/portmap` and `portmap` work in any directory, also with an installed package."""
+    """The path of a test. A path that does not exist in the current directory is a path in the
+    scenarios/ directory of ktest. Thus `scenarios/portmap` and `portmap` work in any directory, also
+    with an installed package."""
     if os.path.exists(path):
         return path
     parts = os.path.normpath(path).split(os.sep)
@@ -185,9 +186,9 @@ def scenario_path(path: str) -> str:
 @main.command("ls")
 @click.argument("path", default="")
 def ls_cmd(path: str) -> None:
-    """List the scenarios of ktest (or the scenarios in PATH), each with the first line of its
-    docstring. Each directory has its own line, and its files are indented below it. `ktest run`
-    accepts the directory and the file name joined."""
+    """List the tests of ktest (or the tests in PATH), each with the first line of its docstring.
+    Each directory has its own line, and its files are indented below it. `ktest run` accepts the
+    directory and the file name joined."""
 
     def show(_: Context) -> int:
         root = shipped("scenarios")
@@ -212,8 +213,8 @@ def ls_cmd(path: str) -> None:
 
 
 def scenario_files(paths: tuple[str, ...]) -> list[str]:
-    """The scenario files in the order of the paths. In a directory: its files, then each
-    subdirectory, sorted by name. A file in a directory is a scenario if it has a @scenario function."""
+    """The test files in the order of the paths. In a directory, its files come first, then each
+    subdirectory, sorted by name. A file in a directory is a test if it has a @scenario function."""
     files: list[str] = []
     for path in paths:
         if not os.path.isdir(path):
@@ -227,14 +228,14 @@ def scenario_files(paths: tuple[str, ...]) -> list[str]:
                 if n.endswith(".py") and has_scenario(os.path.join(directory, n))
             ]
         if not found:
-            raise ParamError(f"{path}: no scenario files (a scenario file has a @scenario function)")
+            raise ParamError(f"{path}: no test files (a test file has a @scenario function)")
         files += found
     return files
 
 
 def has_scenario(path: str) -> bool:
-    """The file has a top-level function with @scenario or @ktest.scenario. ktest reads the file
-    with ast and does not import it."""
+    """True if the file has a top-level function with @scenario or @ktest.scenario. ktest reads the
+    file with ast and does not import it."""
     with open(path, encoding="utf-8") as f:
         tree = ast.parse(f.read(), path)
     for node in tree.body:
@@ -250,16 +251,16 @@ def has_scenario(path: str) -> bool:
 @main.command("compare")
 @click.argument("dirs", nargs=-1, required=True)
 def compare_cmd(dirs: tuple[str, ...]) -> None:
-    """Show the metrics of each scenario over the runs of a sweep (or of run directories)."""
+    """Show the metrics of each test over the runs of a sweep (or of run directories)."""
     _finish(lambda _: compare(list(dirs), sys.stdout))
 
 
 @main.command("describe")
 @click.argument("paths", nargs=-1, required=True)
 def describe_cmd(paths: tuple[str, ...]) -> None:
-    """Show the docstring and the params of scenarios, as JSON. A path is a scenario file or a
-    directory, as in `ktest run`. One file gives one object. Else ktest gives a list, and each
-    object has the path of its file."""
+    """Show the docstring and the params of tests, as JSON. A path is a test file or a directory, as
+    in `ktest run`. One file gives one object. Other paths give a list, and each object has the path
+    of its file."""
     found = tuple(scenario_path(p) for p in paths)
 
     def show(_: Context) -> int:
@@ -283,7 +284,7 @@ def doctor_cmd(site: str) -> None:
 @main.command("health")
 @site_option
 def health_cmd(site: str) -> None:
-    """Check the health recipes of the site, and fix what is broken."""
+    """Run the health recipes of the site: check the system, and fix the problems."""
     _finish(lambda ctx: health(ctx, site, sys.stdout))
 
 
@@ -291,7 +292,7 @@ def health_cmd(site: str) -> None:
 @click.argument("run_dir")
 @click.option("--site", default="", help="The site file (default: the site file of the run).")
 def recover_cmd(run_dir: str, site: str) -> None:
-    """Run the undo entries of a run that did not run."""
+    """Run the pending undo entries of a run."""
     _finish(lambda ctx: recover(ctx, run_dir, site, sys.stdout))
 
 
@@ -322,11 +323,11 @@ def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
     if opts.inventory and not opts.project_dir:
         opts.project_dir = "."
     if os.path.exists(site) and not force:
-        raise ParamError(f"init: {site} exists (use --force to overwrite)")
+        raise ParamError(f"init: {site} exists (use --force to replace it)")
     data = render(opts)
     with open(site, "w", encoding="utf-8") as f:
         f.write(data)
-    out.write(f"wrote {site}; check it with: ktest doctor --site {site}\n")
+    out.write(f"wrote {site}. Check it with: ktest doctor --site {site}\n")
     return 0
 
 
@@ -343,7 +344,7 @@ class Sweep:
 
 
 def collect(scenarios: list[str], sets: list[str]) -> list[Item]:
-    """The scenarios with their resolved params. If one scenario cannot run, raise ParamError for all."""
+    """The tests with their resolved params. Raises ParamError for all tests if one test cannot run."""
     items: list[Item] = []
     problems: list[str] = []
     for sc in scenarios:
@@ -355,18 +356,18 @@ def collect(scenarios: list[str], sets: list[str]) -> list[Item]:
         except ParamError as e:
             problems.append(f"  {os.path.relpath(path)}: {e}")
     if problems:
-        raise ParamError(f"{len(problems)} of {len(scenarios)} scenarios cannot run, so none runs:\n" +
+        raise ParamError(f"{len(problems)} of {len(scenarios)} tests cannot run. Thus no test runs:\n" +
                          "\n".join(problems))
     return items
 
 
 def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], opts: Sweep, out: TextIO) -> int:
-    """Run each scenario `repeat` times in alternating order (all one time, then all again). Thus a
-    slow change in the system has the same effect on each scenario. In a round, the scenarios with
-    parallel=True run together (schedule.groups). Before the first run, check the params of all
-    scenarios. A resumed sweep skips the finished runs and runs the runs with errors again. A sweep
-    stops if a cleanup is incomplete, if the system is unhealthy, or after an interrupt. At the end,
-    show the status of each run."""
+    """Run each test `repeat` times in alternating order (all one time, then all again). Thus a slow
+    change in the system has the same effect on each test. In a round, the tests with parallel=True
+    run together (schedule.groups). Before the first run, check the params of all tests. A resumed
+    sweep skips the finished runs and runs the runs with errors again. A sweep stops if the undo is
+    incomplete, if the system is unhealthy, or after an interrupt. At the end, show the status of
+    each run."""
 
     def say(text: str) -> None:
         out.write(paint(text) if is_terminal(out) else text)
@@ -380,7 +381,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
     ledger = os.path.join(directory, "trials.jsonl")
     done = {int(e.get("index", 0)): e for e in read_ledger(ledger) or [] if e.get("status") in (PASSED, FAILED)}
     total = len(items) * repeat
-    say(f"sweep {directory}: {len(items)} scenarios x {repeat} = {total} runs ({len(done)} already done)\n")
+    say(f"sweep {directory}: {len(items)} tests x {repeat} = {total} runs ({len(done)} already done)\n")
     statuses = {i: str(e.get("status")) for i, e in done.items()}
     worst, stopped = 0, ""
 
@@ -390,7 +391,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
                                                                                              if repeat > 1 else "")
 
     def finish(index: int, code: int, run_dir: str) -> None:
-        """Record a finished run, and stop the sweep if the system needs attention."""
+        """Record a finished run. Stop the sweep if the system has a problem."""
         nonlocal worst, stopped
         item = items[index % len(items)]
         statuses[index] = {0: PASSED, 1: FAILED, 2: ERROR, 3: INCOMPLETE}.get(code, ERROR)
@@ -410,12 +411,12 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
         if run_dir and health_broken(run_dir):
             worst = max(worst, 2)
             stopped = (f"sweep stopped: the system is unhealthy after {item.scenario.name} (a health recipe could "
-                       f"not fix it). Fix it, check with `ktest health`, then continue with --resume {directory}")
+                       f"not fix it). Fix the problem. Check with `ktest health`. Then use --resume {directory}")
         elif interrupted.is_set():
             worst = max(worst, 2)
             stopped = f"sweep interrupted. To continue: ktest run ... --resume {directory}"
         elif code == 3:
-            stopped = f"sweep stopped: {item.scenario.name} left the cleanup incomplete (ktest recover {run_dir})"
+            stopped = f"sweep stopped: the undo of {item.scenario.name} is incomplete (ktest recover {run_dir})"
 
     for r in range(repeat):
         for group in groups(items, opts.jobs):
@@ -460,7 +461,7 @@ def _together(ctx: Context, site_path: str, directory: str, runs: list[tuple[int
               say: Callable[[str], None], finish: Callable[[int, int, str], None]) -> str:
     """Run a group of parallel runs, each in its own `ktest _run-one` process, at most opts.jobs at the
     same time. The health recipes check and fix the system before and after the group, not during it.
-    Return why the sweep must stop, or ""."""
+    Return the reason why the sweep must stop, or ""."""
     say("health before the group:\n")
     if health(ctx, site_path, out) != 0:
         return "sweep stopped: the system is unhealthy before a group of parallel runs. Check it with `ktest health`."
@@ -468,7 +469,7 @@ def _together(ctx: Context, site_path: str, directory: str, runs: list[tuple[int
     running: list[_Child] = []
 
     def on_signal(signum: int, _frame: Any) -> None:
-        interrupted.set()  # start no more runs; each child stops its scenario and cleans up
+        interrupted.set()  # start no more runs. Each child stops its test and runs its undo.
         for c in running:
             c.proc.send_signal(signum)
 
@@ -503,7 +504,8 @@ def _together(ctx: Context, site_path: str, directory: str, runs: list[tuple[int
 
 def _start_child(site_path: str, directory: str, index: int, item: Item, yes: bool) -> _Child:
     """Start `ktest _run-one` for the item. Its output goes to <sweep>/<index>-<name>.out. The child
-    has its own session: a signal reaches it only through the sweep (one signal for each signal)."""
+    has its own session. Thus a signal gets to the child only through the sweep (one signal for each
+    signal)."""
     base = os.path.join(directory, f"{index + 1}-{item.scenario.name}")
     args = [
         sys.executable, "-m", "ktest.engine", "_run-one", item.path, "--site", site_path, "--params",
@@ -553,7 +555,7 @@ def append_ledger(path: str, e: dict[str, Any]) -> None:
 
 
 def table(rows: list[list[str]]) -> str:
-    """Rows as text columns, each as wide as its widest cell plus two spaces."""
+    """The rows as text columns. Each column has the width of its widest cell plus two spaces."""
     widths: dict[int, int] = {}
     for row in rows:
         for i, cell in enumerate(row[:-1]):
@@ -570,7 +572,7 @@ def health_broken(run_dir: str) -> bool:
 
 
 def compare(paths: list[str], out: TextIO) -> None:
-    """Per scenario, the statuses and each metric's median, min and max over its runs."""
+    """For each test, write the statuses and the median, min and max of each metric over its runs."""
     runs: dict[str, list[str]] = {}
     order: list[str] = []
 
@@ -591,7 +593,7 @@ def compare(paths: list[str], out: TextIO) -> None:
             with open(os.path.join(p, "run.json"), encoding="utf-8") as f:
                 info = json.load(f)
         except OSError:
-            raise KtestError(f"{p}: not a sweep or run dir") from None
+            raise KtestError(f"{p}: not a sweep directory or a run directory") from None
         except ValueError:
             info = {}
         add(str(((info or {}).get("meta") or {}).get("name") or ""), p)
@@ -627,7 +629,7 @@ def compare(paths: list[str], out: TextIO) -> None:
 
 
 def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
-    """Replay the pending undo entries of a run whose runner died or whose cleanup failed."""
+    """Run the pending undo entries of a run. Use it when the runner stopped or when an undo failed."""
     if not site_path:
         with open(os.path.join(run_dir, "run.json"), encoding="utf-8") as f:
             site_path = str(json.load(f).get("site") or "")
@@ -639,23 +641,24 @@ def recover(ctx: Context, run_dir: str, site_path: str, out: TextIO) -> int:
         try:
             update_verdicts(os.path.join(run_dir, "verdicts.json"), left)
         except (OSError, ValueError) as e:
-            r.log.line(f"updating verdicts: {e}")
+            r.log.line(f"cannot update the verdicts: {e}")
         if left > 0:
             r.log.line(f"{left} undo entries still left")
             return 3
-        r.log.line("cleanup complete")
+        r.log.line("undo complete")
         return 0
     finally:
         r.close()
 
 
 def update_verdicts(path: str, left: int) -> None:
-    """The new undo count and status. A run without verdicts lost its runner before it finished."""
+    """Write the new undo count and the new status. If a run has no verdicts, its runner stopped
+    before the end of the run."""
     try:
         with open(path, encoding="utf-8") as f:
             v = json.load(f)
     except FileNotFoundError:
-        errs = ["the runner died before the run finished; cleanup was done by ktest recover"]
+        errs = ["the runner stopped before the end of the run. ktest recover ran the undo."]
         write_json(
             path, {
                 "status": compute_status([], errs, left),
@@ -682,7 +685,7 @@ NODE_TOOLS = [
 
 
 def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
-    """API, every node over SSH, sudo, clocks, tools. 1 when any node is unusable."""
+    """Check the API, and each node over SSH: sudo, the clock and the tools. Return 1 if a node is not usable."""
     env = load_env(ctx, site_path, out)
     try:
         server = env.kube.server_version(ctx)
@@ -695,7 +698,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
         out.write(f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", '
                   f'inventory "{env.site.ansible.inventory}"\n')
     except AnsibleError as e:
-        out.write(f"ansible:  not available ({e}); ansible.play scenarios will refuse to start\n")
+        out.write(f"ansible:  not available ({e}). A call to ansible.play fails.\n")
     sdk = sdk_path()
     out.write(f"sdk:      {sdk} ({sys.executable})\n\n")
     reports: list[dict[str, Any]] = [{} for _ in env.nodes]

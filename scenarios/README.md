@@ -33,15 +33,15 @@ namespace. `cordon.py` runs alone, because the other tests see the cordoned node
 | `portmap_v086_delete.py`, `portmap_v087_delete.py` | many pods stop without a pile-up of portmap processes on the xtables lock |
 | `portmap_v086_reboot.py`, `portmap_v087_reboot.py` | after a reboot, many pods start again without this pile-up |
 
-v0.8.6 fails and v0.8.7 passes. The tests take no params: they select the first
-node of the `workers` group.
+v0.8.6 fails and v0.8.7 passes. The tests need no params. Each test selects the
+first node of the `workers` group.
 
 The tests install a portmap version on the node. They add Services until the
 cluster has 25,000, and they start up to 100 pods on the node. The reboot tests
 reboot the node. Thus these tests take several minutes each, and they change
 the cluster while they run. The undo removes all the changes.
 
-The reboot tests take two params. `reboot_command` is a command that reboots the
+The reboot tests take two optional params. `reboot_command` is a command that reboots the
 node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
 label that the CNI DaemonSet needs, for example `lab/flannel=yes`. Without it,
 the result of the v0.8.6 reboot test depends on chance. `lib/portmap/`

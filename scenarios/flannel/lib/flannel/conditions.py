@@ -25,8 +25,8 @@ class Lab:
     experiments: str = "/homelab/ansible-roles/experiments"
     kubectl: str = "/tmp/k123-kubectl"  # the kubectl that the localhost plays use
     api_host: str = "10.1.1.28"  # the API server address for Flannel and Multus, with api_endpoint_direct
-    refresh_credentials: str = "python3 /homelab/ansible-roles/operators/runner_credentials.py"  # the SSH
-    # certificate of the runner (24 h)
+    # The command that gets the SSH certificate of the runner (valid for 24 h).
+    refresh_credentials: str = "python3 /homelab/ansible-roles/operators/runner_credentials.py"
 
     @classmethod
     def from_test(cls, t: Test) -> "Lab":
@@ -169,8 +169,8 @@ class Conditions:
     """One disruption in the new boot."""
 
 
-SETTLE_MAX = 120  # the time to wait for a settled and programmed node; then the reboot occurs
-TRIAL_MAX = 780  # the time to watch the node after the reboot
+SETTLE_MAX = 120  # seconds to wait for a settled and programmed node. Then the reboot occurs.
+TRIAL_MAX = 780  # seconds to watch the node after the reboot
 
 # The decaying lock contention stops when the node has this number of ready sandboxes (80 work pods
 # and the system pods).
@@ -207,7 +207,7 @@ def apply(t: Test, lab: Lab, conditions: Conditions, script: str) -> None:
     """Set each experiment on the node on or off. Other node state stays as the last trial left it."""
     exp, work, node = lab.experiments, lab.lab_dir, lab.node
     kubectl = {"KUBECTL": lab.kubectl}
-    # The node can still reboot after the previous trial.
+    # The reboot of the previous trial can still be in progress.
     t.wait.until(node.reachable, timeout=600, interval=5, what=f"{node.name} answers over SSH")
     if lab.refresh_credentials:
         t.shell(lab.refresh_credentials, timeout=120)
@@ -244,7 +244,8 @@ def apply(t: Test, lab: Lab, conditions: Conditions, script: str) -> None:
            {"cpu_hog_loops": conditions.cpu_hog_loops})
     if conditions.hostport_daemonset:
         t.k8s.apply(hostport_daemonset(node.name), undo=False)
-        # Not necessary: with the contention of the previous trial, the rollout can take longer.
+        # The trial does not need this wait. It gives the rollout more time after the contention of the
+        # previous trial.
         t.wait.until(lambda: _daemonset_ready(t),
                      timeout=300,
                      interval=5,
@@ -292,7 +293,7 @@ def _daemonset_ready(t: Test) -> bool:
 
 TAG = "homelab-boot-chaos"
 RUNNER = f"""#!/bin/sh
-# Run the command in /var/lib/{TAG}.armed (line 1: uptime, rest: command) once, at that uptime.
+# Run the command in /var/lib/{TAG}.armed (line 1: uptime, rest: command) one time, at that uptime.
 f=/var/lib/{TAG}.armed
 [ -e "$f" ] || exit 0
 at=$(sed -n 1p "$f"); cmd=$(sed -n '2,$p' "$f")

@@ -21,7 +21,8 @@ def _pod_spec(node: str, ports: list[JSONValue], host_network: bool = False) -> 
             "kubernetes.io/hostname": node
         },
         "terminationGracePeriodSeconds": 1,
-        # Without this, the thousands of Services in this namespace add too many env vars (E2BIG).
+        # Without this setting, the thousands of Services in this namespace add too many environment
+        # variables (E2BIG).
         "enableServiceLinks": False,
         "containers": [container],
     }

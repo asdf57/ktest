@@ -1,5 +1,5 @@
-"""Summaries of the JSON lines ktest-agent samplers write. Raw series
-stay in the run dir; summaries go to the scenario."""
+"""Summaries of the JSON lines that the ktest-agent samplers write. The raw records
+stay in the run directory. The summaries go to the test."""
 
 import json
 import math
@@ -57,7 +57,7 @@ def _window(records: list[Record]) -> dict[str, Any] | None:
 
 
 def _lock(records: list[Record]) -> dict[str, Any]:
-    """A step function: each record's state holds until the next record."""
+    """A step function: the state of each record stays until the next record."""
     held = waiting = max_waiters = 0.0
     by_comm: dict[str, float] = {}
     waiters_by_comm: dict[str, float] = {}
@@ -138,7 +138,7 @@ def _stats(values: list[float]) -> dict[str, Any]:
 
 
 def _exec(records: list[Record]) -> dict[str, Any]:
-    """Traced processes by program and by CNI command."""
+    """The traced processes, by program and by CNI command."""
     by_program: dict[str, list[float]] = {}
     by_cni: dict[str, list[float]] = {}
     method = ""
@@ -187,7 +187,7 @@ def _exec(records: list[Record]) -> dict[str, Any]:
             k: _stats(v)
             for k, v in by_cni.items()
         },
-        "by_parent": by_parent,  # process count by "program<-parent", e.g. "iptables<-portmap"
+        "by_parent": by_parent,  # the process count by "program<-parent", for example "iptables<-portmap"
         "max_concurrent": max_concurrent,
         "max_concurrent_by_program": peak,
         "longest": longest,
@@ -208,7 +208,7 @@ def _pressure(records: list[Record]) -> dict[str, Any]:
 
 
 def _kube_proxy(records: list[Record]) -> dict[str, Any]:
-    """Syncs during the window, from counter deltas."""
+    """The syncs during the window, from the differences of the counters."""
     first: Record | None = None
     last: Record | None = None
     prev: Record | None = None
@@ -239,12 +239,13 @@ def _kube_proxy(records: list[Record]) -> dict[str, Any]:
     return out
 
 
-PEAK_EVERY = 5.0  # seconds: the procs summary has the highest counts of each such span
+PEAK_EVERY = 5.0  # seconds: the procs summary has the highest counts of each span of this length
 
 
 def _procs(records: list[Record]) -> dict[str, Any]:
-    """The highest process counts by program, overall and in each PEAK_EVERY seconds, so a pile-up and its
-    trend show without the raw series. "last" is the count in the last record (left at the end)."""
+    """The highest process counts by program, for all records and for each PEAK_EVERY seconds. Thus a
+    pile-up and its trend show without the raw records. "last" is the count in the last record: the
+    processes that stay at the end."""
     maxima: dict[str, dict[str, float]] = {"count": {}, "orphaned": {}, "oldest": {}, "by_parent": {}}
     peaks: dict[int, dict[str, float]] = {}
     first = _num(records[0], "t") if records else 0.0

@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// Programs traced by cni_exec besides everything run from the CNI bin dir.
+// The programs that cni_exec traces, in addition to each program that runs from
+// the CNI bin directory.
 var tracedPrefixes = []string{"iptables", "ip6tables", "nft", "ebtables", "arptables", "xtables"}
 
 type tracked struct {
@@ -17,12 +18,13 @@ type tracked struct {
 	record map[string]any
 }
 
-// sampleExec traces CNI plugin and iptables/nft processes. Each traced process
-// becomes one record when it exits: start, end, duration, argv, parent, and
-// CNI_COMMAND/CNI_CONTAINERID for CNI plugins. The first record names the
-// method: "proc_connector" (kernel exec/exit events, exact) or, where the
-// kernel refuses it, "poll" (/proc scans: processes shorter than the scan
-// interval can be missed and times are quantized to it).
+// sampleExec traces the CNI plugin and iptables/nft processes. Each traced
+// process becomes one record when it exits: start, end, duration, argv, parent,
+// and CNI_COMMAND/CNI_CONTAINERID for CNI plugins. The first record names the
+// method. "proc_connector" uses the exec and exit events of the kernel, and its
+// times are exact. If the kernel refuses the connector, the method is "poll"
+// (/proc scans). A poll can miss a process that is shorter than the scan
+// interval, and its times are multiples of the interval.
 func sampleExec(ctx context.Context, w *Writer) error {
 	pc, err := openProcConnector()
 	if err == nil {
@@ -34,7 +36,7 @@ func sampleExec(ctx context.Context, w *Writer) error {
 }
 
 func pollExec(ctx context.Context, w *Writer) error {
-	seen := map[int]float64{} // pid -> start time, to tell a reused pid from the same process
+	seen := map[int]float64{} // pid -> start time; it tells a reused pid from the same process
 	live := map[int]*tracked{}
 	finish := func(t *tracked, end float64, running bool) {
 		finishTracked(w, t, end, running)
@@ -54,7 +56,7 @@ func pollExec(ctx context.Context, w *Writer) error {
 			seen[pid] = st.start
 			argv := cmdline(pid, 600)
 			if len(argv) == 0 {
-				continue // kernel thread or already gone
+				continue // a kernel thread, or the process ended
 			}
 			if !traced(argv[0], st.comm, cniBinDir, tracedPrefixes) {
 				continue

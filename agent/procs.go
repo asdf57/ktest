@@ -10,14 +10,14 @@ import (
 	"time"
 )
 
-// procsEvery is the procs sampler's interval.
+// procsEvery is the interval of the procs sampler.
 const procsEvery = 100 * time.Millisecond
 
 // procCounts is one sample of the traced processes, by comm.
 type procCounts struct {
 	Count    map[string]int     `json:"count"`     // processes
-	Orphaned map[string]int     `json:"orphaned"`  // processes whose parent is 1 (their parent died)
-	Oldest   map[string]float64 `json:"oldest"`    // seconds since the oldest one started
+	Orphaned map[string]int     `json:"orphaned"`  // processes whose parent is 1 (the original parent ended)
+	Oldest   map[string]float64 `json:"oldest"`    // the age of the oldest process, in seconds
 	ByParent map[string]int     `json:"by_parent"` // processes by "comm<-parent comm"
 }
 
@@ -46,7 +46,7 @@ func countProcs(stats map[int]procStat, now float64, traced func(comm string) bo
 	return c
 }
 
-// cniPrograms returns the names in the CNI bin dir (a process's comm is at most 15 bytes).
+// cniPrograms returns the names in the CNI bin directory. The comm of a process is at most 15 bytes.
 func cniPrograms() map[string]bool {
 	names := map[string]bool{}
 	entries, _ := os.ReadDir(cniBinDir)
@@ -61,9 +61,9 @@ func cniPrograms() map[string]bool {
 }
 
 // sampleProcs counts the CNI plugin and iptables/nft processes (the programs
-// cni_exec traces) each 100 ms: how many run, how many lost their parent, the
-// age of the oldest, and their parents. A record is written whenever the
-// counts change, and at least once a second.
+// that cni_exec traces) each 100 ms. It records the number that run, the number
+// that lost their parent, the age of the oldest, and their parents. It writes a
+// record when the counts change, and at least once a second.
 func sampleProcs(ctx context.Context, w *Writer) error {
 	cni := cniPrograms()
 	refreshed := time.Now()

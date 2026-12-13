@@ -24,8 +24,8 @@ Value: TypeAlias = bool | int | float | str
 
 
 class Param:
-    """A typed scenario parameter. `type` is int, float, bool, str or "duration"
-    (like "10m", "1h30m" or a number of seconds)."""
+    """A typed param of a test. `type` is int, float, bool, str or "duration".
+    A duration is a text such as "10m" or "1h30m", or a number of seconds."""
 
     def __init__(self,
                  type: ParamType = "str",
@@ -61,7 +61,7 @@ def param(type: ParamType = "str",
 
 
 def _as_param(value: "Param | Value") -> Param:
-    """A plain default is shorthand for a param of its type: {"loops": 0}."""
+    """A plain default gives a param of the type of the default: {"loops": 0}."""
     if isinstance(value, Param):
         return value
     if isinstance(value, bool):
@@ -132,7 +132,7 @@ def scenario(
 ) -> F | Callable[[F], F]:
     """Mark the function that runs the test. It is called as fn(t, **params).
 
-    parallel=True: the test does not change state that another test can see, so a sweep can run it
+    parallel=True: the test does not change state that another test can see. Thus a sweep can run it
     at the same time as other parallel tests. The default is False: the test runs alone."""
 
     def wrap(f: F) -> F:

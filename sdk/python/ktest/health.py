@@ -1,7 +1,7 @@
-"""Health recipes: problems that make a system unusable for the next test, and
-how to fix them. Undo reverts what a run changed; recovery brings the system
-back to a usable state when something went wrong (a node did not come back, a
-platform claim is stuck, a label is missing).
+"""Health recipes find the problems that make the system unusable for the next
+test, and fix them. The undo removes the changes of a run. A health recipe
+repairs other problems: a node that did not come back, a platform claim that
+does not move, a missing label.
 
     from ktest.health import recipe
 
@@ -15,13 +15,14 @@ platform claim is stuck, a label is missing).
             return "label missing"
         return None
 
-A recipe's check is read-only and returns a problem description, or None when
-healthy. Its fix runs at most once per occurrence; the check then runs again
-and only a clean check counts as fixed. Recipes come from the files listed in
-the site's `health:` and from any module that registers them. The runner checks
-before every scenario (a problem that cannot be fixed means the scenario does
-not run) and after a failed one; `ktest health` checks and fixes on its own.
-Findings land in verdicts.json; a sweep stops while one is not fixed.
+The check of a recipe changes nothing. It returns a description of the problem,
+or None if the system is healthy. The fix runs one time for each problem. Then
+the check runs again. The problem is fixed only if the check returns None.
+Recipes come from the files under `health:` in the site file, and from each
+module that registers them. The runner runs the recipes before each test and
+after a failed test. If a problem stays before a test, the test does not run.
+`ktest health` runs the recipes without a test. verdicts.json contains the
+findings. A sweep stops while a problem is not fixed.
 """
 
 import traceback
@@ -50,7 +51,7 @@ class Finding:
     recipe: str
     problem: str
     fixed: bool = False
-    after: str = ""  # what the check still reported after the fix
+    after: str = ""  # the problem that the check reported after the fix
     error: str = ""
 
 
@@ -64,7 +65,7 @@ def register(r: Recipe) -> Recipe:
 
 
 def recipe(name: str, fix: Fix | None = None) -> Callable[[Check], Check]:
-    """Register the decorated check as a health recipe with an optional fix."""
+    """Register the decorated check as a health recipe, with an optional fix."""
 
     def wrap(check: Check) -> Check:
         register(Recipe(name, check, fix))
@@ -85,8 +86,8 @@ def _check(t: Test, r: Recipe) -> str | None:
 
 
 def ensure_healthy(t: Test, phase: str) -> list[Finding]:
-    """Run every recipe's check; fix what is broken; report to the engine.
-    Returns the findings (empty when healthy)."""
+    """Run the check of each recipe. Fix each problem. Report the findings to the engine.
+    Returns the findings. The list is empty if the system is healthy."""
     findings: list[Finding] = []
     for r in _recipes:
         problem = _check(t, r)
@@ -98,7 +99,8 @@ def ensure_healthy(t: Test, phase: str) -> list[Finding]:
             try:
                 r.fix(t, problem)
             except Exception as e:
-                # chain=False: after a failed test this runs while its exception is handled; leave that out.
+                # chain=False: after a failed test, this code runs while Python handles the exception of the
+                # test. Do not add that exception to the traceback.
                 f.error = f"{e}\n" + "".join(traceback.format_exception(e, chain=False))
             after = _check(t, r)
             f.after = after or ""

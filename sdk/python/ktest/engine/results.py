@@ -1,5 +1,5 @@
-"""Checks, metrics, health findings and the timeline of one run; verdicts.json, metrics.json
-and junit.xml at the end."""
+"""The checks, metrics, health findings and timeline of one run. At the end, this module writes
+verdicts.json, metrics.json and junit.xml."""
 
 import datetime
 import json
@@ -19,7 +19,7 @@ Record: TypeAlias = dict[str, Any]
 
 
 def timestamp(fraction: bool = True) -> str:
-    """Now as an RFC 3339 UTC time: 2026-12-07T10:00:00.123456Z (fraction=False: whole seconds)."""
+    """The current time as an RFC 3339 UTC time: 2026-12-07T10:00:00.123456Z (fraction=False: whole seconds)."""
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ" if fraction else "%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -34,7 +34,7 @@ def first_line(s: str) -> str:
 
 
 def compute_status(checks: list[Record], errors: list[str], undo_left: int) -> str:
-    """cleanup incomplete > error > failed > passed."""
+    """The status of a run. The order of priority is: cleanup-incomplete, error, failed, passed."""
     if undo_left > 0:
         return INCOMPLETE
     if errors:
@@ -57,7 +57,7 @@ class Results:
                               encoding="utf-8")  # noqa: SIM115 - closed in finish
 
     def event(self, source: str, name: str, node: str = "", attrs: dict[str, Any] | None = None) -> None:
-        """Append to the timeline."""
+        """Add an event to the timeline."""
         line: Record = {"ts": timestamp(), "source": source, "name": name}
         if node:
             line["node"] = node
@@ -86,7 +86,7 @@ class Results:
             })
 
     def counts(self) -> tuple[int, int]:
-        """Failed checks and errors so far."""
+        """The number of failed checks and the number of errors until now."""
         with self._lock:
             return sum(1 for c in self.checks if c["verdict"] == "fail"), len(self.errors)
 
@@ -125,7 +125,7 @@ class Results:
             self._timeline.close()
 
     def finish(self, scenario: str, started: str, undo_left: int) -> Record:
-        """Compute the status, write verdicts.json, metrics.json and junit.xml (started: an RFC 3339 time)."""
+        """Compute the status. Write verdicts.json, metrics.json and junit.xml (started: an RFC 3339 time)."""
         with self._lock:
             v: Record = {"status": compute_status(self.checks, self.errors, undo_left), "checks": list(self.checks)}
             if self.errors:
@@ -145,7 +145,7 @@ class Results:
 
 
 def print_verdicts(v: Record, out: Callable[[str], None], run_dir: str) -> None:
-    """A short human summary."""
+    """Write a short summary for a person."""
     lines = [""]
     for c in v.get("checks") or []:
         node = f" [{c['node']}]" if c.get("node") else ""
@@ -160,14 +160,14 @@ def print_verdicts(v: Record, out: Callable[[str], None], run_dir: str) -> None:
         lines.append(f"  CLEANUP INCOMPLETE: {v['undo_left']} undo entries left; run: ktest recover {run_dir}")
     if v.get("health_broken"):
         lines.append(
-            "  SYSTEM UNHEALTHY: a health problem was not fixed; check before running more tests (ktest health)")
+            "  SYSTEM UNHEALTHY: a health problem is not fixed. Check the system before more tests (ktest health)")
     lines.append("")
     lines.append(f"{v['status']}  ({run_dir})")
     out("\n".join(lines) + "\n")
 
 
 def _xml(s: str) -> str:
-    """s escaped for an XML attribute or element."""
+    """The string s, escaped for an XML attribute or an XML element."""
     return xml.sax.saxutils.escape(s, {'"': "&quot;", "\n": "&#10;", "\r": "&#13;", "\t": "&#9;"})
 
 

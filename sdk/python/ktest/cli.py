@@ -11,7 +11,7 @@
     def drain_and_reboot(api: Session, node: str, cold: bool) -> None:
         \"\"\"Drain the node, reboot it, and wait until it is Ready.\"\"\"
 
-The function must have the name of the file. @command adds --site and --yes, opens a ktest_api
+The function must have the name of the file. @command adds --site and --yes. It opens a ktest_api
 session and gives it to the function as the first argument. When the function returns or fails,
 the session closes and runs the undo entries.
 """

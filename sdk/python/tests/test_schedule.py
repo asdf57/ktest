@@ -17,7 +17,7 @@ from ktest._scenario import Scenario
 from ktest.engine.cli import main
 from ktest.engine.schedule import Item, groups
 
-# Each scenario writes <dir>/<name>, then waits up to {wait} s for the file of the other scenario.
+# Each test writes <dir>/<name>, then waits up to {wait} s for the file of the other test.
 # Thus both pass only if they run at the same time.
 MEET = '''import os, time
 from ktest import Test, scenario
@@ -104,7 +104,7 @@ class ParallelRunTest(unittest.TestCase):
 
     def test_serial_scenarios_run_one_after_the_other(self) -> None:
         code, output = self.sweep("", 2, "--jobs", "2")
-        self.assertEqual(code, 1, output)  # the first one waits for the second one in vain
+        self.assertEqual(code, 1, output)  # the first test waits for the second test, and the wait times out
         self.assertNotIn("together", output)
 
     def test_an_interrupt_stops_each_run_of_the_group_and_undoes(self) -> None:
@@ -123,7 +123,7 @@ class ParallelRunTest(unittest.TestCase):
         deadline = time.monotonic() + 60
         while not all(m.exists() for m in markers) and time.monotonic() < deadline:
             time.sleep(0.1)
-        time.sleep(0.5)  # both scenarios are now in "sleep 600"
+        time.sleep(0.5)  # both tests now run "sleep 600"
         proc.send_signal(signal.SIGINT)
         output, _ = proc.communicate(timeout=60)
         self.assertEqual(proc.returncode, 2, output)
@@ -131,7 +131,7 @@ class ParallelRunTest(unittest.TestCase):
         self.assertFalse([m for m in markers if m.exists()], output)
 
 
-# A scenario that makes a marker on node a (with an undo), then hangs.
+# A test that makes a marker on node a (with an undo), then waits for a long time.
 HANG = '''from ktest import Test, scenario
 
 @scenario(parallel=True)

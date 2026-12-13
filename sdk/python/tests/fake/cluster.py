@@ -1,7 +1,7 @@
-"""Fake nodes and a fake API server for running real scenarios in tests.
+"""Fake nodes and a fake API server to run real tests in the unit tests.
 
-The nodes are state dirs: fake/ssh (first on PATH) runs their commands on this machine. The API
-server answers the one call a run makes at the start (list the nodes) with an empty list."""
+The nodes are state directories. fake/ssh (first on PATH) runs their commands on this machine. The API
+server answers the one call that a run makes at the start (list the nodes) with an empty list."""
 
 import http.server
 import json
@@ -73,7 +73,7 @@ class Run:
         return Json(get_dict(loads((self.dir / "verdicts.json").read_text())))
 
     def checks(self) -> dict[str, str]:
-        """check name -> verdict"""
+        """The verdict of each check, by check name."""
         return {c.str("name"): c.str("verdict") for c in self.verdicts().objs("checks")}
 
     def timeline(self) -> list[str]:
@@ -133,7 +133,7 @@ class Cluster:
         return {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "KTEST_FAKE_NODES": str(self.root / "nodes")}
 
     def start(self, scenario: str, *flags: str) -> subprocess.Popen[str]:
-        """Start `ktest run` of a scenario given as source, with --yes."""
+        """Start `ktest run` with --yes for a test that is given as source."""
         path = self.root / "scenario.py"
         path.write_text(scenario, encoding="utf-8")
         args = [sys.executable, "-m", "ktest.engine", "run", str(path), "--site", str(self.root / "site.yaml"), "--yes"]
@@ -150,5 +150,5 @@ class Cluster:
         return Run(proc.returncode, output, (self.root / "runs" / "latest").resolve())
 
     def run(self, scenario: str, *flags: str) -> Run:
-        """`ktest run` of a scenario given as source, with --yes."""
+        """Run `ktest run` with --yes for a test that is given as source."""
         return self.finish(self.start(scenario, *flags))

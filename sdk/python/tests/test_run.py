@@ -1,4 +1,4 @@
-"""Real `ktest run`s against two fake nodes (fake/cluster.py): what only shows in a whole run."""
+"""Real `ktest run` commands against two fake nodes (fake/cluster.py): the behavior that shows only in a whole run."""
 
 import signal
 import tempfile
@@ -18,7 +18,7 @@ def body(*lines: str) -> str:
 
 TOUCH_MARKER = 't.node("a").run("touch $KTEST_FAKE_NODE/marker", undo="rm -f $KTEST_FAKE_NODE/marker")'
 
-# A reboot command on this machine, as a BMC does it: the node goes away and comes back with a new
+# A reboot command on this machine, as from a BMC: the node goes away, then comes back with a new
 # boot ID.
 REBOOT = "cd $KTEST_FAKE_NODES/$KTEST_NODE; touch down; (sleep 1; echo boot-cold > boot_id; rm down) >/dev/null 2>&1 &"
 
@@ -121,7 +121,7 @@ class RunTest(unittest.TestCase):
         deadline = time.monotonic() + 30
         while not self.marker.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
-        time.sleep(0.5)  # the scenario is now in "sleep 600"
+        time.sleep(0.5)  # the test now runs "sleep 600"
         started = time.monotonic()
         proc.send_signal(signal.SIGINT)
         run = self.cluster.finish(proc)

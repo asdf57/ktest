@@ -7,7 +7,8 @@ PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/l
 
 .PHONY: agent wheel test typecheck lint fmt clean kind kind-down kind-api
 
-# The node agent for both architectures (the engine also builds one on demand when Go is around).
+# The node agent for both architectures. If Go is installed, the engine also builds an agent when a
+# node needs it.
 agent:
 	for arch in amd64 arm64; do \
 		(cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false \
@@ -34,7 +35,7 @@ test: typecheck lint
 typecheck:
 	$(TY) check
 
-# pylint, and yapf in check mode: `make fmt` formats.
+# pylint, and yapf in check mode. `make fmt` formats the code.
 lint:
 	PYTHONPATH=$(PY_PATH) $(PYTHON) -m pylint $(PY_SRC)
 	$(PYTHON) -m yapf --diff --recursive $(PY_SRC)
@@ -45,7 +46,7 @@ fmt:
 clean:
 	rm -rf .cache
 
-# Throwaway local cluster with SSH-able nodes; writes .cache/kind/site.yaml.
+# A temporary local cluster with SSH access to the nodes. It writes .cache/kind/site.yaml.
 kind:
 	hack/kind.sh up
 

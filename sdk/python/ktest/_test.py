@@ -1,4 +1,4 @@
-"""The `t` object that a scenario receives. It gives the platform objects (t.node, t.k8s, t.wait)
+"""The `t` object that a test receives. It gives the platform objects (t.node, t.k8s, t.wait)
 and the test functions: checks, metrics, artifacts, steps, background tasks and observations."""
 
 import contextlib
@@ -28,8 +28,8 @@ T = TypeVar("T")
 
 STEP_DURATION_FROM = 10.0  # seconds: a step that takes this long logs its duration at the end
 
-# What check(evidence=) and artifact() take: JSON-shaped data, with dataclasses (a Pod, an Interface,
-# a BootTimeline...) anywhere in it.
+# The data that check(evidence=) and artifact() take: JSON data. Dataclasses (a Pod, an Interface,
+# a BootTimeline...) can be at any level in it.
 Evidence: TypeAlias = Union[None, bool, int, float, str, Sequence["Evidence"], Mapping[str, "Evidence"],
                             "DataclassInstance"]
 Severity: TypeAlias = Literal["fail", "warn"]
@@ -51,9 +51,9 @@ def _name(node: Node | str | None) -> str | None:
 
 
 class Background:
-    """A function running in a thread for the rest of the scenario (or until
-    stop()). It is called as fn(stopping), with a threading.Event set when it should stop.
-    An exception in it is recorded as a run error."""
+    """A function that runs in a thread until the test ends or until stop(). ktest calls it as
+    fn(stopping). `stopping` is a threading.Event that ktest sets when the function must stop.
+    The run records an exception in the function as an error."""
 
     def __init__(self, name: str, fn: Callable[[threading.Event], object]) -> None:
         self.name = name
@@ -76,13 +76,13 @@ class Background:
 
 
 class Test(Platform):
-    """The handle a scenario receives as `t`: the platform (ktest_api.Platform: nodes, k8s, wait,
+    """The object that a test receives as `t`: the platform (ktest_api.Platform: nodes, k8s, wait,
     ansible), and the functions of a test."""
 
     def __init__(self, info: Json) -> None:
         super().__init__()
         self.run_id: str = info.str("run_id")
-        self.run_label: str = info.str("run_label")  # value of the ktest.io/run label on objects this run created
+        self.run_label: str = info.str("run_label")  # the value of the ktest.io/run label on the objects of this run
         self.run_dir: str = info.str("run_dir")
         self.params: Json = info.obj("params")
         self._background: list[Background] = []
@@ -97,13 +97,15 @@ class Test(Platform):
               severity: Severity = "fail",
               node: Node | str | None = None,
               evidence: Evidence | Result = None) -> bool:
-        """Record a named assertion. severity="warn" never fails the run. `evidence` is anything JSON-like
-        that shows why; a command Result is recorded as its rc, stdout and stderr, and a WaitResult
-        gives its time and state. An Expectation (probe.expect_reachable()...) gives its name, ok,
-        node and evidence: t.check(probe.expect_reachable()). Returns ok, so it can be used in conditions.
+        """Record a named assertion. severity="warn" never fails the run. `evidence` is JSON data that
+        shows the cause. For a command Result, ktest records its rc, stdout and stderr. For a WaitResult,
+        ktest records its time and state. An Expectation (probe.expect_reachable()...) gives its name,
+        ok, node and evidence: t.check(probe.expect_reachable()). Returns ok, for use in a condition.
 
-        If the check fails, the log shows the expression of ok and the value of each name in it
-        (t.check("x", a == b) shows a and b), and the evidence."""
+        If the check fails, the log shows the expression of ok, the value of each name in it, and the
+        evidence. For example, t.check("x", a == b) shows a and b.
+
+        Raises TypeError if ok is None and name is not an Expectation."""
         if isinstance(name, Expectation):
             name, ok, node, evidence = name.name, name.ok, name.node, name.evidence
         if ok is None:
@@ -125,18 +127,19 @@ class Test(Platform):
         return bool(ok)
 
     def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:
-        """Record a number for comparing runs (metrics.json, timeline)."""
+        """Record a number to compare between runs (metrics.json, timeline)."""
         call(_run.run().metric, name=name, value=float(value), unit=unit or None, node=_name(node))
 
     def artifact(self, name: str, content: Evidence) -> str:
-        """Save text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run dir."""
+        """Write text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run directory.
+        Returns the path of the file."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
         return call(_run.run().write_artifact, name=name, content=text)
 
     def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
-        """At the end of the run, save the output of cmd on the node to collect/<node>/<name> in the
-        run dir. The collectors run before the undo."""
+        """At the end of the run, run cmd on the node and write its output to collect/<node>/<name> in
+        the run directory. The collectors run before the undo."""
         call(_run.run().register_collector,
              node=node.name if isinstance(node, Node) else node,
              name=name,
@@ -149,7 +152,7 @@ class Test(Platform):
                        action: Callable[[], object],
                        delay: Duration = 0) -> Background:
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
-        Call it before the reboot. The task stops without the action if the scenario ends first."""
+        Call it before the reboot. If the test ends first, the task stops and does not run the action."""
         old_boot = self.k8s.boot_id(node)
 
         def run(stopping: threading.Event) -> None:
@@ -159,8 +162,8 @@ class Test(Platform):
         return self.background(name, run)
 
     def progress(self, items: Iterable[T], what: str) -> Iterator[T]:
-        """Give the items of `items` one by one. Each PROGRESS_EVERY seconds, log how many items are
-        done: "in progress: add the Services (61s): 2 of 25". Use it for a long loop:
+        """Give the items of `items` one by one. Each PROGRESS_EVERY seconds, log the number of items
+        that are done: "in progress: add the Services (61s): 2 of 25". Use it for a long loop:
         for batch in t.progress(batches, what="add the Services")."""
         total = len(items) if isinstance(items, Sized) else None
         started = reported = time.monotonic()
@@ -172,8 +175,9 @@ class Test(Platform):
             yield item
 
     def background(self, name: str, fn: Callable[[threading.Event], object]) -> Background:
-        """Run fn(stopping) in a thread named `name`; `stopping` is set when the scenario ends (or on
-        .stop()). Pass arguments with a lambda: t.background("churn", lambda stopping: churn(t, ..., stopping))."""
+        """Run fn(stopping) in a thread with the name `name`. ktest sets `stopping` when the test ends
+        or when .stop() is called. Give arguments with a lambda:
+        t.background("churn", lambda stopping: churn(t, ..., stopping))."""
         bg = Background(name, fn)
         self._background.append(bg)
         return bg
@@ -189,9 +193,12 @@ class Test(Platform):
         *samplers: str,
         max_duration: Duration = "6h",
     ) -> Generator[Observation]:
-        """Run node samplers (xtables_lock, cni_exec, procs, pressure, kube_proxy) for
-        the block. A reboot of an observed node continues the observation in the
-        new boot from before containerd/kubelet start; each boot is a segment."""
+        """Run node samplers (xtables_lock, cni_exec, procs, pressure, kube_proxy) during
+        the block. If an observed node reboots, the observation continues in the new boot.
+        It starts before containerd and kubelet start. Each boot is a segment.
+
+        Raises KtestError if a sampler is unknown, if nodes or samplers are empty, or if the samplers
+        do not start on a node."""
         if self._observer is None:
             self._observer = Observer(self)
             self.hooks.append(self._observer)
@@ -205,7 +212,7 @@ class Test(Platform):
 
     @contextlib.contextmanager
     def step(self, name: str, node: "Node | str | None" = None) -> Generator[None]:
-        """Name a phase of the scenario in the log and timeline."""
+        """Name a phase of the test in the log and the timeline."""
         self._event("step.begin", node=node, step=name)  # the run log shows the step: [name]
         start = time.monotonic()
         try:

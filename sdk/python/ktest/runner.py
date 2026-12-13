@@ -1,4 +1,4 @@
-"""Load a scenario file and run its scenario. The engine calls these functions in its own process."""
+"""Load a test file and run its @scenario function. The engine calls these functions in its own process."""
 
 import importlib.util
 import inspect
@@ -15,14 +15,14 @@ from ._test import Test
 
 
 class LoadError(Exception):
-    """A scenario file or a health recipe file cannot be loaded."""
+    """ktest cannot load a test file or a health recipe file."""
 
 
 def load(path: str) -> _scenario.Scenario:
-    """Import the scenario file and return its scenario. The file must have exactly one @scenario."""
+    """Import the test file and return its Scenario. The file must have exactly one @scenario."""
     path = os.path.abspath(path)
     _add_path(os.path.dirname(path))
-    # Shared scenario code is in a lib/ directory next to the scenario or in a parent directory.
+    # Shared code is in a lib/ directory next to the test or in a parent directory.
     d = os.path.dirname(path)
     while d != os.path.dirname(d):
         lib = os.path.join(d, "lib")
@@ -42,7 +42,7 @@ def load(path: str) -> _scenario.Scenario:
 
 
 def run(scenario: _scenario.Scenario) -> None:
-    """Run the health recipes, then the scenario. Errors go to the run (run.error), not to the caller."""
+    """Run the health recipes, then the test. Errors go to the run (run.error), not to the caller."""
     info = Json(call(current().info))
     t = Test(info)
     try:
@@ -59,7 +59,7 @@ def run(scenario: _scenario.Scenario) -> None:
         scenario.fn(t, **info.obj("params"))
     except Cancelled:
         return
-    except BaseException:  # pylint: disable=broad-exception-caught  # the run records every error
+    except BaseException:  # pylint: disable=broad-exception-caught  # the run records each error
         _report(traceback.format_exc())
         _after_failure(t)
         return
@@ -71,15 +71,15 @@ def run(scenario: _scenario.Scenario) -> None:
 
 
 def _after_failure(t: Test) -> None:
-    """A failed test can leave the system unusable. Save the state (collectors), then run the
-    site's health recipes."""
+    """A failed test can leave the system unusable. Save the state (the collectors). Then run the
+    health recipes of the site file."""
     try:
         call(current().collect_run)
         health.ensure_healthy(t, "after")
     except Cancelled:
         pass
     except BaseException:  # pylint: disable=broad-exception-caught
-        _report(traceback.format_exc(), "recovery after the failure failed: ")
+        _report(traceback.format_exc(), "the recovery after the failure failed: ")
 
 
 def _report(text: str, prefix: str = "") -> None:
@@ -98,7 +98,7 @@ def _add_path(directory: str) -> None:
 def _import(path: str, name: str) -> object:
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise LoadError(f"{path}: cannot be imported")
+        raise LoadError(f"{path}: Python cannot import the file")
     module = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)

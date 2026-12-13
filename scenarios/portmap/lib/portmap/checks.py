@@ -83,7 +83,7 @@ def check_errors(t: Test, testbed: Testbed, since: datetime.datetime | None, bef
             node=node,
             evidence=errors)
     after = testbed.rules()
-    t.check("no CNI-DN or CNI-SN chain is left behind",
+    t.check("no CNI-DN or CNI-SN chain is left",
             after["CNI-DN chains"] <= before["CNI-DN chains"] and after["CNI-SN chains"] <= before["CNI-SN chains"],
             node=node,
             evidence={

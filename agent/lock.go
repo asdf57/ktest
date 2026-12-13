@@ -14,14 +14,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lockEntry is one line of /proc/locks for the watched file.
+// lockEntry is one line of /proc/locks for the lock file.
 type lockEntry struct {
 	PID     int  `json:"pid"`
 	Blocked bool `json:"-"`
 }
 
 // parseLocks returns the holders and the blocked waiters of the file with the
-// given device and inode. Blocked requests are the lines marked "->".
+// given device and inode. The lines with the mark "->" are blocked requests.
 func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters []lockEntry) {
 	want := fmt.Sprintf("%02x:%02x:%d", major, minor, ino)
 	for _, line := range strings.Split(data, "\n") {
@@ -33,7 +33,7 @@ func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters 
 		if blocked {
 			fields = fields[1:]
 		}
-		// fields: id: type advisory mode pid dev:ino start end
+		// The fields: id: type advisory mode pid dev:ino start end
 		if len(fields) < 6 || fields[5] != want {
 			continue
 		}
@@ -51,8 +51,9 @@ func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters 
 	return holders, waiters
 }
 
-// sampleLock records who holds the lock file and how many processes wait for
-// it. A record is written whenever that changes, and at least once a second.
+// sampleLock records the holder of the lock file and the number of processes
+// that wait for it. It writes a record when this changes, and at least once a
+// second.
 func sampleLock(ctx context.Context, w *Writer) error {
 	prev := ""
 	lastWrite := time.Time{}
@@ -61,7 +62,7 @@ func sampleLock(ctx context.Context, w *Writer) error {
 	every(ctx, lockEvery, func() {
 		var st syscall.Stat_t
 		if err := syscall.Stat(lockFile, &st); err != nil {
-			// The lock file appears with the first iptables call after boot.
+			// The lock file appears with the first iptables call after the boot.
 			if lastErr == nil || lastErr.Error() != err.Error() {
 				w.Write(map[string]any{"absent": true})
 			}

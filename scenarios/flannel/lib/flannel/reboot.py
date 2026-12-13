@@ -12,7 +12,7 @@ from .conditions import SETTLE_MAX, SUBNET_ENV, TRIAL_MAX, Lab, apply
 from .load import NS
 
 SAMPLERS = ("xtables_lock", "cni_exec", "pressure", "kube_proxy")
-STALL_AFTER = 20 * 60  # if Flannel is not ready this long after the boot starts, the trial ends early
+STALL_AFTER = 20 * 60  # seconds. If Flannel is not ready at this time after the boot starts, the trial ends.
 
 # The platform operator of the lab controls the power of the node. The script is in the directory of
 # the site file of the lab. It waits until no other operation uses the node. Then the operator
@@ -67,8 +67,8 @@ class Trial:
         self._metrics(recovered, obs)
 
     def settled(self) -> bool:
-        """The API reports the current boot of the node, the node is Ready, Flannel is up, and each pod
-        on the node runs and is ready."""
+        """Return True if the API reports the current boot of the node, the node is Ready, Flannel is
+        up, and each pod on the node runs and is ready."""
         try:
             boot_id = self.node.run("cat /proc/sys/kernel/random/boot_id", timeout=30).stdout.strip()
             if not self.lab.flannel_ready():
@@ -82,16 +82,16 @@ class Trial:
                 and all(p.running for p in pods))
 
     def programmed(self) -> bool:
-        """kube-proxy has a KUBE-SVC chain for each Service endpoint (plus or minus 20, because of the
-        churn)."""
+        """Return True if kube-proxy has a KUBE-SVC chain for each Service endpoint (plus or minus 20,
+        because of the churn)."""
         expected = sum(1 for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True)
                        if e.str("subsets", 0, "addresses", 0, "ip", default=""))
         chains = self.node.run("iptables-save -t nat | grep -c '^:KUBE-SVC-'", timeout=120, check=False).stdout.strip()
         return chains.isdigit() and abs(int(chains) - expected) <= 20
 
     def stalled(self) -> bool:
-        """Flannel is not ready STALL_AFTER seconds after the boot starts. A node that does not answer
-        also counts as stalled."""
+        """Return True if Flannel is not ready STALL_AFTER seconds after the boot starts. Also return
+        True if the node does not answer."""
         cmd = f'test -s {SUBNET_ENV} || [ "$(cut -d. -f1 /proc/uptime)" -lt {STALL_AFTER} ]'
         try:
             return not self.node.run(cmd, timeout=10, check=False).ok
@@ -99,8 +99,8 @@ class Trial:
             return True
 
     def _watch(self, returned: float) -> tuple[float | None, bool]:
-        """Watch until the node settles (return the seconds since the reboot returned), until
-        TRIAL_MAX seconds pass, or until Flannel stalls."""
+        """Watch the node until it settles, until TRIAL_MAX seconds pass, or until Flannel stalls.
+        Return the seconds from the end of the reboot until the node settles, and the stall flag."""
         end = self.t.wait.until(lambda: "settled" if self.settled() else "stalled" if self.stalled() else None,
                                 timeout=TRIAL_MAX,
                                 interval=5,
@@ -195,7 +195,7 @@ def churn(t: Test, every: float, stopping: threading.Event) -> None:
     while names and not stopping.is_set():
         try:
             t.k8s.rollout_restart("Deployment", names[turn % len(names)], NS)
-        except Exception as e:  # a restart that races the reboot is not a failure of the trial
+        except Exception as e:  # a restart can fail during the reboot. This is not a failure of the trial.
             t.log(f"churn: {e}")
         turn += 1
         stopping.wait(every)

@@ -14,7 +14,7 @@ KEYS = ("confirm_reboot", "results", "health")
 
 
 class _Loader(yaml.SafeLoader):
-    """safe_load, but a key given twice is an error and timestamps stay strings."""
+    """The loader of safe_load, with two changes: a key that is given twice is an error, and timestamps stay strings."""
 
 
 def _mapping(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
@@ -49,7 +49,7 @@ class Results:
 
 @dataclass
 class Settings:
-    confirm_reboot: bool = True  # ask on the terminal before a reboot unless --yes
+    confirm_reboot: bool = True  # ask on the terminal before a reboot, unless --yes
     results: Results = field(default_factory=Results)
     health: list[str] = field(default_factory=list)
 
@@ -83,13 +83,13 @@ class InitOptions:
 
 
 def render(opts: InitOptions) -> str:
-    """The site file `ktest init` writes."""
+    """The site file that `ktest init` writes."""
     nodes = inventory_nodes(opts.inventory, opts.group) if opts.inventory else []
     become = opts.become or "sudo"
     if become == "none":
         become = '""'
     out = [
-        "# ktest site file: how to reach this cluster's nodes. See DESIGN.md section 4.",
+        "# The ktest site file: how ktest connects to the nodes of this cluster. See DESIGN.md section 4.",
         f"kubeconfig: {opts.kubeconfig}", "", "ssh:"
     ]
     for key, value in (("user", opts.user), ("identity", opts.identity), ("certificate", opts.certificate),
@@ -99,7 +99,8 @@ def render(opts: InitOptions) -> str:
     out += [
         f"  become: {become}",
         "  # strict_host_keys: true   # check the host keys against known_hosts (default: no check)", "",
-        "# Nodes come from the kube API (name + InternalIP). Entries below override by name.", "discover: true"
+        "# ktest gets the nodes from the kube API (name and InternalIP).",
+        "# An entry below sets the fields of the node with the same name.", "discover: true"
     ]
     if nodes:
         out.append("nodes:")
@@ -115,7 +116,7 @@ def render(opts: InitOptions) -> str:
                 out.append("    options: " + json.dumps(n.options))
     else:
         out.append("nodes: []")
-    out += ["", "confirm_reboot: true        # ask on the terminal before a reboot unless --yes"]
+    out += ["", "confirm_reboot: true        # ask on the terminal before a reboot, unless --yes"]
     if opts.project_dir or opts.inventory:
         out += ["", "ansible:"]
         if opts.project_dir:

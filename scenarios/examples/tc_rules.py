@@ -1,8 +1,7 @@
 """Is the tc rule there, in the expected mode, and does it match traffic?
 
 Add a clsact qdisc and an ingress flower filter for ICMP to an interface of the first node of the
-workers group. The undo
-removes them. Then check:
+workers group. The undo removes them. Then check:
 - the kernel accepts the filter, and the qdisc and the filter are there;
 - the filter is in software, or with --set offloaded=true in hardware. On a NIC that offloads flower
   rules, this check finds a kernel or driver upgrade that stops the offload;

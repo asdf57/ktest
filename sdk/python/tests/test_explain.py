@@ -15,7 +15,7 @@ class Res:
 
 
 def check(_name: str, ok: object = None) -> tuple[str, dict[str, str]] | None:
-    """Like t.check: explains the call in the caller."""
+    """Explain the call in the caller, as t.check does."""
     del ok
     return explain(sys._getframe(1))  # pylint: disable=protected-access
 

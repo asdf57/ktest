@@ -14,8 +14,8 @@ import (
 	"time"
 )
 
-// samplePressure records PSI (cpu/memory/io "some avg10" and totals) and the
-// load average every second.
+// samplePressure records PSI (cpu/memory/io "some avg10" and the totals) and
+// the load average each second.
 func samplePressure(ctx context.Context, w *Writer) error {
 	if _, err := os.Stat("/proc/pressure/cpu"); err != nil {
 		return fmt.Errorf("no PSI on this kernel: %w", err)
@@ -58,8 +58,8 @@ func samplePressure(ctx context.Context, w *Writer) error {
 	return nil
 }
 
-// kube-proxy metrics worth following; values of the same name with different
-// labels are summed.
+// The kube-proxy metrics that the agent records. The agent adds the values of
+// one name with different labels.
 var kubeProxyMetrics = map[string]string{
 	"kubeproxy_sync_proxy_rules_duration_seconds_count":          "syncs",
 	"kubeproxy_sync_proxy_rules_duration_seconds_sum":            "sync_seconds",
@@ -74,7 +74,7 @@ var kubeProxyMetrics = map[string]string{
 	"kubeproxy_sync_proxy_rules_service_changes_pending":         "service_changes_pending",
 }
 
-// parseMetrics extracts the followed kube-proxy metrics from Prometheus text.
+// parseMetrics gets the recorded kube-proxy metrics from the Prometheus text.
 func parseMetrics(r io.Reader) map[string]float64 {
 	out := map[string]float64{}
 	scanner := bufio.NewScanner(r)
@@ -92,7 +92,7 @@ func parseMetrics(r io.Reader) map[string]float64 {
 		if !ok {
 			continue
 		}
-		// The value follows the name and optional {labels}; an optional timestamp may follow it.
+		// The value comes after the name and the optional {labels}. An optional timestamp can come after the value.
 		rest := line[len(name):]
 		if i := strings.LastIndexByte(rest, '}'); i >= 0 {
 			rest = rest[i+1:]
@@ -109,9 +109,9 @@ func parseMetrics(r io.Reader) map[string]float64 {
 	return out
 }
 
-// sampleKubeProxy scrapes kube-proxy's metrics every 5 s and records them
-// when they change (at least once a minute). Unreachable is recorded too:
-// kube-proxy not yet started after a boot is an observation.
+// sampleKubeProxy reads the kube-proxy metrics each 5 s. It records them when
+// they change, and at least once a minute. It also records when kube-proxy is
+// unreachable: a kube-proxy that has not started after a boot is an observation.
 func sampleKubeProxy(ctx context.Context, w *Writer) error {
 	client := &http.Client{Timeout: 3 * time.Second}
 	prev := ""

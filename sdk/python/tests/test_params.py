@@ -8,7 +8,7 @@ from ktest.engine.core import ParamError, resolve_params
 
 
 def meta(fn: Callable[..., None], params: dict[str, Param | Value]) -> Scenario:
-    """The scenario `fn` with `params`."""
+    """The Scenario of `fn`, with `params`."""
     return Scenario(fn, "s", params)
 
 

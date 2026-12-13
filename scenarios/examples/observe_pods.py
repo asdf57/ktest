@@ -1,8 +1,8 @@
 """Do the node samplers, the journal and the boot timeline work on a node?
 
-Start and stop pods on the first node of the workers group while the agent samplers run (xtables lock, CNI and iptables
-processes, pressure, kube-proxy). Then read the boot timeline and the containerd journal. The test
-does not disrupt the node, so it is a good first test for a new site.
+Start and stop pods on the first node of the workers group while the agent samplers run (xtables
+lock, CNI and iptables processes, pressure, kube-proxy). Then read the boot timeline and the
+containerd journal. The test does not disrupt the node. Thus it is a good first test for a new site.
 """
 
 import dataclasses

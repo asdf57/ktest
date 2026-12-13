@@ -24,7 +24,7 @@ func TestParseLocks(t *testing.T) {
 }
 
 func TestParseStat(t *testing.T) {
-	// comm may contain spaces and parentheses; fields are counted from the last ')'.
+	// comm can contain spaces and parentheses. readStat counts the fields from the last ')'.
 	line := "4242 (iptables (x) y) S 17 4242 4242 0 -1 4194560 100 0 0 0 0 0 0 0 20 0 1 0 12345 1000 10 18446744073709551615"
 	st, ok := parseStat([]byte(line))
 	if !ok || st.comm != "iptables (x) y" || st.ppid != 17 || st.start != 123.45 {

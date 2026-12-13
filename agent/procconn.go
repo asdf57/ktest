@@ -13,9 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Kernel proc connector (linux/cn_proc.h): exec and exit events for every
-// process, with kernel timestamps. Needs root in the initial user and PID
-// namespaces; elsewhere subscribing fails and cni_exec polls /proc instead.
+// The kernel proc connector (linux/cn_proc.h) gives the exec and exit events of
+// each process, with kernel timestamps. It needs root in the initial user and PID
+// namespaces. In other namespaces, the subscription fails, and cni_exec polls
+// /proc.
 const (
 	cnIdxProc         = 1
 	cnValProc         = 1
@@ -35,7 +36,7 @@ func openProcConnector() (*procConnector, error) {
 	if err != nil {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
-	// A burst of CNI calls produces many events; a full buffer loses them (counted as lost).
+	// A burst of CNI calls makes many events. A full buffer loses events, and the agent counts them as lost.
 	unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, 16<<20)
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: cnIdxProc}); err != nil {
 		unix.Close(fd)
@@ -63,7 +64,7 @@ type procEvent struct {
 	ts   uint64
 }
 
-// read blocks for the next batch of events. It returns lost=true after a receive overflow.
+// read waits for the next batch of events. It returns lost=true after a receive overflow.
 func (p *procConnector) read(buf []byte) ([]procEvent, bool, error) {
 	n, _, err := unix.Recvfrom(p.fd, buf, 0)
 	if errors.Is(err, unix.ENOBUFS) {
@@ -102,7 +103,7 @@ func (p *procConnector) close() {
 	unix.Close(p.fd)
 }
 
-// monotonicToBoot is the offset that turns CLOCK_MONOTONIC into seconds since boot.
+// monotonicToBoot is the offset that changes CLOCK_MONOTONIC into seconds since the boot.
 func monotonicToBoot() float64 {
 	var mono, boot unix.Timespec
 	unix.ClockGettime(unix.CLOCK_MONOTONIC, &mono)
@@ -163,7 +164,8 @@ func traceWithConnector(ctx context.Context, pc *procConnector, w *Writer) error
 	return nil
 }
 
-// identify reads a just-exec'd process; nil when it is not traced (or already gone).
+// identify reads a process that started now. It returns nil if the agent does not
+// trace the process, or if the process ended.
 func identify(pid int, cniDir string, prefixes []string) map[string]any {
 	argv := cmdline(pid, 600)
 	st, ok := readStat(pid)

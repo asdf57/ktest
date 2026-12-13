@@ -4,12 +4,12 @@ import os
 
 
 def sdk_path() -> str:
-    """The directory the ktest package is in (sdk/python in a checkout): scenarios import it from there."""
+    """The directory that contains the ktest package (sdk/python in a checkout). Tests import ktest from there."""
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def ktest_home() -> str:
-    """The ktest checkout this engine is in (empty if it was installed some other way)."""
+    """The ktest checkout that contains this engine. Empty if ktest is not a checkout."""
     here = os.path.dirname(os.path.dirname(sdk_path()))
     return here if os.path.exists(os.path.join(here, "pyproject.toml")) else ""
 

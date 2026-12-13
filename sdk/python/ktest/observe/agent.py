@@ -1,5 +1,5 @@
 """ktest-agent: the Go program that runs the samplers on a node. This module gives the binary for
-an architecture, and copies it to a node."""
+an architecture and copies it to a node."""
 
 import hashlib
 import os
@@ -16,9 +16,11 @@ ARCHS = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
 def install(node: Node, directory: str, undo: bool, log: Callable[[str], None]) -> str:
-    """Copy ktest-agent to directory/ktest-agent on the node, if it is not there. Return its path.
-    directory is on a private tmpfs, /run/ktest (/run is often mounted noexec). With undo, the
-    undo stops the agents of the directory and removes it."""
+    """Copy ktest-agent to directory/ktest-agent on the node, if it is not there. Returns its path.
+    The directory is on a private tmpfs, /run/ktest, because /run is often mounted noexec. With undo,
+    the undo stops the agents of the directory and removes the directory.
+
+    Raises KtestError if the architecture is not supported, or if the copy fails."""
     path = directory + "/ktest-agent"
     res = node.run(f"uname -m; sha256sum {path} 2>/dev/null | cut -d' ' -f1", timeout=30, check=False)
     lines = res.stdout.strip().split("\n")
@@ -48,15 +50,17 @@ mv "$d/ktest-agent.tmp" "$d/ktest-agent"
 """
     res = node.run(upload, timeout=300, stdin=binary, check=False, undo=cleanup if undo else None)
     if not res.ok:
-        raise KtestError(f"copying ktest-agent to {node.name}: rc={res.rc} {res.stderr.strip()}")
+        raise KtestError(f"cannot copy ktest-agent to {node.name}: rc={res.rc} {res.stderr.strip()}")
     log(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {node.name}")
     return path
 
 
 def agent_binary(arch: str) -> bytes:
-    """ktest-agent for a node architecture. In a checkout, it is in .cache: with Go installed, ktest
-    builds it there if it is missing or older than its sources. In an installed package, it is in
-    the bundle."""
+    """The ktest-agent binary for a node architecture. In a checkout, the binary is in .cache. If Go is
+    installed, ktest builds it there when it is missing or older than its sources. In an installed
+    package, the binary is in the bundle.
+
+    Raises KtestError if the binary is not available and ktest cannot build it."""
     name = "ktest-agent-linux-" + arch
     home = ktest_home()
     if not home:
@@ -71,10 +75,10 @@ def agent_binary(arch: str) -> bytes:
             with open(out, "rb") as f:
                 return f.read()
         except OSError:
-            raise KtestError(f"no {name} in {home}/.cache and no Go toolchain to build it") from None
+            raise KtestError(f"no {name} in {home}/.cache, and no Go toolchain to build it") from None
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # nodes may build at once
+    tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # more than one node can start a build at the same time
     proc = subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w", "-o", tmp, "."],
                           cwd=os.path.join(home, "agent"),
                           env=env,
@@ -82,14 +86,14 @@ def agent_binary(arch: str) -> bytes:
                           check=False)
     if proc.returncode != 0:
         raise KtestError(
-            f"building {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
-    os.replace(tmp, out)  # never a half-written binary in .cache
+            f"cannot build {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}")
+    os.replace(tmp, out)  # .cache never contains a partly written binary
     with open(out, "rb") as f:
         return f.read()
 
 
 def _agent_stale(home: str, binary: str) -> bool:
-    """The binary is missing or a Go source of the agent is newer."""
+    """True if the binary is missing, or if a Go source of the agent is newer."""
     try:
         built = os.path.getmtime(binary)
     except OSError:

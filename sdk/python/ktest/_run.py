@@ -1,5 +1,5 @@
-"""The link from Test to the run. A ktest run attaches itself and its engine: the platform objects
-of Test (ktest_api) call the engine, and the test calls (check, metric, artifact) call the run."""
+"""The link from Test to the run. A ktest run attaches itself and its engine. The platform objects
+of Test (ktest_api) call the engine. The test calls (check, metric, artifact) call the run."""
 
 from typing import TYPE_CHECKING
 
@@ -14,8 +14,8 @@ class _Current:  # pylint: disable=too-few-public-methods
 
 
 def attach(r: "Run | None") -> None:
-    """Make `r` the run of the calls in this process, and its engine the engine of ktest_api
-    (None: no run)."""
+    """Make `r` the run of the calls in this process. Make its engine the engine of ktest_api.
+    None removes the run."""
     _Current.run = r
     _current.attach(r.engine if r is not None else None)
 
@@ -23,5 +23,5 @@ def attach(r: "Run | None") -> None:
 def run() -> "Run":
     """The run of this process."""
     if _Current.run is None:
-        raise RuntimeError("no run: run scenarios with `ktest run`")
+        raise RuntimeError("no run: run the test with `ktest run`")
     return _Current.run

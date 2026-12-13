@@ -1,1 +1,1 @@
-"""The ktest engine: it runs the scenarios, does their SDK calls, and undoes their changes."""
+"""The ktest engine. It runs the tests, does their SDK calls, and undoes their changes."""

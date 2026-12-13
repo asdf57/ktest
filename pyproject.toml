@@ -1,5 +1,5 @@
-# ktest: the engine, the SDK and the scenarios.
-# Type checking: `make typecheck` (ty, through uv); warnings fail it too.
+# ktest: the engine, the SDK and the tests.
+# Type checking: `make typecheck` (ty, through uv). A warning also makes it fail.
 [project]
 name = "ktest"
 version = "0.1.0"
@@ -16,14 +16,15 @@ dependencies = [
 [project.scripts]
 ktest = "ktest.engine.cli:main"   # uv run ktest ...
 
-# Installed editable into .venv by `uv sync`, so every editor and type checker using .venv sees
-# the typed package (py.typed), not just ty with the extra-paths below.
+# `uv sync` installs the package editable into .venv. Thus each editor and type checker that uses
+# .venv sees the typed package (py.typed), not only ty with the extra-paths below.
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
-# An installed package has no checkout, so the wheel contains cmd/ and scenarios/ (ktest/_bundle).
-# `make wheel` also adds the agents; a wheel without them builds the agent on demand (needs Go).
+# An installed package has no checkout. Thus the wheel contains cmd/ and scenarios/ (ktest/_bundle).
+# `make wheel` also adds the agents. A wheel without them builds the agent when a node needs it (Go
+# is necessary).
 # ktest-api comes from git (the branch main), not from PyPI.
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -52,7 +53,7 @@ based_on_style = "pep8"
 column_limit = 120
 
 [tool.pylint.main]
-# Read directories as file trees, not packages: a directory named cmd would be the stdlib module cmd.
+# Read directories as file trees, not as packages. A package named cmd hides the stdlib module cmd.
 recursive = true
 py-version = "3.12"
 
@@ -69,22 +70,23 @@ good-names = ["JSON", "do_GET"]
 ignored-argument-names = "_.*|signum|frame"
 
 [tool.pylint.design]
-# Json.str() and similar read like the type they return; type= and vars= are the API's words.
+# Json.str() and the similar methods have the name of the type that they return. type= and vars=
+# are the words of the API.
 allowed-redefined-builtins = ["type", "vars", "str", "int", "float", "bool", "list"]
 
 [tool.pylint."messages control"]
 disable = [
-    # A docstring only where it says more than the name.
+    # Write a docstring only where it tells more than the name.
     "missing-module-docstring", "missing-class-docstring", "missing-function-docstring",
-    # Size limits: the API takes keyword arguments by design.
+    # Size limits: the API takes keyword arguments on purpose.
     "too-many-arguments", "too-many-positional-arguments", "too-many-locals", "too-many-instance-attributes",
     "too-few-public-methods", "too-many-branches", "too-many-statements", "too-many-public-methods",
     "too-many-ancestors", "too-many-lines", "too-many-return-statements",
-    # The engine catches every error at its edges, so that undo always runs.
+    # The engine catches each error at its edges. Thus the undo always runs.
     "broad-exception-caught",
-    # Long-lived files and processes (logs, the scenario process) are closed explicitly.
+    # The code closes long-lived files and processes (logs, the test process) explicitly.
     "consider-using-with",
-    # Demos and scenarios repeat a few setup lines on purpose: each one reads alone.
+    # The demos and the tests repeat some setup lines on purpose. Thus each file reads alone.
     "duplicate-code",
 ]
 
@@ -106,7 +108,7 @@ error-on-warning = true
 
 [tool.ty.rules]
 all = "error"
-# `if x:` on `str | None` deliberately treats None and "" alike; spelling that out is noise.
+# `if x:` on `str | None` treats None and "" the same on purpose. A longer form adds nothing.
 truthiness-test-of-none-union = "ignore"
 
 # make test measures the coverage of the package, also in the subprocesses of the tests.
@@ -116,4 +118,4 @@ patch = ["subprocess"]
 
 [tool.coverage.report]
 skip_empty = true
-fail_under = 60  # the coverage now; raise it when tests are added
+fail_under = 60  # the coverage now; raise it when you add tests

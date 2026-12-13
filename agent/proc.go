@@ -9,15 +9,15 @@ import (
 	"strings"
 )
 
-// procStat is what ktest needs from /proc/<pid>/stat.
+// procStat has the fields that the agent needs from /proc/<pid>/stat.
 type procStat struct {
 	comm  string
 	ppid  int
-	start float64 // seconds since boot
+	start float64 // seconds since the boot
 }
 
-// readStat parses /proc/<pid>/stat. The comm field is in parentheses and may
-// itself contain spaces or parentheses, so fields are counted from the last ')'.
+// readStat parses /proc/<pid>/stat. The comm field is in parentheses and can
+// contain spaces or parentheses. Thus readStat counts the fields from the last ')'.
 func readStat(pid int) (procStat, bool) {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
@@ -33,7 +33,7 @@ func parseStat(data []byte) (procStat, bool) {
 		return procStat{}, false
 	}
 	rest := strings.Fields(string(data[closing+1:]))
-	// rest[0] is field 3 (state); ppid is field 4, starttime field 22.
+	// rest[0] is field 3 (state). ppid is field 4. starttime is field 22.
 	if len(rest) < 20 {
 		return procStat{}, false
 	}
@@ -42,7 +42,7 @@ func parseStat(data []byte) (procStat, bool) {
 	return procStat{comm: string(data[open+1 : closing]), ppid: ppid, start: ticks / clockTicks}, true
 }
 
-// cmdline returns argv joined by spaces, truncated to max bytes.
+// cmdline returns argv joined by spaces. It cuts the result to max bytes.
 func cmdline(pid int, max int) []string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	if err != nil || len(data) == 0 {
@@ -83,7 +83,7 @@ func comm(pid int) string {
 	return strings.TrimSpace(string(data))
 }
 
-// pids lists the numeric entries of /proc.
+// pids returns the numeric entries of /proc.
 func pids() []int {
 	f, err := os.Open("/proc")
 	if err != nil {

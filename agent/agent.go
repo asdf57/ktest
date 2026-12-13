@@ -17,11 +17,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// clockTicks is USER_HZ, the unit of /proc/<pid>/stat start times. It is 100 on
-// every Linux architecture ktest supports.
+// clockTicks is USER_HZ, the unit of the start times in /proc/<pid>/stat. It is
+// 100 on each Linux architecture that ktest supports.
 const clockTicks = 100
 
-// Uptime returns seconds since boot (CLOCK_BOOTTIME, the clock /proc uses).
+// Uptime returns the seconds since the boot (CLOCK_BOOTTIME, the clock that /proc uses).
 func Uptime() float64 {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
@@ -35,11 +35,11 @@ const (
 	lockFile   = "/run/xtables.lock"              // xtables_lock: the lock file
 	lockEvery  = 100 * time.Millisecond           // xtables_lock: the sample interval
 	execEvery  = 50 * time.Millisecond            // cni_exec: the /proc scan interval
-	cniBinDir  = "/opt/cni/bin/"                  // cni_exec: ktest traces each program that runs from here
+	cniBinDir  = "/opt/cni/bin/"                  // cni_exec: the agent traces each program that runs from this directory
 	metricsURL = "http://127.0.0.1:10249/metrics" // kube_proxy: the metrics endpoint
 )
 
-// sampler writes records until ctx is done.
+// sampler writes the records until ctx is done.
 type sampler func(ctx context.Context, w *Writer) error
 
 var samplers = map[string]sampler{
@@ -50,8 +50,8 @@ var samplers = map[string]sampler{
 	"procs":        sampleProcs,
 }
 
-// Writer appends JSON lines to one file; every record gets "t" (seconds since
-// boot) and "ts" (unix seconds).
+// Writer appends JSON lines to one file. Each record gets "t" (the seconds since
+// the boot) and "ts" (unix seconds).
 type Writer struct {
 	mu sync.Mutex
 	f  *os.File
@@ -65,7 +65,7 @@ func newWriter(path string) (*Writer, error) {
 	return &Writer{f: f}, nil
 }
 
-// Write stamps and appends one record.
+// Write adds the time fields to one record and appends it.
 func (w *Writer) Write(rec map[string]any) {
 	if _, ok := rec["t"]; !ok {
 		rec["t"] = round3(Uptime())
@@ -86,8 +86,9 @@ func (w *Writer) close() error {
 	return w.f.Close()
 }
 
-// Sample runs the named samplers, each writing <out>/<name>.jsonl, until ctx
-// is done. A sampler that fails writes <out>/<name>.error; the others go on.
+// Sample runs the named samplers until ctx is done. Each sampler writes
+// <out>/<name>.jsonl. A sampler that fails writes <out>/<name>.error. The other
+// samplers continue.
 func Sample(ctx context.Context, out string, names []string) error {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return err

@@ -1,5 +1,5 @@
-"""A fake run for Test: the calls of Test and of its platform objects go to plain Python functions
-instead of a run and an engine."""
+"""A fake run for Test. The calls of Test and of its platform objects go to plain Python functions,
+not to a run and an engine."""
 
 import unittest
 from collections.abc import Callable
@@ -15,7 +15,7 @@ Handler: TypeAlias = Callable[..., Any]
 
 
 class FakeEngine:
-    """Answers each engine method by name: the answer that the test set, or {}. Records the calls."""
+    """Gives the answer of each engine method by name: the answer that the test set, or {}. Records the calls."""
 
     def __init__(self) -> None:
         self.ctx = background()
@@ -36,8 +36,8 @@ class FakeEngine:
 
 
 class SDKTestCase(unittest.TestCase):
-    """self.answer(method, value or fn(**params)) sets what an engine method returns; self.calls
-    records every call. self.t is a Test talking to that fake engine."""
+    """self.answer(method, value or fn(**params)) sets the return value of an engine method. self.calls
+    records each call. self.t is a Test that uses that fake engine."""
 
     @override
     def setUp(self) -> None:

@@ -24,7 +24,7 @@ _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 def explain(frame: types.FrameType) -> tuple[str, dict[str, str]] | None:
     """The `ok` expression of the call that frame runs now, and the values of its names (as repr).
-    None if the source or the call is not available."""
+    Returns None if the source or the call is not available."""
     call = _call(frame)
     if call is None:
         return None
@@ -71,8 +71,8 @@ def _tree(filename: str, module: str) -> ast.Module | None:
 
 
 def _names(expr: ast.expr) -> list[ast.expr]:
-    """The largest parts of expr that can be read with no call: names, attributes and subscripts
-    with a constant. In a call, only the arguments."""
+    """The largest parts of expr that ktest can read without a call: names, attributes and subscripts
+    with a constant. For a call, only the arguments."""
     if isinstance(expr, ast.Name):
         return [expr]
     if isinstance(expr, ast.Attribute | ast.Subscript) and _readable(expr):
@@ -99,12 +99,12 @@ def _readable(expr: ast.expr) -> bool:
 
 
 def _value(node: ast.expr, frame: types.FrameType) -> str | None:
-    """repr of the value, cut to MAX_VALUE characters. None for a module, a function or a class, and
-    for a name that has no value."""
+    """The repr of the value, cut to MAX_VALUE characters. Returns None for a module, a function or a
+    class, and for a name that has no value."""
     try:
         value = eval(  # pylint: disable=eval-used  # only names, attributes and subscripts: no calls
             compile(ast.Expression(node), "<check>", "eval"), frame.f_globals, frame.f_locals)
-    except Exception:  # an attribute that raises: show the other values
+    except Exception:  # an attribute that raises an exception: show the other values
         return None
     if isinstance(value, types.ModuleType | types.FunctionType | types.BuiltinFunctionType | type):
         return None

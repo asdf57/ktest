@@ -7,7 +7,7 @@ for each change that a test makes. When the test ends, ktest undoes the changes.
 ktest needs three things: a kubeconfig, SSH access to the nodes, and
 [uv](https://docs.astral.sh/uv/).
 
-ktest is built on [ktest-api](https://github.com/asdf57/ktest-api), the library
+ktest uses [ktest-api](https://github.com/asdf57/ktest-api), the library
 for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots, the undo
 journal). A test imports `Test`, `scenario` and `param` from `ktest`, and the
 platform types (`Json`, `Node`, `reboot`...) from `ktest_api`.
@@ -35,7 +35,7 @@ If Go is not installed, run `make agent` on a different machine and copy
 ### Container installation
 
 To install ktest in a container without uv, use this command. uv downloads its own Python 3.12+ for
-ktest, so an older system Python is satisfactory.
+ktest. Thus an older system Python is sufficient.
 
 ```sh
 pip install --break-system-packages uv
@@ -139,9 +139,9 @@ uv run ktest ls                                                 # all tests in s
 
 `ktest run` also takes more than one file, and directories. A directory gives
 each test in it and in its subdirectories: each `.py` file with a `@scenario`
-function. ktest finds them without importing the files, so `lib/` code is not a
-test. The order is the order of the paths; in a directory, its files come first,
-then each subdirectory, sorted by name.
+function. ktest finds them without importing the files. Thus `lib/` code is not a
+test. The order is the order of the paths. In a directory, the files come first,
+then the subdirectories. ktest sorts them by name.
 
 ```sh
 uv run ktest run scenarios/cluster                       # each test in scenarios/cluster
@@ -247,25 +247,25 @@ port = target.hostvars["api_port"]
 exception, `t.nodes.run` raises the first error. The error lists all failed nodes.
 
 `groups` and `hostvars` come from the Ansible inventory in the site file
-(`ansible.inventory`). ktest matches inventory hosts to nodes by name.
+(`ansible.inventory`). ktest matches the inventory hosts to the nodes by name.
 `t.nodes.group(name)` sorts the nodes by name. If the group has no node, the
 test fails.
 
 ### The cluster
 
 ```python
-t.k8s.namespace("ktest-demo")                                 # cleanup deletes it and all objects in it
+t.k8s.namespace("ktest-demo")                                 # the undo deletes it and all objects in it
 t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "ktest-demo"}})
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="ktest-demo")  # None if it does not exist
 pods = t.k8s.pods(node=node)
 running = t.k8s.running_pods("default", selector="app=web")   # the same filters as pods()
-t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; cleanup sets the old values
+t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; the undo sets the old values
 t.k8s.annotate("v1", "Node", node.name, {"demo/note": "x"})
 t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}},
             undo={"spec": {"unschedulable": False}})          # any other change: give the undo patch
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")
 t.k8s.rollout_restart("Deployment", "web", "default")
-t.k8s.scale("Deployment", "web", "default", 0, undo=3)       # undo: the replicas to set at the end
+t.k8s.scale("Deployment", "web", "default", 0, undo=3)       # undo: the number of replicas that the undo sets
 ```
 
 ktest deletes applied objects when the test ends. Use `undo=False` to keep them.
@@ -288,8 +288,8 @@ the last state of the wait.
 
 `t.wait.until` returns the first true value that the function returns.
 
-A wait that takes longer than 60 s logs a "still waiting" line each 60 s (not a
-wait in a background task). Give `t.wait.until` a `status` function to add the
+A wait that takes longer than 60 s logs a "still waiting" line each 60 s. A wait
+in a background task does not log this line. Give `t.wait.until` a `status` function to add the
 current state to the line. ktest calls it only when it writes the line:
 
 ```python
@@ -508,7 +508,7 @@ t.check(node.tc("eth0").expect_filter("ingress", "flower", offloaded=True))
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. `t.check(expectation)` records it.
 
-See `scenarios/examples/` for more.
+`scenarios/examples/` has more examples.
 
 ### Shared code
 
@@ -589,8 +589,8 @@ runs/<UTC time>-<test>-<id>/     (runs/latest is the newest run)
   run.json  params.json  site.yaml
 ```
 
-Exit codes: **0** passed, **1** a check failed, **2** error, **3** cleanup
-incomplete. For 3, run `uv run ktest recover runs/<id>`. If ktest stopped
+Exit codes: **0** passed, **1** a check failed, **2** error, **3** the undo is
+incomplete (status `cleanup-incomplete`). For 3, run `uv run ktest recover runs/<id>`. If ktest stopped
 before the end of a run, this command also completes the undo.
 
 To run tests many times and compare the metrics:
@@ -603,7 +603,7 @@ uv run ktest compare runs/sweep-<id>                        # median, min and ma
 
 ## Health recipes
 
-Undo reverts the changes of a test. Health recipes repair other problems, for
+The undo removes the changes of a test. Health recipes repair other problems, for
 example a cordoned node or a missing label. A recipe has a check and an
 optional fix. List recipe files under `health:` in the site file.
 

@@ -1,7 +1,7 @@
 # Shields: a small product on the cluster, for the extension ktest_api.ext.shields.
 # make kind (hack/kind.sh) installs it on the kind cluster.
-# A Shield is a namespaced custom resource. spec.protect is the wish; the controller sets
-# status.protected to the same value. The controller pods have the label app=shield.
+# A Shield is a namespaced custom resource. spec.protect is the requested value. The controller
+# sets status.protected to the same value. The controller pods have the label app=shield.
 #
 # Install:  kubectl apply -f shields.yaml
 # Remove:   kubectl delete -f shields.yaml
@@ -73,7 +73,7 @@ metadata:
   namespace: shields-system
 data:
   controller.py: |
-    """Each 2 s: set status.protected of each Shield to its spec.protect."""
+    """Each 2 s, set status.protected of each Shield to the value of its spec.protect."""
     import json, ssl, time, urllib.request
 
     SA = "/var/run/secrets/kubernetes.io/serviceaccount"

@@ -42,7 +42,7 @@ class Testbed:
             self.wait_programmed()
 
     def preflight(self) -> None:
-        """Make sure that the node is ready and that no CNI work is in progress. If not, a slow
+        """Make sure that the node is ready and that no CNI work is in progress. Otherwise, a slow
         result can have a cause other than portmap."""
         t, node = self.t, self.node
         t.wait.node_ready(node, timeout="5m")
@@ -53,7 +53,7 @@ class Testbed:
                      what="no portmap or iptables process runs on the node")
 
     def install_portmap(self) -> None:
-        """Install portmap of the test version. The undo installs the original portmap again."""
+        """Install the portmap of the test version. The undo installs the original portmap again."""
         node = self.node
         if node.run("uname -m").stdout.strip() != "x86_64":
             raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
@@ -69,7 +69,7 @@ class Testbed:
     def add_services(self) -> None:
         """Add Services with one port until the cluster has the specified number. Each Service selects
         one backend pod. As a result, kube-proxy writes the rules for one endpoint for each Service.
-        At cleanup, ktest deletes the namespace. This also deletes the Services and the pods."""
+        In the undo, ktest deletes the namespace. This also deletes the Services and the pods."""
         t = self.t
         t.k8s.namespace(self.namespace)
         have = len(t.k8s.list("v1", "Service", all_namespaces=True))
@@ -97,8 +97,8 @@ class Testbed:
                         undo=False)
 
     def start_pods(self) -> None:
-        """Start the work pods on the target node. The number is PODS, or less if the node has less
-        room."""
+        """Start the work pods on the target node. The number is PODS, or fewer if the node has no
+        room for PODS pods."""
         t, node = self.t, self.node
         allocatable = int((node.k8s_object() or Json()).str("status", "allocatable", "pods"))
         room = allocatable - len(t.k8s.pods(node=node)) - 2
@@ -119,7 +119,7 @@ class Testbed:
 
     def wait_programmed(self) -> None:
         """Wait until the node has a KUBE-SVC chain for each Service that has an endpoint (tolerance: 20
-        chains), and the NAT table stops growing. Then record the size of the table."""
+        chains), and until the NAT table stops growing. Then record the size of the table."""
         t = self.t
         sizes: list[dict[str, int]] = []
 

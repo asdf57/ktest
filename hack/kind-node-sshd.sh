@@ -1,5 +1,5 @@
-# Runs inside a kind node container (sh -s): install sshd for root, and the network tools real nodes have
-# (ping, tcpdump) that the kind image leaves out.
+# Runs in a kind node container (sh -s). Installs sshd for root. Also installs the network tools
+# that real nodes have and that the kind image does not have (ping, tcpdump).
 set -e
 if ! command -v sshd > /dev/null || ! command -v ping > /dev/null || ! command -v tcpdump > /dev/null; then
   apt-get update -qq > /dev/null

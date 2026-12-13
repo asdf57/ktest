@@ -1,7 +1,7 @@
 #!/bin/sh
-# A fake ssh for tests: runs the remote command here. Each node has a state dir,
-# $KTEST_FAKE_NODES/<host>, holding its boot ID. A reboot marks the node down (ssh exits
-# 255) and brings it back 3 s later with a new boot ID.
+# A fake ssh for tests. It runs the remote command on this machine. Each node has a state
+# directory, $KTEST_FAKE_NODES/<host>, that holds its boot ID. A reboot marks the node down
+# (ssh exits with 255). After 3 s, the node comes back with a new boot ID.
 # ssh [options] <host> -- <command>
 for arg; do
   [ "$arg" = -- ] && host=$prev
