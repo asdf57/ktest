@@ -28,13 +28,23 @@ def others_ready(t: Test, node: Node) -> list[str]:
     return down
 
 
+def settle(t: Test, node: Node) -> None:
+    """Idempotent: wait until the node is Ready and its pods are settled."""
+    t.wait.node_ready(node, timeout="20m")
+    t.wait.pods_settled(node, timeout="10m")
+
+
 @scenario(params=PARAMS)
 def observe_reboot(t: Test, node: str) -> None:
     target = t.node(node)
+    with t.step("the node is ready", node=target):
+        settle(t, target)  # the start state: a node that an earlier run rebooted is back
     boots = [target.boot_id()]
 
     # NEW: the samplers run in each boot until the block ends. The observer enables a boot unit and
-    # writes to /var/lib/ktest/<run id>/<boot id>/ on the node. No reboot needs to tell the observer.
+    # writes to /var/lib/ktest/observe_reboot/<boot id>/ on the node (a fixed name from the test).
+    # No reboot needs to tell the observer. The observer removes leftovers of that directory at its
+    # start, and removes the directory and the unit at the end of the block.
     with t.observe(target, *SAMPLERS, max_duration="45m") as obs:
         time.sleep(5)
 
@@ -75,12 +85,7 @@ def observe_reboot(t: Test, node: str) -> None:
         t.log(f"boot {seg.seq} ({seg.boot_id[:8]}): {seg.stopped - seg.started:.0f}s sampled, "
               f"{pressure.int('records', default=0)} pressure records, errors={sorted(seg.errors)}")
 
-
-@observe_reboot.cleanup
-def observe_reboot_cleanup(t: Test, node: str) -> None:
-    """The reboots change no configuration. The test leaves the node Ready, with its pods settled.
-    The writer knows that the reboots also restart the pods of the node: that is the "Y and Z" of
-    this test. ktest removes the observer's units and files itself (its internal cleanup)."""
-    target = t.node(node)
-    t.wait.node_ready(target, timeout="20m")
-    t.wait.pods_settled(target, timeout="10m")
+    # The reboots change no configuration. The cleanup leaves the node Ready, with its pods settled:
+    # the reboots also restart the pods of the node. The writer knows it.
+    with t.step("cleanup", node=target):
+        settle(t, target)

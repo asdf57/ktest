@@ -190,3 +190,70 @@ runs/<UTC time>-<test>-<id>/
 - `make kind` makes a temporary cluster. `make kind-api` starts the ktest-api server for it.
 - CI (`ci/pipeline.yml`, Concourse) runs `make test` and `make wheel` for each push to `main`. The
   job `ktest-api-main` runs `make test` with the newest ktest-api `main` when ktest-api changes.
+
+## 9. Planned change: idempotent tests (not implemented)
+
+This section describes the plan, not the code. When the change is complete, its text replaces the
+parts above that it changes, and this section goes. ktest-api has its own plan (its `DESIGN.md`).
+`design/examples/` has sketches of tests in the new form.
+
+### 9.1 Principle
+
+ktest is one consumer of ktest-api. ktest follows the same style: no hidden control flow, simple
+constructs, code that states its intent. ktest runs the test, the collectors and the results. It
+does not change the site behind the test.
+
+### 9.2 Tests
+
+- **A test is idempotent.** It cleans its own resources at its start (a step), runs, and cleans
+  again at its end (a step). The writer can put the end step in a `finally`. If a run fails, stops
+  or is killed, the next run starts by removing what is left.
+- **Fixed names.** A resource name comes from the test name. It has no run ID, UUID or time. Thus
+  the next run finds the leftovers, also in CI, where the run directory does not survive the job.
+- A test cleans only its own resources, selected by its own names and labels. A clean function sets
+  known good values. It uses no data from an earlier run.
+- The writer adds the labels that the test needs. ktest adds no labels.
+- A test that must not have two nodes down checks the other nodes before it reboots one.
+- Check a new test: run it two times in a row on a temporary cluster (`--repeat 2`).
+
+### 9.3 A run
+
+1. `ktest run x.py` loads the site file and the test.
+2. The test runs (its body, with its clean steps).
+3. The collectors run.
+4. ktest writes the verdicts.
+
+Exit codes: **0** passed, **1** a check failed, **2** the test did not start (the test file, the
+params or the site has an error), **3** the test stopped before its end (an exception or Ctrl-C):
+its cleanup may not have run, and the site may have leftovers. A sweep stops after exit code 3.
+
+Ctrl-C (SIGINT or SIGTERM):
+
+1. The first signal: an API call that runs finishes. Then `Cancelled` is raised one time in the
+   test. Later calls work, so a `finally` and its cleanup step run. Then the collectors run.
+2. The second signal: the API call that runs ends at once, and new calls raise `Cancelled`.
+3. The third signal: ktest exits at once, with 128 + the signal number.
+
+### 9.4 Node samplers
+
+`t.observe` samples each boot until its block ends. At the start of the block, the observer
+removes leftovers, copies the agent to `/var/lib/ktest/<test name>/` on the node, starts the
+samplers, and enables a boot unit. Thus the samplers start early in each new boot. A reboot from
+any source (the test, an Ansible play, a crash) gives a new segment. The samplers write one
+directory for each boot ID, on disk, so the data survives the reboot. At the end of the block, the
+observer pulls the directories, disables the unit, and removes the directory. Each file has a
+maximum size. The observer uses only `node.run` and `node.pull`. ktest-api has no hooks.
+
+### 9.5 What goes
+
+- The undo journal (`undo.jsonl`), `ktest recover`, the status `cleanup-incomplete`, `undo_left`.
+- The reboot guards and `confirm_reboot` (with `--yes`).
+- The health recipes: the `health:` site key, `ktest.health`, `ktest health`, and the runs before
+  and after each test. A site-wide check is an ordinary test in `scenarios/cluster/`.
+- The label `ktest.io/run`.
+
+### 9.6 What stays
+
+The `cmd/` commands, the parallel scheduler (`-j`, `parallel=True`), sweeps (`--repeat`,
+`--resume`) and `ktest compare`, the collectors, the background tasks, the node samplers (9.4),
+`ktest init`, `ktest doctor`, `ktest describe` and `ktest ls`.

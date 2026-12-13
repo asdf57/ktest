@@ -22,10 +22,22 @@ def max_pods(node: Node) -> int:
     return int(obj.str("status", "capacity", "pods")) if obj else 0
 
 
+def clean(t: Test, node: Node) -> None:
+    """Idempotent. It needs no data from a run:
+    - restore_file moves the original back only if a copy from replace_file is there;
+    - the sysctl gets the known good value of the site;
+    - the kubelet restarts, and the node must be Ready again (the "Y" of a config change)."""
+    node.restore_file(CONFIG)  # NEW
+    node.run(f"sysctl -w {SYSCTL}={SYSCTL_GOOD}", sudo=True)
+    node.run("systemctl restart kubelet", sudo=True)
+    t.wait.node_ready(node, timeout="3m")
+
+
 @scenario(params=PARAMS)
 def kubelet_config(t: Test, node: str) -> None:
     target = t.node(node)
-    kubelet_config_cleanup(t, node)  # optional: start from the known good state
+    with t.step("clean up leftovers", node=target):
+        clean(t, target)
 
     with t.step("change the kubelet config", node=target):
         original = target.file(CONFIG)
@@ -47,15 +59,5 @@ def kubelet_config(t: Test, node: str) -> None:
         value = target.run(f"sysctl -n {SYSCTL}").stdout.strip()
         t.check("the sysctl has the new value", value == "600", node=target, evidence={"value": value})
 
-
-@kubelet_config.cleanup
-def kubelet_config_cleanup(t: Test, node: str) -> None:
-    """Idempotent. It needs no data from the body:
-    - restore_file moves the original back only if a copy from replace_file is there;
-    - the sysctl gets the known good value of the site;
-    - the kubelet restarts, and the node must be Ready again (the "Y" of a config change)."""
-    target = t.node(node)
-    target.restore_file(CONFIG)  # NEW
-    target.run(f"sysctl -w {SYSCTL}={SYSCTL_GOOD}", sudo=True)
-    target.run("systemctl restart kubelet", sudo=True)
-    t.wait.node_ready(target, timeout="3m")
+    with t.step("cleanup", node=target):  # no finally: if the body stops, the next run cleans up
+        clean(t, target)

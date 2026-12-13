@@ -13,80 +13,81 @@ from ktest_api import Node, NodeGroup, Pod
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
+NAMESPACE = "ktest-cordon"  # a fixed name from the test name: the next run finds the leftovers
 
 PARAMS = {"nodes": param(str, "", doc="the nodes to cordon, comma separated. The default is the first worker node")}
 
 
 def targets(t: Test, nodes: str) -> NodeGroup:
-    """The nodes of the test. The body and the cleanup use the same function."""
     if nodes:
         return NodeGroup(t.nodes.get(name) for name in nodes.split(","))
     return NodeGroup(t.nodes.group("workers")[:1])
 
 
-def namespace(t: Test) -> str:
-    """The namespace comes from the run ID. Thus the cleanup and `ktest recover` find it again."""
-    return "ktest-cordon-" + t.run_id[-4:]
+def clean(t: Test, nodes: str) -> None:
+    """Idempotent: remove the resources of this test and set the known good state. Correct after any
+    earlier run, also one that stopped halfway or was killed."""
+    for node in targets(t, nodes):
+        node.uncordon()  # sets unschedulable to false, also if it is false
+    t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")  # no error if it is gone
 
 
 @scenario(params=PARAMS)
 def cordon(t: Test, nodes: str) -> None:
-    ns = namespace(t)
-    t.k8s.namespace(ns)  # NEW: no undo is recorded. The cleanup deletes the namespace.
+    with t.step("clean up leftovers"):
+        clean(t, nodes)
 
-    def one(node: Node) -> None:
-        selector = f"app=pinned,node={node.name}"  # the test writes its own labels
+    try:
+        t.k8s.namespace(NAMESPACE)  # NEW: returns a Handle. clean() deletes the namespace.
 
-        def pod() -> list[Pod]:
-            return t.k8s.pods(ns, selector=selector)
+        def one(node: Node) -> None:
+            selector = f"app=pinned,node={node.name}"  # the test writes its own labels
 
-        with t.step("cordon the node", node=node):
-            cordoned = node.cordon()  # NEW: returns a Handle with the old value of spec.unschedulable
-            t.k8s.apply({
-                "apiVersion": "v1",
-                "kind": "Pod",
-                "metadata": {
-                    "name": "pinned-" + node.name,
-                    "namespace": ns,
-                    "labels": {
-                        "app": "pinned",
-                        "node": node.name
-                    }
-                },
-                "spec": {
-                    "nodeSelector": {
-                        "kubernetes.io/hostname": node.name
+            def pod() -> list[Pod]:
+                return t.k8s.pods(NAMESPACE, selector=selector)
+
+            with t.step("cordon the node", node=node):
+                cordoned = node.cordon()  # NEW: returns a Handle with the old value of spec.unschedulable
+                t.k8s.apply({
+                    "apiVersion": "v1",
+                    "kind": "Pod",
+                    "metadata": {
+                        "name": "pinned-" + node.name,
+                        "namespace": NAMESPACE,
+                        "labels": {
+                            "app": "pinned",
+                            "node": node.name
+                        }
                     },
-                    "containers": [{
-                        "name": "pause",
-                        "image": PAUSE
-                    }],
-                    "terminationGracePeriodSeconds": 0
-                }
-            })
-            time.sleep(10)  # the scheduler tries in this time
-            pending = pod()[0]
-            t.check("the pod stays Pending on the cordoned node",
-                    pending.phase == "Pending" and not pending.node,
-                    node=node,
-                    evidence=pending.raw.obj("status"))
+                    "spec": {
+                        "nodeSelector": {
+                            "kubernetes.io/hostname": node.name
+                        },
+                        "containers": [{
+                            "name": "pause",
+                            "image": PAUSE
+                        }],
+                        "terminationGracePeriodSeconds": 0
+                    }
+                })
+                time.sleep(10)  # the scheduler tries in this time
+                pending = pod()[0]
+                t.check("the pod stays Pending on the cordoned node",
+                        pending.phase == "Pending" and not pending.node,
+                        node=node,
+                        evidence=pending.raw.obj("status"))
 
-        with t.step("uncordon the node", node=node):
-            cordoned.undo()  # NEW: restores the old value. The test calls it; nothing calls it later.
-            running = t.wait.until(lambda: all(p.running for p in pod()),
-                                   timeout="2m",
-                                   what=f"the pod runs on {node.name} after uncordon",
-                                   on_timeout="return")
-            t.check("the pod runs after uncordon", running is not None, node=node)
+            with t.step("uncordon the node", node=node):
+                cordoned.undo()  # NEW: restores the old value now. Nothing calls it later.
+                running = t.wait.until(lambda: all(p.running for p in pod()),
+                                       timeout="2m",
+                                       what=f"the pod runs on {node.name} after uncordon",
+                                       on_timeout="return")
+                t.check("the pod runs after uncordon", running is not None, node=node)
 
-    targets(t, nodes).run(one)
-
-
-@cordon.cleanup  # NEW: the cleanup of this test. Same params as the test.
-def cordon_cleanup(t: Test, nodes: str) -> None:
-    """Idempotent: it is correct after any line of the body, if the body never ran, and when it runs
-    two times. ktest runs it after the body, after a failure, after the first Ctrl-C, and in
-    `ktest recover`."""
-    for node in targets(t, nodes):
-        node.uncordon()  # sets unschedulable to false, also if it is false
-    t.k8s.delete("v1", "Namespace", namespace(t), wait="2m")  # no error if it is gone
+        targets(t, nodes).run(one)
+    finally:
+        # The finally is the writer's choice: the cleanup also runs after an exception or the first
+        # Ctrl-C. Without it, the next run cleans up at its start.
+        with t.step("cleanup"):
+            clean(t, nodes)
