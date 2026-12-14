@@ -308,20 +308,33 @@ def compare_cmd(dirs: tuple[str, ...]) -> None:
 
 @main.command("describe")
 @click.argument("paths", nargs=-1, required=True)
-def describe_cmd(paths: tuple[str, ...]) -> None:
-    """Show the docstring and the params of tests, as JSON. A path is a test file or a directory, as
-    in `ktest run`. One file gives one object. Other paths give a list, and each object has the path
-    of its file."""
-    _finish(lambda _: _show_description(tuple(scenario_path(p) for p in paths)))
+@click.option("--json", "as_json", is_flag=True, help="Show JSON: one object for one file, else a list.")
+def describe_cmd(paths: tuple[str, ...], as_json: bool) -> None:
+    """Show the help of tests: the docstring and the params. A path is a test name, a test file or a
+    directory, as in `ktest run`."""
+    _finish(lambda _: _show_description(tuple(scenario_path(p) for p in paths), as_json))
 
 
-def _show_description(found: tuple[str, ...]) -> int:
-    if len(found) == 1 and not os.path.isdir(found[0]):
-        out: Any = describe(found[0]).describe()
+def _show_description(found: tuple[str, ...], as_json: bool) -> int:
+    if as_json and len(found) == 1 and not os.path.isdir(found[0]):
+        click.echo(json.dumps(describe(found[0]).describe(), indent=2))
+    elif as_json:
+        click.echo(json.dumps([{"path": p, **describe(p).describe()} for p in scenario_files(found)], indent=2))
     else:
-        out = [{"path": path, **describe(path).describe()} for path in scenario_files(found)]
-    click.echo(json.dumps(out, indent=2))
+        click.echo("\n\n".join(_help_text(p, describe(p).describe()) for p in scenario_files(found)))
     return 0
+
+
+def _help_text(path: str, info: dict[str, Any]) -> str:
+    """The help of one test, for a person."""
+    lines = [f"{info['name']}  ({path})", ""]
+    lines += [info["doc"] or "(no docstring)", "", "Params:" if info["params"] else "Params: none"]
+    width = max((len(k) for k in info["params"]), default=0)
+    for key, p in info["params"].items():
+        need = f"default {json.dumps(p['default'])}" if p["has_default"] else "REQUIRED"
+        choices = f", one of {', '.join(map(str, p['choices']))}" if p.get("choices") else ""
+        lines.append(f"  {key:<{width}}  {p['type']}, {need}{choices}  {p['doc']}".rstrip())
+    return "\n".join(lines)
 
 
 @main.command("doctor")
