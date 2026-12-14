@@ -7,14 +7,37 @@ uncordons the nodes and deletes its namespace at its start and at its end.
 
 import time
 
-from ktest_api import Node, NodeGroup, Pod
+from ktest_api import Json, Node, NodeGroup, Pod
 
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
 NAMESPACE = "ktest-cordon"
 
-PARAMS = {"nodes": param(str, "", doc="the nodes to cordon, comma separated. The default is the first infra node")}
+PARAMS = {
+    "nodes": param(
+        str,
+        "",
+        doc="the nodes to cordon, comma separated. The default is the first node that accepts the pod of the test",
+    )
+}
+
+
+def accepts_pods(node: Json) -> bool:
+    """True if the node is Ready, is not cordoned, and has no taint that stops a pod without tolerations."""
+    ready = any(c.str("type") == "Ready" and c.str("status") == "True" for c in node.objs("status", "conditions"))
+    tainted = any(x.str("effect") in ("NoSchedule", "NoExecute") for x in node.objs("spec", "taints"))
+    return ready and not tainted and not node.bool("spec", "unschedulable", default=False)
+
+
+def default_node(t: Test) -> Node:
+    """The first node, by name, that accepts the pod of the test. The data comes from the Kubernetes API.
+
+    Raises ValueError if no node accepts the pod."""
+    names = sorted(n.str("metadata", "name") for n in t.k8s.list("v1", "Node") if accepts_pods(n))
+    if not names:
+        raise ValueError("no node is Ready, not cordoned, and without a NoSchedule or NoExecute taint")
+    return t.nodes.get(names[0])
 
 
 def clean(t: Test, targets: NodeGroup) -> None:
@@ -75,7 +98,7 @@ def cordon(t: Test, nodes: str) -> None:
     if nodes:
         targets = NodeGroup(t.nodes.get(name) for name in nodes.split(","))
     else:
-        targets = NodeGroup(t.nodes.group("infra")[:1])
+        targets = NodeGroup([default_node(t)])
 
     t.log(f"cordon {len(targets)} nodes: {', '.join(n.name for n in targets)}")
     with t.step("clean up leftovers"):
