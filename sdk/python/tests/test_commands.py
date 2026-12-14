@@ -20,7 +20,7 @@ from ktest.engine.cli import main
 METRIC = "from ktest import Test, scenario\n\n@scenario\ndef s(t: Test) -> None:\n    t.metric('x', 1.0)\n"
 
 # The commands that this file tests. Add a test and its command here for each new command.
-TESTED = {"compare", "describe", "doctor", "init", "ls", "plan", "run", "uptime"}
+TESTED = {"compare", "describe", "doctor", "init", "ls", "ls-inv", "plan", "run", "uptime"}
 
 
 class CommandTest(unittest.TestCase):
@@ -81,6 +81,11 @@ class CommandTest(unittest.TestCase):
     def test_uptime_shows_each_node(self) -> None:
         out = self.ktest("uptime", "--site", self.site)
         self.assertRegex(out, r"(?m)^a +up ")
+
+    def test_ls_inv_shows_each_name_of_each_node(self) -> None:
+        out = self.ktest("ls-inv", "--site", self.site)
+        self.assertRegex(out, r"(?m)^NAME +INVENTORY +ADDRESS +CLUSTER +GROUPS$")
+        self.assertRegex(out, r"(?m)^a +a +\S+ +(yes|no) ")
 
     def test_run_and_compare_a_sweep(self) -> None:
         out = self.ktest("run", "s.py", "--site", self.site, "--repeat", "2")

@@ -21,6 +21,7 @@ git clone <this repo> && cd ktest
 uv run ktest init --kubeconfig ~/.kube/config --from-ansible-inventory hosts.yaml \
     --ssh-user root --identity ~/.ssh/id_ed25519
 uv run ktest doctor                     # checks the API and each node (SSH, sudo, clock, tools)
+uv run ktest ls-inv                     # each node: Kubernetes name, inventory name, SSH address, groups
 uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 ```
 
