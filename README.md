@@ -176,6 +176,7 @@ def pod_connectivity(t: Test) -> None:
 ```sh
 uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set restarts=2
 uv run ktest describe cordon                                    # the help: the docstring and the params
+uv run ktest run cordon --help                                  # the same help (also -h)
 uv run ktest describe scenarios/cluster                         # the help of each test in the directory
 uv run ktest describe --json scenarios/cluster                  # a JSON list: one object for each test
 uv run ktest ls                                                 # all tests in scenarios/

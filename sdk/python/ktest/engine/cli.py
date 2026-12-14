@@ -92,7 +92,7 @@ def _load_cmd(name: str) -> click.Command:
     return found
 
 
-@click.group(cls=Commands)
+@click.group(cls=Commands, context_settings={"help_option_names": ["-h", "--help"]})
 def main() -> None:
     """ktest: tests for Kubernetes nodes."""
 
@@ -106,8 +106,9 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
     sys.exit(code)
 
 
-@main.command("run")
-@click.argument("paths", nargs=-1, required=True)
+@main.command("run", context_settings={"help_option_names": []})
+@click.argument("paths", nargs=-1)
+@click.option("-h", "--help", "show_help", is_flag=True, help="Show the help of the tests, or of this command.")
 @click.option(
     "--set",
     "sets",
@@ -124,7 +125,9 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
     help="At most this number of runs at the same time. Only tests with parallel=True run together.",
 )
 @site_option
-def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: str, jobs: int, site: str) -> None:
+def run_cmd(
+    paths: tuple[str, ...], show_help: bool, sets: tuple[str, ...], repeat: int, resume: str, jobs: int, site: str
+) -> None:
     """Run tests. A path is a test file or a directory. A directory gives each test file in it and in
     its subdirectories (not lib/), sorted by name.
 
@@ -134,9 +137,17 @@ def run_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, resume: 
     runs.
 
     In a sweep, the tests with parallel=True run together, at most --jobs at the same time. Each
-    other test runs alone. `ktest plan` shows the schedule."""
+    other test runs alone. `ktest plan` shows the schedule.
 
+    `ktest run <test> --help` shows the help of the test: its docstring and its params."""
+    if show_help and not paths:
+        click.echo(click.get_current_context().get_help())
+        return
+    if not paths:
+        raise click.UsageError("Missing argument 'PATHS...'.")
     found = tuple(scenario_path(p) for p in paths)
+    if show_help:
+        _finish(lambda _: _show_description(found, False))
     _finish(lambda ctx: _run_paths(ctx, site, found, list(sets), Sweep(repeat, resume, jobs)))
 
 

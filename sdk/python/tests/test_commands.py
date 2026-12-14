@@ -92,6 +92,9 @@ class CommandTest(unittest.TestCase):
     def test_a_test_name_selects_its_file(self) -> None:
         self.assertEqual(self.ktest("plan", "cordon", "pods").split(), ["cordon", "pods"])
         self.assertIn('"name": "cordon"', self.ktest("describe", "--json", "cordon"))
+        for flag in ("--help", "-h"):
+            self.assertIn("Does a cordoned node get no new pods", self.ktest("run", "cordon", flag))
+        self.assertIn("Usage: ktest run", self.ktest("run", "--help"))
         help_text = self.ktest("describe", "cordon")
         self.assertIn("Does a cordoned node get no new pods", help_text)
         self.assertRegex(help_text, r"Params:\n  nodes  str, default \"\"  the nodes to cordon")
