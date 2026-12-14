@@ -103,6 +103,8 @@ class CommandTest(unittest.TestCase):
         help_text = self.ktest("describe", "cordon")
         self.assertIn("Does a cordoned node get no new pods", help_text)
         self.assertRegex(help_text, r"Params:\n  nodes  str, default \"\"  the nodes to cordon")
+        many = self.ktest("run", "cordon", "pods", "-h")
+        self.assertEqual(many.count("━━ "), 2, many)  # each test starts with its own line
         proc = subprocess.run(
             [sys.executable, "-m", "ktest.engine", "plan", "no_such_test"], capture_output=True, text=True, check=False
         )

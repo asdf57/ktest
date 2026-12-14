@@ -347,7 +347,7 @@ def _show_description(found: tuple[str, ...], as_json: bool) -> int:
 
 def _help_text(path: str, info: dict[str, Any]) -> str:
     """The help of one test, for a person."""
-    lines = [f"{info['name']}  ({path})", ""]
+    lines = [click.style(f"━━ {info['name']}  ({path})", bold=True), ""]  # the line that starts each test
     lines += [info["doc"] or "(no docstring)", "", "Params:" if info["params"] else "Params: none"]
     width = max((len(k) for k in info["params"]), default=0)
     for key, p in info["params"].items():
