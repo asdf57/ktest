@@ -5,7 +5,12 @@ PYTHON := uv run --python 3.12 python
 PY_SRC := sdk/python scenarios hack cmd
 PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/lib
 
-.PHONY: agent wheel test typecheck lint fmt clean kind kind-down
+.PHONY: venv agent wheel test typecheck lint fmt clean kind kind-down
+
+# The virtual environment in .venv: ktest, ktest-api (the locked commit) and the dev tools.
+# Then: source .venv/bin/activate
+venv:
+	uv sync
 
 # The node agent for both architectures. If Go is installed, the engine also builds an agent when a
 # node needs it.
