@@ -17,7 +17,7 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import KtestError
+from ktest_api import KtestError, connect
 from ktest_api.engine.ansible import AnsibleError, Runner
 from ktest_api.engine.engine import Env
 from ktest_api.engine.proc import Context, background
@@ -39,7 +39,7 @@ from .core import (
 )
 from .results import ERROR, FAILED, PASSED, STOPPED, first_line, write_json
 from .schedule import Item, groups, plan_text
-from .site import InitOptions, render
+from .site import InitOptions, load, render
 
 
 class Commands(click.Group):
@@ -346,6 +346,25 @@ def _help_text(path: str, info: dict[str, Any]) -> str:
         choices = f", one of {', '.join(map(str, p['choices']))}" if p.get("choices") else ""
         lines.append(f"  {key:<{width}}  {p['type']}, {need}{choices}  {p['doc']}".rstrip())
     return "\n".join(lines)
+
+
+@main.command("ls-inv")
+@site_option
+def ls_inv_cmd(site: str) -> None:
+    """List the nodes. A node is selected by each of its names: the Kubernetes name, the name in the
+    inventory, and the SSH address (for example `--set nodes=<any of them>`)."""
+    _finish(lambda _: _show_nodes(site))
+
+
+def _show_nodes(site: str) -> int:
+    rows = [("NAME", "INVENTORY", "ADDRESS", "CLUSTER", "GROUPS")]
+    with connect(site=load(site)[0]) as api:
+        for n in api.nodes:
+            rows.append((n.name, n.inventory_name, n.address, "yes" if n.in_cluster else "no", ",".join(n.groups)))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
+    for r in rows:
+        click.echo("  ".join(f"{v:<{w}}" for v, w in zip(r, widths)) + "  " + r[-1])
+    return 0
 
 
 @main.command("doctor")
