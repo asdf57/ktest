@@ -470,9 +470,6 @@ class Run:
     def error(self, message: str) -> None:
         self.r.error(message)
 
-    def log_line(self, message: str) -> None:
-        self.log.line(message)
-
     def event(self, name: str, node: str | None = None, attrs: dict[str, Any] | None = None) -> None:
         if name == "step.begin":  # an empty line, then the step name with no time
             self.log.write(f"\n[{(attrs or {}).get('step', '')}]\n")
