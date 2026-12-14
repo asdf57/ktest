@@ -265,6 +265,7 @@ load = node.run("cat /proc/loadavg").stdout
 node.run("systemctl restart kubelet", sudo=True)          # raises CommandFailed if the exit code is not 0
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
 t.shell("./flip-switch-port.sh 12", cwd="tools")         # on this machine, in tools/ next to the site file
+t.shell("./long-job.sh", stream=True)                    # also writes each output line to the log as it comes
 ```
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`

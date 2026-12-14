@@ -123,6 +123,21 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
 
+    def test_shell_streams_its_output_and_keeps_it(self) -> None:
+        run = self.cluster.run(
+            body(
+                'res = t.shell("echo line one; echo line two >&2", stream=True)',
+                't.check("the result keeps stdout", res.stdout == "line one\\n")',
+                't.check("the result keeps stderr", res.stderr == "line two\\n")',
+                't.shell("echo quiet")',
+            )
+        )
+        self.assertEqual(run.code, 0, run.output)
+        self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
+        self.assertRegex(run.output, r"shell\| line one")
+        self.assertRegex(run.output, r"shell\| line two")
+        self.assertNotIn("quiet", run.output)  # without stream, the log does not show the output
+
     def test_a_failed_start_fails_the_reboot(self) -> None:
         run = self.cluster.run(
             body(
