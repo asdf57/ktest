@@ -39,10 +39,8 @@ ktest. Thus an older system Python is sufficient.
 
 ```sh
 pip install --break-system-packages uv
-uv tool install --with-executables-from ktest-api git+https://github.com/asdf57/ktest
+uv tool install git+https://github.com/asdf57/ktest
 ```
-
-The install also gives the `ktest-api` command (`ktest-api serve`).
 
 The installed package contains `cmd/` and `scenarios/`, so the commands and the
 tests work in any directory. `ktest ls` lists the tests. If a path to
@@ -63,7 +61,6 @@ directory replaces the tests of ktest.
 ```sh
 make kind                               # a local kind cluster with SSH, and an inventory with the groups
 uv run ktest run scenarios/cluster --site .cache/kind/site.yaml
-make kind-api                           # the ktest-api server with Swagger: http://127.0.0.1:8765/docs
 make kind-down
 ```
 

@@ -14,8 +14,7 @@ results. It does not change the site behind the test: the test cleans up its own
 follows the style of Go: no hidden control flow, simple constructs, code that states its intent.
 
 ktest does not build clusters, run conformance tests, or run as a service. Ansible builds
-clusters, and a test can run an Ansible play. ktest-api, the library under ktest, has an HTTP
-server (`ktest-api serve`). ktest does not use it.
+clusters, and a test can run an Ansible play.
 
 ## 2. Parts
 
@@ -204,6 +203,6 @@ runs/<UTC time>-<test>-<id>/
   commands against fake nodes (`sdk/python/tests/test_run.py`). It measures the coverage
   (coverage.py), also in these subprocesses. It fails below `fail_under` in `pyproject.toml`.
   Raise that value when you add tests. ktest-api has the same `make test`.
-- `make kind` makes a temporary cluster. `make kind-api` starts the ktest-api server for it.
+- `make kind` makes a temporary cluster.
 - CI (`ci/pipeline.yml`, Concourse) runs `make test` and `make wheel` for each push to `main`. The
   job `ktest-api-main` runs `make test` with the newest ktest-api `main` when ktest-api changes.

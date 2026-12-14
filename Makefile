@@ -5,7 +5,7 @@ PYTHON := uv run --python 3.12 python
 PY_SRC := sdk/python scenarios hack cmd
 PY_PATH := sdk/python:sdk/python/tests:scenarios/flannel/lib:scenarios/portmap/lib
 
-.PHONY: agent wheel test typecheck lint fmt clean kind kind-down kind-api
+.PHONY: agent wheel test typecheck lint fmt clean kind kind-down
 
 # The node agent for both architectures. If Go is installed, the engine also builds an agent when a
 # node needs it.
@@ -52,9 +52,3 @@ kind:
 
 kind-down:
 	hack/kind.sh down
-
-# The ktest-api server with its Swagger page for the kind cluster: http://127.0.0.1:8765/docs.
-KIND := .cache/kind
-kind-api:
-	uv run --with fastapi --with uvicorn ktest-api serve --kubeconfig $(KIND)/kubeconfig \
-		--inventory $(KIND)/inventory.yaml --ssh-key $(KIND)/id_ed25519

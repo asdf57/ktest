@@ -75,7 +75,7 @@ ansible:
   inventory: inventory.yaml
 SITE
   # The inventory groups that the tests select nodes from: t.nodes.group("workers")[0]. The
-  # addresses let ktest-api use the inventory without the site file (make kind-api).
+  # addresses let ktest-api use the inventory without the site file (the ktest-api demos).
   cat > "$dir/inventory.yaml" <<INVENTORY
 all:
   children:
@@ -91,7 +91,6 @@ INVENTORY
   echo "ready: uv run ktest doctor --site $dir/site.yaml"
   echo "       uv run ktest run scenarios/cluster --site $dir/site.yaml"
   echo "       uv run ktest run scenarios/examples/restart_kubelet.py --site $dir/site.yaml --set node=$name-worker"
-  echo "       make kind-api    # the ktest-api server with Swagger: http://127.0.0.1:8765/docs"
 }
 
 case ${1:-} in
