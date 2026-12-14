@@ -125,9 +125,17 @@ def _finish(fn: Callable[[Context], int | None]) -> None:
     show_default=True,
     help="At most this number of runs at the same time. Only tests with parallel=True run together.",
 )
+@click.option("--full", is_flag=True, help="Show the full output of each parallel run, one run after the other.")
 @site_option
 def run_cmd(
-    paths: tuple[str, ...], show_help: bool, sets: tuple[str, ...], repeat: int, resume: str, jobs: int, site: str
+    paths: tuple[str, ...],
+    show_help: bool,
+    sets: tuple[str, ...],
+    repeat: int,
+    resume: str,
+    jobs: int,
+    full: bool,
+    site: str,
 ) -> None:
     """Run tests. A path is a test file or a directory. A directory gives each test file in it and in
     its subdirectories (not lib/), sorted by name.
@@ -149,7 +157,7 @@ def run_cmd(
     found = tuple(scenario_path(p) for p in paths)
     if show_help:
         _finish(lambda _: _show_description(found, False))
-    _finish(lambda ctx: _run_paths(ctx, site, found, list(sets), Sweep(repeat, resume, jobs)))
+    _finish(lambda ctx: _run_paths(ctx, site, found, list(sets), Sweep(repeat, resume, jobs, full)))
 
 
 def _run_paths(ctx: Context, site: str, paths: tuple[str, ...], sets: list[str], opts: "Sweep") -> int:
@@ -428,6 +436,7 @@ class Sweep:
     repeat: int = 1
     resume: str = ""
     jobs: int = 1
+    full: bool = False  # parallel runs: the full output of each run, in order (also without a terminal)
 
 
 def collect(scenarios: list[str], sets: list[str]) -> list[Item]:
@@ -541,9 +550,9 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
                 )
                 state.finish(index, code, run_dir)
                 continue
-            state.say(f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
-            runs = [(i, items[i % len(items)]) for i in todo]
-            _together(site_path, directory, runs, opts, state, is_terminal(state.out))
+            live = is_terminal(state.out) and not opts.full
+            state.say("\n" if live else f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
+            _together(site_path, directory, [(i, items[i % len(items)]) for i in todo], opts, state, live)
     state.say(state.summary())
     return state.worst
 
@@ -556,33 +565,46 @@ class _Child:
     report: str
     output: str
     started: float
+    ended: float = 0.0
+    code: int | None = None  # None: the run did not end
+
+
+WINDOW = 5  # the lines of each running test in the live view
 
 
 def _together(
     site_path: str, directory: str, runs: list[tuple[int, Item]], opts: Sweep, state: "_SweepState", live: bool
 ) -> None:
     """Run a group of parallel runs, each in its own `ktest _run-one` process, at most opts.jobs at the
-    same time. When a run ends, write its full output, as for a serial run. On a terminal (live), a
-    block for each running test shows its output as the test runs (see _draw)."""
+    same time. It shows the runs in one of two views, always in the order of the runs:
+    - live (a terminal, without --full): a block for each run. A running run shows its last WINDOW
+      lines, and the view changes in place. At the end, each run shows its results.
+    - in order (--full, or no terminal): the full output of each run. ktest shows the output of a run
+      only after the previous run ended. The other runs continue in the background."""
     pending = list(runs)
+    started: list[_Child] = []
     running: list[_Child] = []
-    drawn = 0  # the lines of the live view on the screen
+    shown, offset = 0, -1  # in order: the run that ktest shows, and the bytes of its output written
+    drawn = 0  # live: the lines of the view on the screen
     previous = {
         s: signal.signal(s, functools.partial(_forward_signal, running)) for s in (signal.SIGINT, signal.SIGTERM)
     }
     try:
-        while pending or running:
-            if drawn:
-                state.out.write(f"\x1b[{drawn}F\x1b[J")  # erase the live view; the text below replaces it
+        while True:
             while pending and len(running) < opts.jobs and not interrupted.is_set():
                 index, item = pending.pop(0)
                 running.append(_start_child(site_path, directory, index, item))
+                started.append(running[-1])
             for c in [c for c in running if c.proc.poll() is not None]:
                 running.remove(c)
-                code, run_dir = _child_result(c)
-                state.finish(c.index, code, run_dir)
-                state.say(f"\n━━ {state.label(c.index)} ({time.monotonic() - c.started:.0f}s)\n{_read(c.output)}")
-            drawn = _draw(state, running) if live else 0
+                c.code, run_dir = _child_result(c)
+                c.ended = time.monotonic()
+                state.finish(c.index, c.code, run_dir)
+            if live:
+                state.out.write(f"\x1b[{drawn}F\x1b[J" if drawn else "")  # erase the view
+                drawn = _draw(state, started, pending, opts.jobs, done=not running)
+            else:
+                shown, offset = _follow(state, started, shown, offset)
             if not running:
                 break  # all runs ended, or an interrupt stops the start of the others
             time.sleep(0.2)
@@ -591,24 +613,62 @@ def _together(
             signal.signal(s, h)
 
 
+def _follow(state: "_SweepState", started: list[_Child], shown: int, offset: int) -> tuple[int, int]:
+    """In order: write the new output of the run that ktest shows. When it ended, go to the next run.
+    Return the new shown run and offset (-1: its header is not written)."""
+    while shown < len(started):
+        c = started[shown]
+        if offset < 0:
+            state.say(f"\n━━ {state.label(c.index)}\n")
+            offset = 0
+        with open(c.output, "rb") as f:
+            f.seek(offset)
+            data = f.read()
+        if c.code is None:
+            data = data[: data.rfind(b"\n") + 1]  # whole lines only, until the run ends
+        state.say(data.decode(errors="replace"))
+        offset += len(data)
+        if c.code is None:
+            break
+        shown, offset = shown + 1, -1
+    return shown, offset
+
+
+ICONS = {0: "✔", 1: "✘", 2: "✘", 3: "■"}
+
+
+def _draw(state: "_SweepState", started: list[_Child], pending: list[tuple[int, Item]], jobs: int, done: bool) -> int:
+    """Live: write the view of the group and return its line count. Each line is cut to the width of
+    the terminal and the view fits its height, so that it never scrolls (a terminal cannot erase
+    scrolled lines). When the group is done, the view shows the results of each run, and stays."""
+    size = shutil.get_terminal_size()
+    running = [c for c in started if c.code is None]
+    ended = len(started) - len(running)
+    room = (size.lines - 2 - len(started) - len(pending)) // max(len(running), 1)
+    window = max(0, min(WINDOW, room))
+    lines = [f"[+] {ended}/{len(started) + len(pending)} ended, at most {jobs} at the same time"]
+    for c in started:
+        seconds = f"{(c.ended or time.monotonic()) - c.started:.0f}s"
+        if c.code is None:
+            lines.append(f" ⠿ {state.label(c.index)}  running  {seconds}")
+            text = [line for line in _read(c.output, tail=4 * window).splitlines() if line.strip()]
+            lines += ["     " + line for line in text[-window:]] if window else []
+            continue
+        status = {0: PASSED, 1: FAILED, 2: ERROR, 3: STOPPED}.get(c.code, ERROR)
+        lines.append(f" {ICONS.get(c.code, '✘')} {state.label(c.index)}  {status}  {seconds}")
+        if done:  # the results of the run: its text from [results] to the end
+            text = _read(c.output)
+            lines += ["     " + line for line in text[text.rfind("[results]") :].strip().splitlines()]
+    lines += [f" · {state.label(i)}  waiting" for i, _ in pending]
+    if done:
+        state.say("\n".join(lines) + "\n")
+        return 0
+    state.say("\n".join(line[: size.columns - 1] for line in lines) + "\n")
+    return len(lines)
+
+
 def _indent(text: str) -> str:
     return "".join("  " + line + "\n" for line in text.splitlines())
-
-
-def _draw(state: "_SweepState", running: list[_Child]) -> int:
-    """Write the live view: a block for each running test, in the format of a serial run. The blocks
-    share the height of the terminal. A block shows the whole output of its test while it fits, then
-    its last lines. Return the line count of the view. Each line is cut to the width of the terminal,
-    so that the count is correct, and the view never scrolls (a terminal cannot erase scrolled lines)."""
-    size = shutil.get_terminal_size()
-    share = max(3, (size.lines - 1) // max(len(running), 1))  # the lines of each block, with its header
-    lines = []
-    for c in running:
-        lines += ["", f"━━ {state.label(c.index)} (running, {time.monotonic() - c.started:.0f}s)"]
-        lines += _read(c.output, tail=share - 2).splitlines()
-    if lines:
-        state.say("\n".join(line[: size.columns - 1] for line in lines) + "\n")
-    return len(lines)
 
 
 def _read(path: str, tail: int = 0) -> str:

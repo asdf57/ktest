@@ -239,10 +239,13 @@ def smoke(t: Test) -> None: ...
   a time.
 - Each run of a group is a process with its own run directory. Its output is in
   `<sweep>/<n>-<name>.out`.
-- On a terminal, each running test of a group has a live block with its output,
-  in the same format as a serial run. The blocks share the height of the
-  terminal: a block that is too long shows its last lines. When a test ends,
-  ktest writes its full output.
+- On a terminal, the group has a live view, in the order of the runs. A running
+  test shows its last 5 lines, and the view changes in place. An ended test
+  shows one status line. When the group ends, each test shows its results.
+- `ktest run --full` shows the full output of each test of a group, one test
+  after the other, in order. The tests run in the background, and ktest shows a
+  test after the previous test ended. Without a terminal (CI), ktest always
+  works this way.
 
 `ktest plan` shows the schedule and runs nothing. A sweep also shows it at its
 start. Each line is one step, in order. A test alone on a line runs alone. The
@@ -693,13 +696,16 @@ uv run ktest compare runs/sweep-<id>                        # median, min and ma
 ## Development
 
 ```sh
+make venv     # the virtual environment in .venv (then: source .venv/bin/activate)
 make test     # ty, pylint, ruff format --check, Go agent tests, Python tests with coverage (with runs against fake nodes)
 make fmt      # formats the Python code with ruff format
 make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
 
 ktest gets ktest-api from its git branch `main`. `uv.lock` pins a commit. To
-use the newest `main`, run `uv lock --upgrade-package ktest-api --refresh-package ktest-api`. To change
+use the newest `main`, run
+`UV_NO_GITHUB_FAST_PATH=1 uv lock --upgrade-package ktest-api --refresh-package ktest-api`
+(without the variable, uv can get an old commit from GitHub). To change
 ktest-api and ktest together, use a checkout of ktest-api:
 `uv add --editable ../ktest-api`. Do not commit that change.
 

@@ -101,7 +101,8 @@ class ParallelRunTest(unittest.TestCase):
         self.assertIn("together: 2 runs", output)
         self.assertRegex(output, r"the order of the runs .*:\n  \[\w+, \w+\]\n")
         # Each run writes its full output in a block, as a serial run does.
-        self.assertEqual(len(re.findall(r"(?m)^━━ \[\d/2\] .*\(\d+s\)$", output)), 2, output)
+        headers = re.findall(r"(?m)^━━ \[(\d)/2\] ", output)
+        self.assertEqual(headers, ["1", "2"], output)  # in the order of the runs
         self.assertEqual(output.count("[results]"), 2, output)
 
     def test_serial_scenarios_run_one_after_the_other(self) -> None:
