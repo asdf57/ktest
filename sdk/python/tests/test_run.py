@@ -138,6 +138,11 @@ class RunTest(unittest.TestCase):
         self.assertRegex(run.output, r"shell\| line two")
         self.assertNotIn("quiet", run.output)  # without stream, the log does not show the output
 
+    def test_an_empty_log_line_has_no_time(self) -> None:
+        run = self.cluster.run(body('t.log("before")', 't.log("")', 't.log("after")'))
+        self.assertEqual(run.code, 0, run.output)
+        self.assertRegex(run.output, r"\d\d:\d\d:\d\d before\n\n\d\d:\d\d:\d\d after\n")
+
     def test_a_failed_start_fails_the_reboot(self) -> None:
         run = self.cluster.run(
             body(

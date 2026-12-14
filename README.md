@@ -266,6 +266,7 @@ node.run("systemctl restart kubelet", sudo=True)          # raises CommandFailed
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
 t.shell("./flip-switch-port.sh 12", cwd="tools")         # on this machine, in tools/ next to the site file
 t.shell("./long-job.sh", stream=True)                    # also writes each output line to the log as it comes
+t.log(f"pods: {n}")                                      # a line with the time; t.log("") writes an empty line
 ```
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`

@@ -152,8 +152,9 @@ class Logger:
         self._lock = threading.RLock()  # the signal handler writes on the thread that can hold the lock
 
     def line(self, s: str) -> None:
-        text = f"{time.strftime('%H:%M:%S')} {s.rstrip(chr(10))}\n"
-        self.write(text)
+        """Write s with the time. An empty s writes an empty line, without the time."""
+        s = s.rstrip("\n")
+        self.write(f"{time.strftime('%H:%M:%S')} {s}\n" if s else "\n")
 
     def write(self, text: str) -> None:
         with self._lock:
