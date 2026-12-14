@@ -252,6 +252,7 @@ uses sudo, and its docstring tells this.
 node.file("/run/flannel/subnet.env")        # the content, or None if the file does not exist
 node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.interfaces()                           # name, kind, vlan_id, mtu, up, addresses
+node.interface("eth0")                      # one interface, or None (also pod.interface)
 node.pods()                                 # the pods on this node
 node.k8s_object()                           # the Node object from the API
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes

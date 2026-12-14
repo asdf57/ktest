@@ -66,7 +66,7 @@ def run(t: Test, node_a: Node, node_b: Node, parent: str) -> None:
         vlans = [(node_a, same_a, SAME_VLAN), (node_a, apart_a, APART[0])]
         vlans += [(node_b, same_b, SAME_VLAN), (node_b, apart_b, APART[1])]
         for node, name, vlan_id in vlans:
-            interface = next((i for i in node.interfaces() if i.name == name), None)
+            interface = node.interface(name)
             t.check(
                 f"{node.name}: {name} is VLAN {vlan_id} and up",
                 interface is not None and interface.vlan_id == vlan_id and interface.up,

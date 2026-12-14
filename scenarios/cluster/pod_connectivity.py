@@ -57,11 +57,11 @@ def run(t: Test, namespace: str) -> None:
     mtus: dict[str, int] = {}  # the MTU of eth0 of each pod
     with t.step("each pod has a working eth0"):
         for pod in pods:
-            eth0 = [i for i in pod.interfaces() if i.name == "eth0"]
-            mtus[pod.name] = eth0[0].mtu if eth0 else 0
+            eth0 = pod.interface("eth0")
+            mtus[pod.name] = eth0.mtu if eth0 else 0
             t.check(
                 f"{pod.label}: eth0 is up and has an address",
-                bool(eth0 and eth0[0].up and eth0[0].addresses),
+                bool(eth0 and eth0.up and eth0.addresses),
                 node=pod.node,
                 evidence=eth0,
             )
