@@ -10,7 +10,7 @@ the network namespace of the pod, with the tools of its node. Then check in both
 - each node reaches the pod on the other node.
 """
 
-from ktest_api import JSON, Node, NodeGroup, Pod, ProbeResult
+from ktest_api import JSON, Expectation, Node, NodeGroup, Pod, ProbeResult
 from ktest import Test, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
@@ -30,9 +30,11 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
     }
 
 
-def probe_pods(source: Pod, pods: list[Pod]) -> list[tuple[Pod, ProbeResult, ProbeResult]]:
-    """Probe each other pod from the source pod: 5 pings, then the path MTU."""
-    return [(d, source.probe(d).count(5).run(), source.probe(d).run()) for d in pods if d is not source]
+def probe_pods(source: Pod, pods: list[Pod], mtu: int) -> list[tuple[ProbeResult, Expectation]]:
+    """Probe each other pod from the source pod: 5 pings, then the path MTU. expect_mtu sends packets
+    too, so it runs here, in the thread of the node, not in the checks."""
+    results = [source.probe(d).count(5).run() for d in pods if d is not source]
+    return [(r, r.expect_mtu(mtu)) for r in results]
 
 
 def probe_from_node(node: Node, pods: list[Pod]) -> list[tuple[Pod, ProbeResult]]:
@@ -80,14 +82,14 @@ def run(t: Test, namespace: str) -> None:
 
     with t.step("each pod reaches the other pods"):
         # The nodes probe at the same time. Each source pod probes its destinations one after another.
-        found = NodeGroup(nodes).run(lambda node: probe_pods(by_node[node.name], pods))
-        for source, results in zip((by_node[node.name] for node in nodes), found):
-            for _, pings, mtu in results:
+        found = NodeGroup(nodes).run(lambda n: probe_pods(by_node[n.name], pods, mtus[by_node[n.name].name]))
+        for results in found:
+            for pings, mtu in results:
                 t.check(pings.expect_reachable())
                 t.check(pings.expect_loss(below=20))
                 t.check(pings.expect_latency(max_below_ms=50))
                 t.check(pings.expect_path(out="eth0", arrives_on="eth0"))
-                t.check(mtu.expect_mtu(mtus[source.name]))
+                t.check(mtu)
 
     with t.step("each node reaches the pods on the other nodes"):
         for results in NodeGroup(nodes).run(lambda node: probe_from_node(node, pods)):
