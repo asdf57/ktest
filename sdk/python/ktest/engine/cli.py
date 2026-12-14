@@ -208,16 +208,23 @@ def scenario_path(path: str) -> str:
 
 @main.command("ls")
 @click.argument("path", default="")
-def ls_cmd(path: str) -> None:
+@click.option("--full", is_flag=True, help="Show the name and the full path of each test, one test on each line.")
+def ls_cmd(path: str, full: bool) -> None:
     """List the tests of ktest (or the tests in PATH): the name, the file and the first line of the
     docstring. Each directory has its own line, and its tests are indented below it. `ktest run`
     accepts the name of a test, or the directory and the file name joined."""
-    _finish(lambda _: _show_list(path))
+    _finish(lambda _: _show_list(path, full))
 
 
-def _show_list(path: str) -> int:
+def _show_list(path: str, full: bool) -> int:
     root = shipped("scenarios")
     files = scenario_files((scenario_path(path) if path else root,))
+    if full:
+        rows_full = [(", ".join(scenario_names(f)), os.path.abspath(f)) for f in files]
+        width_full = max(len(names) for names, _ in rows_full) + 2
+        for names, full_path in rows_full:
+            click.echo(f"{names:<{width_full}}{full_path}")
+        return 0
     rows: list[tuple[str, str, str]] = []
     for f in files:
         inside = os.path.commonpath([os.path.abspath(f), root]) == root

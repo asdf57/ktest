@@ -56,6 +56,7 @@ in its own `scenarios/`:
 ```sh
 ktest ls                                # each test: its name, its file and the question that it answers
 ktest ls portmap                        # the tests in scenarios/portmap
+ktest ls --full                         # the name and the full path of each test
 ktest run scenarios/cluster --site /work/site.yaml
 ktest run cordon --site /work/site.yaml # one test, by its name
 ```

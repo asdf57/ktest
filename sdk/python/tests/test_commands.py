@@ -101,6 +101,7 @@ class CommandTest(unittest.TestCase):
     def test_plan_ls_and_describe(self) -> None:
         self.assertEqual(self.ktest("plan", "s.py").split(), ["s"])
         self.assertIn("s.py", self.ktest("ls", "."))
+        self.assertEqual(self.ktest("ls", ".", "--full").split(), ["s", str(self.root / "s.py")])
         self.assertIn('"name": "s"', self.ktest("describe", "s.py"))
 
 
