@@ -1,6 +1,7 @@
 """The schedule of a sweep: the groups, `ktest plan`, and real parallel runs against the fake nodes."""
 
 import os
+import re
 import pathlib
 import signal
 import subprocess
@@ -98,11 +99,15 @@ class ParallelRunTest(unittest.TestCase):
         code, output = self.sweep("parallel=True", 20, "--jobs", "2")
         self.assertEqual(code, 0, output)
         self.assertIn("together: 2 runs", output)
+        self.assertRegex(output, r"the order of the runs .*:\n  \[\w+, \w+\]\n")
+        # Each run writes its full output in a block, as a serial run does.
+        self.assertEqual(len(re.findall(r"(?m)^━━ \[\d/2\] .*\(\d+s\)$", output)), 2, output)
+        self.assertEqual(output.count("[results]"), 2, output)
 
     def test_serial_scenarios_run_one_after_the_other(self) -> None:
         code, output = self.sweep("", 2, "--jobs", "2")
         self.assertEqual(code, 1, output)  # the first test waits for the second test, and the wait times out
-        self.assertNotIn("together", output)
+        self.assertNotIn("━━ together", output)
 
     def test_an_interrupt_stops_each_run_of_the_group_and_its_finally_runs(self) -> None:
         for name in ("one", "two"):

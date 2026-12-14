@@ -6,6 +6,7 @@ import importlib.util
 import functools
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -525,6 +526,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
     state.say(
         f"sweep {directory}: {len(items)} tests x {repeat} = {state.total} runs ({len(state.done)} already done)\n"
     )
+    state.say("the order of the runs ([a, b]: together):\n" + _indent(plan_text(items, opts.jobs, repeat)))
     for r in range(repeat):
         for group in groups(items, opts.jobs):
             todo = [r * len(items) + i for i in group if r * len(items) + i not in state.done]
@@ -540,7 +542,8 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
                 state.finish(index, code, run_dir)
                 continue
             state.say(f"\n━━ together: {len(todo)} runs, at most {opts.jobs} at the same time\n")
-            _together(site_path, directory, [(i, items[i % len(items)]) for i in todo], opts, state.say, state.finish)
+            runs = [(i, items[i % len(items)]) for i in todo]
+            _together(site_path, directory, runs, opts, state, is_terminal(state.out))
     state.say(state.summary())
     return state.worst
 
@@ -555,42 +558,69 @@ class _Child:
     started: float
 
 
+TAIL = 5  # the last lines of each running test in the live view
+
+
 def _together(
-    site_path: str,
-    directory: str,
-    runs: list[tuple[int, Item]],
-    opts: Sweep,
-    say: Callable[[str], None],
-    finish: Callable[[int, int, str], None],
+    site_path: str, directory: str, runs: list[tuple[int, Item]], opts: Sweep, state: "_SweepState", live: bool
 ) -> None:
     """Run a group of parallel runs, each in its own `ktest _run-one` process, at most opts.jobs at the
-    same time."""
+    same time. When a run ends, write its full output, as for a serial run. On a terminal (live), a
+    block for each running test shows its last lines, and it changes as the test runs."""
     pending = list(runs)
     running: list[_Child] = []
+    drawn = 0  # the lines of the live view on the screen
     previous = {
         s: signal.signal(s, functools.partial(_forward_signal, running)) for s in (signal.SIGINT, signal.SIGTERM)
     }
     try:
         while pending or running:
+            if drawn:
+                state.out.write(f"\x1b[{drawn}F\x1b[J")  # erase the live view; the text below replaces it
             while pending and len(running) < opts.jobs and not interrupted.is_set():
                 index, item = pending.pop(0)
                 running.append(_start_child(site_path, directory, index, item))
-                say(f"  start  [{index + 1}] {os.path.relpath(item.path)}\n")
-            if not running:
-                break
-            time.sleep(0.2)
             for c in [c for c in running if c.proc.poll() is not None]:
                 running.remove(c)
                 code, run_dir = _child_result(c)
-                finish(c.index, code, run_dir)
-                status = {0: PASSED, 1: FAILED, 2: ERROR, 3: STOPPED}.get(code, ERROR)
-                say(
-                    f"  {status:<6} [{c.index + 1}] {os.path.relpath(c.item.path)} "
-                    f"({time.monotonic() - c.started:.0f}s) {run_dir or c.output}\n"
-                )
+                state.finish(c.index, code, run_dir)
+                state.say(f"\n━━ {state.label(c.index)} ({time.monotonic() - c.started:.0f}s)\n{_read(c.output)}")
+            drawn = _draw(state, running) if live else 0
+            if not running:
+                break  # all runs ended, or an interrupt stops the start of the others
+            time.sleep(0.2)
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
+
+
+def _indent(text: str) -> str:
+    return "".join("  " + line + "\n" for line in text.splitlines())
+
+
+def _draw(state: "_SweepState", running: list[_Child]) -> int:
+    """Write the live view: a header and the last lines of each running test. Return its line count.
+    Each line is cut to the width of the terminal, so that the count is correct."""
+    width = shutil.get_terminal_size().columns - 1
+    lines = []
+    for c in running:
+        lines.append(f"━━ {state.label(c.index)} (running, {time.monotonic() - c.started:.0f}s)")
+        lines += ["   " + line for line in _read(c.output, tail=TAIL).splitlines()]
+    if lines:
+        state.say("\n".join(line[:width] for line in lines) + "\n")
+    return len(lines)
+
+
+def _read(path: str, tail: int = 0) -> str:
+    """The text of an output file. With tail, only its last lines (from its last 16 kB)."""
+    try:
+        with open(path, "rb") as f:
+            if tail:
+                f.seek(max(0, os.path.getsize(path) - 16384))
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-tail:]) + "\n" if tail else text
 
 
 def _forward_signal(running: list[_Child], signum: int, _frame: Any) -> None:
