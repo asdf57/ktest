@@ -1,5 +1,6 @@
 """Real `ktest run` commands against two fake nodes (fake/cluster.py): the behavior that shows only in a whole run."""
 
+import os
 import signal
 import tempfile
 import time
@@ -96,6 +97,27 @@ class RunTest(unittest.TestCase):
             body(
                 f'boot = t.node("a").reboot(via=lambda: t.shell({REBOOT!r}, env={{"KTEST_NODE": "a"}}))',
                 't.check("waits for the new boot", boot.new_boot_id == "boot-cold")',
+            )
+        )
+        self.assertEqual(run.code, 0, run.output)
+        self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
+
+    def test_shell_runs_in_a_directory(self) -> None:
+        (self.cluster.root / "tools").mkdir()
+        site_dir = os.path.realpath(self.cluster.root)  # the directory of the site file
+        run = self.cluster.run(
+            body(
+                "import os",
+                f't.check("the site directory", os.path.realpath(t.shell("pwd").stdout.strip()) == {site_dir!r})',
+                'here = os.path.realpath(t.shell("pwd", cwd="tools").stdout.strip())',
+                f't.check("a relative directory", here == os.path.join({site_dir!r}, "tools"))',
+                't.check("an absolute directory", t.shell("pwd", cwd="/").stdout.strip() == "/")',
+                "from ktest_api import KtestError",
+                "try:",
+                '    t.shell("true", cwd="nothing")',
+                '    t.check("a missing directory is an error", False)',
+                "except KtestError as e:",
+                '    t.check("a missing directory is an error", "is not a directory" in str(e))',
             )
         )
         self.assertEqual(run.code, 0, run.output)

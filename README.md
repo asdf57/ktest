@@ -264,7 +264,7 @@ node = t.node("beelink")                # t.nodes: all nodes; t.nodes[0]: the fi
 load = node.run("cat /proc/loadavg").stdout
 node.run("systemctl restart kubelet", sudo=True)          # raises CommandFailed if the exit code is not 0
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
-t.shell("./tools/flip-switch-port.sh 12")                 # on this machine; the output is in the result
+t.shell("./flip-switch-port.sh 12", cwd="tools")         # on this machine, in tools/ next to the site file
 ```
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
