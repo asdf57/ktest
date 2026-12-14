@@ -111,8 +111,9 @@ def render(opts: InitOptions) -> str:
         f"  become: {become}",
         "  # strict_host_keys: true   # check the host keys against known_hosts (default: no check)",
         "",
-        "# ktest gets the nodes from the kube API (name and InternalIP).",
-        "# An entry below sets the fields of the node with the same name.",
+        "# ktest gets the nodes from the kube API (the name and the addresses).",
+        "# An entry below matches a node by its name or by one of its addresses.",
+        "# ktest makes this match at each connection. The file does not store it.",
         "discover: true",
     ]
     if nodes:
