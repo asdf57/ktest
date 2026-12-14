@@ -126,8 +126,8 @@ class Results:
 
 
 def print_verdicts(v: Record, out: Callable[[str], None], run_dir: str) -> None:
-    """Write a short summary for a person."""
-    lines = [""]
+    """Write a short summary for a person, under the header [results]."""
+    lines = ["", "[results]"]
     for c in v.get("checks") or []:
         node = f" [{c['node']}]" if c.get("node") else ""
         label = {"pass": "ok", "fail": "FAIL", "warn": "warn"}.get(c["verdict"], "")
