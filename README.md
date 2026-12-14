@@ -42,6 +42,12 @@ pip install --break-system-packages uv
 uv tool install git+https://github.com/asdf57/ktest
 ```
 
+In an Alpine container, this command installs ktest over SSH. It needs an SSH key for GitHub.
+
+```sh
+sudo pip install uv && uv tool install git+ssh://git@github.com/asdf57/ktest.git && export PATH="$HOME/.local/bin:$PATH"
+```
+
 The installed package contains `cmd/` and `scenarios/`, so the commands and the
 tests work in any directory. `ktest ls` lists the tests. If a path to
 `ktest run` or `ktest describe` is not in the current directory, ktest finds it
