@@ -19,8 +19,7 @@ PARAMS = {"nodes": param(str, "", doc="the nodes to cordon, comma separated. The
 
 def clean(t: Test, targets: NodeGroup) -> None:
     """Idempotent: uncordon the nodes and delete the namespace of the test."""
-    for node in targets:
-        node.uncordon()
+    targets.run(lambda node: node.uncordon())
     t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
 
 

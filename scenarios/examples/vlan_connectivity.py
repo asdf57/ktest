@@ -16,13 +16,18 @@ Then check:
 
 import dataclasses
 
-from ktest_api import Node
+from ktest_api import Node, NodeGroup
 from ktest import Test, param, scenario
 
 SAME_VLAN = 100
 APART = (200, 300)
 MTU = 1400
 PARAMS = {"parent": param(str, "eth0", doc="the parent interface of the VLANs")}
+
+
+def add_vlans(node: Node, parent: str, same_address: str, apart_vlan: int, apart_address: str) -> tuple[str, str]:
+    """Add the two VLAN interfaces of the node. Return their names: the same VLAN, then the VLAN apart."""
+    return add_vlan(node, parent, SAME_VLAN, same_address, MTU), add_vlan(node, parent, apart_vlan, apart_address)
 
 
 def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | None = None) -> str:
@@ -35,56 +40,58 @@ def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | Non
     return name
 
 
-def clean(nodes: list[Node], parent: str) -> None:
-    """Idempotent: delete the VLAN interfaces of the test, if they are there."""
-    for node in nodes:
-        for vlan_id in (SAME_VLAN, *APART):
-            name = f"{parent}.{vlan_id}"
-            node.run(f"! ip link show {name} > /dev/null 2>&1 || ip link del {name}", sudo=True)
+def clean(node: Node, parent: str) -> None:
+    """Idempotent: delete the VLAN interfaces of the test on the node, if they are there."""
+    names = [f"{parent}.{vlan_id}" for vlan_id in (SAME_VLAN, *APART)]
+    node.run("; ".join(f"! ip link show {n} > /dev/null 2>&1 || ip link del {n}" for n in names), sudo=True)
 
 
 @scenario(params=PARAMS)
 def vlan_connectivity(t: Test, parent: str) -> None:
-    node_a, node_b = list(t.nodes)[:2]
+    pair = NodeGroup(list(t.nodes)[:2])
     with t.step("clean up leftovers"):
-        clean([node_a, node_b], parent)
+        pair.run(lambda node: clean(node, parent))
     try:
-        run(t, node_a, node_b, parent)
+        run(t, pair, parent)
     finally:
         with t.step("cleanup"):
-            clean([node_a, node_b], parent)
+            pair.run(lambda node: clean(node, parent))
 
 
-def run(t: Test, node_a: Node, node_b: Node, parent: str) -> None:
+def run(t: Test, pair: NodeGroup, parent: str) -> None:
+    node_a, node_b = pair
+    other = {node_a.name: node_b, node_b.name: node_a}
+    # For each node: the address on the same VLAN, its VLAN apart, and the address on that VLAN.
+    plan = {node_a.name: ("192.168.100.1/24", APART[0], "192.168.150.1/24")}
+    plan[node_b.name] = ("192.168.100.2/24", APART[1], "192.168.150.2/24")
+
     with t.step("add the VLAN interfaces"):
-        same_a = add_vlan(node_a, parent, SAME_VLAN, "192.168.100.1/24", MTU)
-        same_b = add_vlan(node_b, parent, SAME_VLAN, "192.168.100.2/24", MTU)
-        apart_a = add_vlan(node_a, parent, APART[0], "192.168.150.1/24")
-        apart_b = add_vlan(node_b, parent, APART[1], "192.168.150.2/24")
+        added = pair.run(lambda node: add_vlans(node, parent, *plan[node.name]))
+        same = {node.name: names[0] for node, names in zip(pair, added)}
+        apart = {node.name: names[1] for node, names in zip(pair, added)}
 
     with t.step("the interfaces are up and have their VLAN IDs"):
-        vlans = [(node_a, same_a, SAME_VLAN), (node_a, apart_a, APART[0])]
-        vlans += [(node_b, same_b, SAME_VLAN), (node_b, apart_b, APART[1])]
-        for node, name, vlan_id in vlans:
-            interface = node.interface(name)
-            t.check(
-                f"{node.name}: {name} is VLAN {vlan_id} and up",
-                interface is not None and interface.vlan_id == vlan_id and interface.up,
-                node=node,
-                evidence=dataclasses.asdict(interface) if interface else None,
-            )
-
-    # (source node, destination node, source interface, destination interface), in both directions
-    same = ((node_a, node_b, same_a, same_b), (node_b, node_a, same_b, same_a))
-    apart = ((node_a, node_b, apart_a, apart_b), (node_b, node_a, apart_b, apart_a))
+        found = pair.run(lambda node: (node.interface(same[node.name]), node.interface(apart[node.name])))
+        for node, interfaces in zip(pair, found):
+            for interface, vlan_id in zip(interfaces, (SAME_VLAN, plan[node.name][1])):
+                t.check(
+                    f"{node.name}: VLAN {vlan_id} is there and up",
+                    interface is not None and interface.vlan_id == vlan_id and interface.up,
+                    node=node,
+                    evidence=dataclasses.asdict(interface) if interface else None,
+                )
 
     with t.step(f"the same VLAN ({SAME_VLAN}) connects in both directions"):
-        for source, destination, source_if, destination_if in same:
-            result = source.probe(destination.at(destination_if)).via(source_if).run()
+        # Both nodes probe at the same time.
+        results = pair.run(lambda n: n.probe(other[n.name].at(same[other[n.name].name])).via(same[n.name]).run())
+        for node, result in zip(pair, results):
             t.check(result.expect_reachable())
-            t.check(result.expect_path(out=source_if, arrives_on=destination_if))
+            t.check(result.expect_path(out=same[node.name], arrives_on=same[other[node.name].name]))
             t.check(result.expect_mtu(MTU))
 
     with t.step("different VLAN tags stay apart in both directions"):
-        for source, destination, source_if, destination_if in apart:
-            t.check(source.probe(destination.at(destination_if)).via(source_if).count(2).run().expect_unreachable())
+        results = pair.run(
+            lambda n: n.probe(other[n.name].at(apart[other[n.name].name])).via(apart[n.name]).count(2).run()
+        )
+        for result in results:
+            t.check(result.expect_unreachable())

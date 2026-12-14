@@ -39,8 +39,7 @@ def pods(t: Test, count: int) -> None:
 def run(t: Test, count: int, namespace: str) -> None:
     with t.step("start the pods"):
         started = time.monotonic()
-        for i in range(count):
-            t.k8s.apply(pause_pod(namespace, f"pause-{i}"))
+        t.k8s.apply([pause_pod(namespace, f"pause-{i}") for i in range(count)])
 
         running = t.wait.until(
             lambda: len(t.k8s.running_pods(namespace)) == count,

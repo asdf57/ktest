@@ -64,10 +64,12 @@ def run(t: Test, namespace: str) -> None:
         )
         pods = t.k8s.pods(namespace)
 
+    by_node = {pod.node: pod for pod in pods}
     mtus: dict[str, int] = {}  # the MTU of eth0 of each pod
     with t.step("each pod has a working eth0"):
-        for pod in pods:
-            eth0 = pod.interface("eth0")
+        # The nodes read eth0 of their pods at the same time.
+        found = NodeGroup(nodes).run(lambda node: by_node[node.name].interface("eth0"))
+        for pod, eth0 in zip((by_node[node.name] for node in nodes), found):
             mtus[pod.name] = eth0.mtu if eth0 else 0
             t.check(
                 f"{pod.label}: eth0 is up and has an address",
@@ -78,7 +80,6 @@ def run(t: Test, namespace: str) -> None:
 
     with t.step("each pod reaches the other pods"):
         # The nodes probe at the same time. Each source pod probes its destinations one after another.
-        by_node = {pod.node: pod for pod in pods}
         found = NodeGroup(nodes).run(lambda node: probe_pods(by_node[node.name], pods))
         for source, results in zip((by_node[node.name] for node in nodes), found):
             for _, pings, mtu in results:

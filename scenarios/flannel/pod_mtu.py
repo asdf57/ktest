@@ -6,7 +6,7 @@ pause pod on each node that has the Flannel interface flannel.1, and check the M
 The test removes its namespace at its start and at its end.
 """
 
-from ktest_api import JSON
+from ktest_api import JSON, NodeGroup
 from ktest import Test, scenario
 
 MTU = 1450  # the pod MTU of Flannel VXLAN on a network with an MTU of 1500
@@ -41,7 +41,8 @@ def pod_mtu(t: Test) -> None:
 
 def check_pods(t: Test) -> None:
     with t.step("start one pod on each Flannel node"):
-        nodes = [n for n in t.nodes if n.has_file("/sys/class/net/flannel.1")]
+        has_flannel = t.nodes.run(lambda n: n.has_file("/sys/class/net/flannel.1"))  # all nodes at the same time
+        nodes = NodeGroup(n for n, found in zip(t.nodes, has_flannel) if found)
         t.check("at least one node runs Flannel (has flannel.1)", bool(nodes), evidence=[n.name for n in t.nodes])
         for node in nodes:
             t.k8s.apply(pause_pod(f"pod-{node.name}", node.name))
@@ -52,7 +53,8 @@ def check_pods(t: Test) -> None:
         )
 
     with t.step(f"the MTU of eth0 of each pod is {MTU}"):
-        for pod in t.k8s.pods(NAMESPACE):
-            eth0 = pod.interface("eth0")
+        by_node = {pod.node: pod for pod in t.k8s.pods(NAMESPACE)}
+        found = nodes.run(lambda node: by_node[node.name].interface("eth0"))  # all pods at the same time
+        for pod, eth0 in zip((by_node[node.name] for node in nodes), found):
             mtu = eth0.mtu if eth0 else None
             t.check(f"{pod.label}: the MTU of eth0 is {MTU}", mtu == MTU, node=pod.node, evidence={"mtu": mtu})
