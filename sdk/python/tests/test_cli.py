@@ -9,7 +9,7 @@ import click
 from click.testing import CliRunner
 
 from ktest._scenario import MISSING
-from ktest.engine.cli import main, scenario_files
+from ktest.engine.cli import main, scenario_files, scenario_names
 from ktest.engine.core import describe, paint
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -49,6 +49,14 @@ class CommandsTest(unittest.TestCase):
             found = json.loads(many.output)
             self.assertIsInstance(found, list)
             self.assertTrue(all(item["path"].endswith(".py") and item["params"] is not None for item in found))
+
+    def test_each_test_name_is_unique(self) -> None:
+        names: dict[str, list[str]] = {}
+        for f in scenario_files((os.path.join(REPO, "scenarios"),)):
+            for name in scenario_names(f):
+                names.setdefault(name, []).append(os.path.relpath(f, REPO))
+        twice = {name: files for name, files in names.items() if len(files) > 1}
+        self.assertEqual(twice, {}, "ktest run <name> cannot select a test whose name is not unique")
 
     def test_ls_gives_each_directory_and_indents_its_files(self) -> None:
         res = CliRunner().invoke(main, ["ls"])
