@@ -558,15 +558,12 @@ class _Child:
     started: float
 
 
-TAIL = 5  # the last lines of each running test in the live view
-
-
 def _together(
     site_path: str, directory: str, runs: list[tuple[int, Item]], opts: Sweep, state: "_SweepState", live: bool
 ) -> None:
     """Run a group of parallel runs, each in its own `ktest _run-one` process, at most opts.jobs at the
     same time. When a run ends, write its full output, as for a serial run. On a terminal (live), a
-    block for each running test shows its last lines, and it changes as the test runs."""
+    block for each running test shows its output as the test runs (see _draw)."""
     pending = list(runs)
     running: list[_Child] = []
     drawn = 0  # the lines of the live view on the screen
@@ -599,15 +596,18 @@ def _indent(text: str) -> str:
 
 
 def _draw(state: "_SweepState", running: list[_Child]) -> int:
-    """Write the live view: a header and the last lines of each running test. Return its line count.
-    Each line is cut to the width of the terminal, so that the count is correct."""
-    width = shutil.get_terminal_size().columns - 1
+    """Write the live view: a block for each running test, in the format of a serial run. The blocks
+    share the height of the terminal. A block shows the whole output of its test while it fits, then
+    its last lines. Return the line count of the view. Each line is cut to the width of the terminal,
+    so that the count is correct, and the view never scrolls (a terminal cannot erase scrolled lines)."""
+    size = shutil.get_terminal_size()
+    share = max(3, (size.lines - 1) // max(len(running), 1))  # the lines of each block, with its header
     lines = []
     for c in running:
-        lines.append(f"━━ {state.label(c.index)} (running, {time.monotonic() - c.started:.0f}s)")
-        lines += ["   " + line for line in _read(c.output, tail=TAIL).splitlines()]
+        lines += ["", f"━━ {state.label(c.index)} (running, {time.monotonic() - c.started:.0f}s)"]
+        lines += _read(c.output, tail=share - 2).splitlines()
     if lines:
-        state.say("\n".join(line[:width] for line in lines) + "\n")
+        state.say("\n".join(line[: size.columns - 1] for line in lines) + "\n")
     return len(lines)
 
 

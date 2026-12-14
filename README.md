@@ -239,9 +239,10 @@ def smoke(t: Test) -> None: ...
   a time.
 - Each run of a group is a process with its own run directory. Its output is in
   `<sweep>/<n>-<name>.out`.
-- On a terminal, each running test of a group has a block with its last 5 lines.
-  The blocks change as the tests run. When a test ends, ktest writes its full
-  output, in the same format as a serial run.
+- On a terminal, each running test of a group has a live block with its output,
+  in the same format as a serial run. The blocks share the height of the
+  terminal: a block that is too long shows its last lines. When a test ends,
+  ktest writes its full output.
 
 `ktest plan` shows the schedule and runs nothing. A sweep also shows it at its
 start. Each line is one step, in order. A test alone on a line runs alone. The
