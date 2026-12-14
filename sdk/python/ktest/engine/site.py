@@ -54,7 +54,9 @@ class Settings:
 
 def load(path: str) -> tuple[Site, Settings]:
     """Read a site file: the site for ktest_api, and the ktest keys with the defaults. Paths are
-    relative to the site file."""
+    relative to the site file.
+
+    Raises SiteError if the file is not valid, or if it has no Ansible inventory (ansible.inventory)."""
     try:
         data = read(path)
         own = {k: data.pop(k) for k in KEYS if k in data}
@@ -62,6 +64,11 @@ def load(path: str) -> tuple[Site, Settings]:
         s = fill(Settings, own, "")
     except (OSError, yaml.YAMLError, SiteError) as e:
         raise SiteError(f"{path}: {e}") from None
+    if not site.ansible.inventory:
+        raise SiteError(
+            f"{path}: the site file has no Ansible inventory (ansible.inventory). The node groups and vars"
+            " come from it. Write a site file with: ktest init --from-ansible-inventory <inventory> --force"
+        )
     base = os.path.dirname(site.path)
     s.results.dir = resolve_path(base, s.results.dir or "runs")
     return site, s

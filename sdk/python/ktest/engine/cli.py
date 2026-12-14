@@ -342,9 +342,9 @@ def doctor_cmd(site: str) -> None:
 @click.option(
     "--from-ansible-inventory",
     "inventory",
-    default="",
+    required=True,
     metavar="INVENTORY",
-    help="Read the node addresses and users from this Ansible inventory.",
+    help="The Ansible inventory (required). ktest reads the node addresses, users, groups and vars from it.",
 )
 @click.option("--group", default="", help="The inventory group to read (default: all).")
 @click.option("--ansible-project-dir", "project_dir", default="", help="The base directory for ansible.play paths.")
@@ -357,6 +357,8 @@ def init_cmd(site: str, force: bool, **fields: str) -> None:
 def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
     if not opts.kubeconfig:
         raise ParamError("init: --kubeconfig is required (or set KUBECONFIG)")
+    if not opts.inventory:
+        raise ParamError("init: --from-ansible-inventory is required")
     if opts.inventory and not opts.project_dir:
         opts.project_dir = "."
     # The site file reads its paths relative to its own directory. Absolute paths work in each directory.

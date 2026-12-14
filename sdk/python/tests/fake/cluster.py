@@ -88,7 +88,11 @@ class Cluster:
                 }
             )
         )
-        site = "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
+        (self.root / "hosts.yaml").write_text("all:\n  hosts:\n    a:\n    b:\n")
+        site = (
+            "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
+            "ansible: {inventory: hosts.yaml}\n"
+        )
         (self.root / "site.yaml").write_text(site)
 
     def close(self) -> None:

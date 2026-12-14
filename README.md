@@ -18,14 +18,16 @@ platform types (`Json`, `Node`, `reboot`...) from `ktest_api`.
 
 ```sh
 git clone <this repo> && cd ktest
-uv run ktest init --kubeconfig ~/.kube/config --ssh-user root --identity ~/.ssh/id_ed25519
+uv run ktest init --kubeconfig ~/.kube/config --from-ansible-inventory hosts.yaml \
+    --ssh-user root --identity ~/.ssh/id_ed25519
 uv run ktest doctor                     # checks the API and each node (SSH, sudo, clock, tools)
 uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 ```
 
-`ktest init` writes `site.yaml`. This file describes your cluster. To get the
-nodes from an Ansible inventory, add `--from-ansible-inventory <file> --group <group>`.
-The inventory names must be the Kubernetes node names.
+`ktest init` writes `site.yaml`. This file describes your cluster. The Ansible inventory is
+required: ktest reads the node addresses, users, groups and vars from it. `--group <group>` reads
+only one group. The inventory can list a node by its Kubernetes name or by its IP address. ktest
+matches each host to its Kubernetes node. `--set nodes=` accepts the name or the IP address.
 
 `uv run` installs Python 3.12+, ktest-api, PyYAML and click into `.venv`. The node agent is a Go
 binary. If Go is installed, ktest builds the agent when a node first needs it.

@@ -15,10 +15,15 @@ class SiteFileTest(unittest.TestCase):
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         os.environ.pop("KUBECONFIG", None)
 
-    def load(self, text: str) -> tuple[Site, Settings]:
+    def load(self, text: str, inventory: str = "ansible: {inventory: hosts.yaml}\n") -> tuple[Site, Settings]:
+        pathlib.Path(self.dir, "hosts.yaml").write_text("all:\n  hosts:\n    a:\n", encoding="utf-8")
         path = pathlib.Path(self.dir, "site.yaml")
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text + inventory, encoding="utf-8")
         return load(str(path))
+
+    def test_the_inventory_is_required(self) -> None:
+        with self.assertRaisesRegex(SiteError, "no Ansible inventory.*ktest init --from-ansible-inventory"):
+            self.load("kubeconfig: k\n", inventory="")
 
     def test_defaults_and_paths_relative_to_the_site_file(self) -> None:
         site, s = self.load("kubeconfig: k\n")
@@ -37,8 +42,10 @@ class SiteFileTest(unittest.TestCase):
                 self.load(text)
 
     def test_what_init_writes_loads_again(self) -> None:
-        opts = InitOptions(kubeconfig="/k", user="u", identity="/id")  # as the init command makes it
-        site, s = self.load(render(opts))
+        hosts = os.path.join(self.dir, "hosts.yaml")
+        pathlib.Path(hosts).write_text("all:\n  hosts:\n    a:\n", encoding="utf-8")
+        opts = InitOptions(kubeconfig="/k", user="u", identity="/id", inventory=hosts)  # as the init command makes it
+        site, s = self.load(render(opts), inventory="")
         self.assertEqual((site.ssh.user, site.ssh.become), ("u", "sudo"))
         self.assertTrue(s.results.dir.endswith("runs"))
 
