@@ -67,6 +67,7 @@ def load(path: str) -> tuple[Site, Settings]:
     return site, s
 
 
+@dataclass
 class InitOptions:
     kubeconfig: str = ""
     user: str = ""

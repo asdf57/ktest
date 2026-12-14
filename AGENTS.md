@@ -148,6 +148,9 @@ Exceptions:
 - Run `make test` after each change. It runs the three tools, the unit tests
   with coverage, and real `ktest run` commands against fake nodes. ktest-api has
   the same `make test`.
+- Give each ktest command a test in `sdk/python/tests/test_commands.py`. The test runs the
+  command as a user does: a process against the fake cluster. A unit test of the parts is not
+  sufficient. `test_each_command_has_a_test` fails if a command has no test.
 - Fix a pylint finding. Do not disable a check broadly.
 - Do not define a function inside a function. Put it at module level, and pass the values
   that it needs as arguments. A one-line lambda is permitted.

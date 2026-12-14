@@ -37,8 +37,7 @@ class SiteFileTest(unittest.TestCase):
                 self.load(text)
 
     def test_what_init_writes_loads_again(self) -> None:
-        opts = InitOptions()
-        opts.kubeconfig, opts.user, opts.identity = "/k", "u", "/id"
+        opts = InitOptions(kubeconfig="/k", user="u", identity="/id")  # as the init command makes it
         site, s = self.load(render(opts))
         self.assertEqual((site.ssh.user, site.ssh.become), ("u", "sudo"))
         self.assertTrue(s.results.dir.endswith("runs"))

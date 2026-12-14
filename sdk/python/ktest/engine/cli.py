@@ -326,6 +326,10 @@ def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
         raise ParamError("init: --kubeconfig is required (or set KUBECONFIG)")
     if opts.inventory and not opts.project_dir:
         opts.project_dir = "."
+    # The site file reads its paths relative to its own directory. Absolute paths work in each directory.
+    for name in ("kubeconfig", "identity", "certificate", "inventory", "project_dir"):
+        if path := getattr(opts, name):
+            setattr(opts, name, os.path.abspath(os.path.expanduser(path)))
     if os.path.exists(site) and not force:
         raise ParamError(f"init: {site} exists (use --force to replace it)")
     data = render(opts)
