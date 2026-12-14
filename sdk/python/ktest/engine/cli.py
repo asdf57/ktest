@@ -528,6 +528,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
     end, show the status of each run."""
     repeat = max(opts.repeat, 1)
     items = collect(scenarios, sets)
+    items = [items[i] for group in groups(items, opts.jobs) for i in group]  # the run order: [n/N] counts up
     env = load_env(ctx, site_path, out)
     directory = opts.resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)

@@ -105,6 +105,34 @@ class ParallelRunTest(unittest.TestCase):
         self.assertEqual(headers, ["1", "2"], output)  # in the order of the runs
         self.assertEqual(output.count("[results]"), 2, output)
 
+    def test_the_numbers_follow_the_run_order(self) -> None:
+        # a and c run together first (at the place of a), then b: the numbers are 1, 2, 3 in that order.
+        for name, decorator in (("a", "parallel=True"), ("b", ""), ("c", "parallel=True")):
+            (self.dir / f"{name}.py").write_text(
+                f"from ktest import scenario\n\n\n@scenario({decorator})\ndef {name}(t):\n    t.check('ok', True)\n",
+                encoding="utf-8",
+            )
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ktest.engine",
+                "run",
+                str(self.dir),
+                "--site",
+                str(self.cluster.root / "site.yaml"),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=dict(os.environ, **self.cluster.env()),
+            check=False,
+        )
+        output = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, output)
+        headers = re.findall(r"(?m)^━━ \[(\d)/3\] \S*?(\w)\.py", output)
+        self.assertEqual(headers, [("1", "a"), ("2", "c"), ("3", "b")], output)
+
     def test_serial_scenarios_run_one_after_the_other(self) -> None:
         code, output = self.sweep("", 2, "--jobs", "2")
         self.assertEqual(code, 1, output)  # the first test waits for the second test, and the wait times out
