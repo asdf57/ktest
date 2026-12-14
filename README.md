@@ -54,9 +54,10 @@ tests work in any directory. `ktest ls` lists the tests. If a path to
 in its own `scenarios/`:
 
 ```sh
-ktest ls                                # each test, with the question that it answers
+ktest ls                                # each test: its name, its file and the question that it answers
 ktest ls portmap                        # the tests in scenarios/portmap
 ktest run scenarios/cluster --site /work/site.yaml
+ktest run cordon --site /work/site.yaml # one test, by its name
 ```
 
 A local path has priority. Thus your own `scenarios/` directory in the current
@@ -174,7 +175,13 @@ uv run ktest run scenarios/examples/restart_kubelet.py --set node=beelink --set 
 uv run ktest describe scenarios/examples/restart_kubelet.py     # the docstring and params
 uv run ktest describe scenarios/cluster                         # a JSON list: one object for each test
 uv run ktest ls                                                 # all tests in scenarios/
+uv run ktest run restart_kubelet --set node=beelink             # the same test, by its name
 ```
+
+Each test has a name: the function name, or `@scenario(name="...")`. If an argument of `ktest run`,
+`ktest plan` or `ktest describe` is not a path, ktest finds the test with that name in its own
+`scenarios/`. ktest reads the files and does not import them. If two tests have the name, ktest
+stops and names both files. `ktest ls` shows the names.
 
 `ktest run` also takes more than one file, and directories. A directory gives
 each test in it and in its subdirectories: each `.py` file with a `@scenario`

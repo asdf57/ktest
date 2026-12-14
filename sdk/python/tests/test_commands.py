@@ -89,6 +89,15 @@ class CommandTest(unittest.TestCase):
         out = self.ktest("compare", str(sweep))
         self.assertRegex(out, r"x +median 1\.0 .*n=2")
 
+    def test_a_test_name_selects_its_file(self) -> None:
+        self.assertEqual(self.ktest("plan", "cordon", "pods").split(), ["cordon", "pods"])
+        self.assertIn('"name": "cordon"', self.ktest("describe", "cordon"))
+        proc = subprocess.run(
+            [sys.executable, "-m", "ktest.engine", "plan", "no_such_test"], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("no test has this name", proc.stderr + proc.stdout)
+
     def test_plan_ls_and_describe(self) -> None:
         self.assertEqual(self.ktest("plan", "s.py").split(), ["s"])
         self.assertIn("s.py", self.ktest("ls", "."))

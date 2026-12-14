@@ -186,42 +186,53 @@ def _run_one(ctx: Context, path: str, params: str, report: str, site: str) -> in
 def scenario_path(path: str) -> str:
     """The path of a test. A path that does not exist in the current directory is a path in the
     scenarios/ directory of ktest. Thus `scenarios/portmap` and `portmap` work in any directory, also
-    with an installed package."""
+    with an installed package. If that path does not exist too, `path` is the name of a test in the
+    scenarios/ directory of ktest, for example `cordon`.
+
+    Raises ParamError if no file and no test has that name, or if two tests have that name."""
     if os.path.exists(path):
         return path
     parts = os.path.normpath(path).split(os.sep)
     if parts[0] == "scenarios":
         parts = parts[1:]
     found = os.path.join(shipped("scenarios"), *parts)
-    return found if os.path.exists(found) else path
+    if os.path.exists(found):
+        return found
+    files = [f for f in scenario_files((shipped("scenarios"),)) if path in scenario_names(f)]
+    if len(files) > 1:
+        raise ParamError(f"two or more tests have the name {path!r}: {', '.join(files)}")
+    if not files:
+        raise ParamError(f"{path}: no file has this path, and no test has this name (ktest ls shows the tests)")
+    return files[0]
 
 
 @main.command("ls")
 @click.argument("path", default="")
 def ls_cmd(path: str) -> None:
-    """List the tests of ktest (or the tests in PATH), each with the first line of its docstring.
-    Each directory has its own line, and its files are indented below it. `ktest run` accepts the
-    directory and the file name joined."""
+    """List the tests of ktest (or the tests in PATH): the name, the file and the first line of the
+    docstring. Each directory has its own line, and its tests are indented below it. `ktest run`
+    accepts the name of a test, or the directory and the file name joined."""
     _finish(lambda _: _show_list(path))
 
 
 def _show_list(path: str) -> int:
     root = shipped("scenarios")
     files = scenario_files((scenario_path(path) if path else root,))
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     for f in files:
         inside = os.path.commonpath([os.path.abspath(f), root]) == root
         name = os.path.join("scenarios", os.path.relpath(f, root)) if inside else f
         with open(f, encoding="utf-8") as text:
             doc = ast.get_docstring(ast.parse(text.read(), f)) or ""
-        rows.append((name, doc.partition("\n")[0]))
-    width = max(len(os.path.basename(name)) for name, _ in rows) + 2
+        rows.append((name, ", ".join(scenario_names(f)), doc.partition("\n")[0]))
+    width = max(len(os.path.basename(name)) for name, _, _ in rows) + 2
+    names_width = max(len(names) for _, names, _ in rows) + 2
     directory = None
-    for name, doc in rows:
+    for name, names, doc in rows:
         if os.path.dirname(name) != directory:
             directory = os.path.dirname(name)
             click.echo(f"{directory or '.'}/")
-        click.echo(f"  {os.path.basename(name):<{width}}{doc}".rstrip())
+        click.echo(f"  {names:<{names_width}}{os.path.basename(name):<{width}}{doc}".rstrip())
     return 0
 
 
@@ -248,10 +259,16 @@ def scenario_files(paths: tuple[str, ...]) -> list[str]:
 
 
 def has_scenario(path: str) -> bool:
-    """True if the file has a top-level function with @scenario or @ktest.scenario. ktest reads the
-    file with ast and does not import it."""
+    """True if the file has a top-level function with @scenario or @ktest.scenario."""
+    return bool(scenario_names(path))
+
+
+def scenario_names(path: str) -> list[str]:
+    """The names of the tests in the file: the name= of @scenario, or else the function name.
+    ktest reads the file with ast and does not import it."""
     with open(path, encoding="utf-8") as f:
         tree = ast.parse(f.read(), path)
+    names = []
     for node in tree.body:
         if isinstance(node, ast.FunctionDef):
             for decorator in node.decorator_list:
@@ -262,8 +279,17 @@ def has_scenario(path: str) -> bool:
                     or isinstance(target, ast.Attribute)
                     and target.attr == "scenario"
                 ):
-                    return True
-    return False
+                    names.append(_given_name(decorator) or node.name)
+    return names
+
+
+def _given_name(decorator: ast.expr) -> str:
+    """The text of name= in @scenario(name="..."), or "" if the decorator does not give one."""
+    if isinstance(decorator, ast.Call):
+        for kw in decorator.keywords:
+            if kw.arg == "name" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                return kw.value.value
+    return ""
 
 
 @main.command("compare")

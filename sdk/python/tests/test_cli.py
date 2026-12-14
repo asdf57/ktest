@@ -55,7 +55,7 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(res.exit_code, 0, res.output)
         lines = res.output.splitlines()
         self.assertEqual(lines[0], "scenarios/cluster/")
-        self.assertTrue(lines[1].startswith("  cordon.py "), lines[1])
+        self.assertRegex(lines[1], r"^  cordon +cordon\.py +")
         self.assertIn("scenarios/portmap/", lines)
 
     def test_colors_do_not_change_the_text(self) -> None:
