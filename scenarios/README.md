@@ -47,7 +47,7 @@ restores the original portmap, sets the CNI label again, and deletes the namespa
 The reboot tests take two optional params. `reboot_command` is a command that reboots the
 node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
 label that the CNI DaemonSet needs, for example `lab/flannel=yes`. Without it,
-the result of the v0.8.6 reboot test depends on chance. `lib/portmap/`
+the result of the v0.8.6 reboot test depends on chance. `lib/portmap.py`
 describes the problem and the results on the lab node.
 
 ```sh

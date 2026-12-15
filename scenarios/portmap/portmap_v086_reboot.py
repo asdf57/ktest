@@ -10,32 +10,14 @@ the test counts the iptables, ip6tables and portmap processes, and the processes
 xtables lock. The counts start early in the boot. The test fails if the processes pile up, if a
 portmap call does not end, or if kubelet stops a CNI call at its 120 s limit.
 
-portmap_v087_reboot.py is the same test with the fixed portmap. For details, see lib/portmap/.
-
-The param `reboot_command` is a command that reboots the node, for example through a power
-controller. Default: systemctl reboot through SSH.
-
-The param `cni_hold_label` is the node label that the CNI DaemonSet needs, for example
-lab/flannel=yes. Without it, the test does not hold the CNI, and the result depends on whether the
-CNI is late by chance.
+portmap_v087_reboot.py is the same test with the fixed portmap. For details, see lib/portmap.py.
 """
 
-from portmap import V086, reboot_test
+from portmap import REBOOT_PARAMS, V086, reboot_test
 
-from ktest import Test, param, scenario
-
-PARAMS = {
-    "reboot_command": param(
-        str,
-        default="",
-        doc="a command on this machine that reboots the node (it gets KTEST_NODE and KTEST_BOOT_ID); empty: SSH",
-    ),
-    "cni_hold_label": param(
-        str, default="", doc="the node label key=value that the CNI DaemonSet needs; empty: no hold"
-    ),
-}
+from ktest import Test, scenario
 
 
-@scenario(params=PARAMS)
+@scenario(params=REBOOT_PARAMS)
 def portmap_v086_reboot(t: Test, reboot_command: str, cni_hold_label: str) -> None:
     reboot_test(t, V086, reboot_command, cni_hold_label)
