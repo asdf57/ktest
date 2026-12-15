@@ -7,6 +7,7 @@ test, see the [main README](../README.md).
 |---|---|
 | [`cluster/`](#cluster) | Kubernetes sanity tests |
 | [`portmap/`](#portmap) | the portmap pile-up tests (v0.8.6 and v0.8.7) |
+| [`portmap_installed/`](#portmap_installed) | the portmap pile-up tests on the portmap that is installed (v0.8.7) |
 | [`examples/`](#examples) | examples of the ktest features |
 | [`flannel/`](#flannel-boot-trials) | the Flannel boot trials of the lab |
 
@@ -47,12 +48,28 @@ restores the original portmap, sets the CNI label again, and deletes the namespa
 The reboot tests take two optional params. `reboot_command` is a command that reboots the
 node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
 label that the CNI DaemonSet needs, for example `lab/flannel=yes`. Without it,
-the result of the v0.8.6 reboot test depends on chance. `lib/portmap.py`
+the result of the v0.8.6 reboot test depends on chance. `scenarios/lib/portmap.py`
 describes the problem and the results on the lab node.
 
 ```sh
 uv run ktest run scenarios/portmap --site <site> --set cni_hold_label=lab/flannel=yes   # all four
 uv run ktest run scenarios/portmap/portmap_v086_delete.py --site <site>                # one test
+```
+
+## portmap_installed
+
+| File | What it checks |
+|---|---|
+| `portmap_installed_delete.py` | many pods stop without a pile-up of portmap processes on the xtables lock |
+| `portmap_installed_reboot.py` | after a reboot, many pods start again without this pile-up |
+
+These are the v0.8.7 tests of `portmap/` without the install. They use the
+portmap that is installed on the first node of the `workers` group. If that
+portmap is not v0.8.7, the test stops before it adds the load. The load, the
+checks, the params and the cleanup are the same as in `portmap/`.
+
+```sh
+uv run ktest run scenarios/portmap_installed --site <site> --set cni_hold_label=lab/flannel=yes
 ```
 
 ## examples

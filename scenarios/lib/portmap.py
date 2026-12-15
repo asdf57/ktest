@@ -1,4 +1,5 @@
-"""Shared code for the portmap tests (portmap_v086_*.py and portmap_v087_*.py).
+"""Shared code for the portmap tests: portmap/ installs a portmap release on the node, and
+portmap_installed/ tests the portmap that is installed on the node (install=False).
 
 The problem:
 In portmap v0.8.6, the DEL command has no `len(PortMaps) == 0` guard. Version v0.8.7 adds this
@@ -132,27 +133,29 @@ V087 = Version(
 # The two tests.
 
 
-def delete_test(t: Test, version: Version) -> None:
-    """Stop all work pods at the same time (scale to 0). Look for the pile-up while the pods stop."""
+def delete_test(t: Test, version: Version, install: bool = True) -> None:
+    """Stop all work pods at the same time (scale to 0). Look for the pile-up while the pods stop.
+    With install=False, the test uses the installed portmap, and it must be `version`."""
     node = t.nodes.group("workers")[0]
     with t.step("clean up leftovers", node=node):
         clean(t, node)
     try:
-        pods = prepare(t, node, version)
+        pods = prepare(t, node, version, install)
         watch(t, node, lambda: stop_pods(t, node, pods))
     finally:
         with t.step("cleanup", node=node):
             clean(t, node)
 
 
-def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: str) -> None:
+def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: str, install: bool = True) -> None:
     """Reboot the node that has the work pods. Look for the pile-up while the pods start again. The
-    samplers record from early in the boot, before containerd starts."""
+    samplers record from early in the boot, before containerd starts. With install=False, the test
+    uses the installed portmap, and it must be `version`."""
     node = t.nodes.group("workers")[0]
     with t.step("clean up leftovers", node=node):
         clean(t, node, cni_hold_label)
     try:
-        pods = prepare(t, node, version)
+        pods = prepare(t, node, version, install)
         watch(t, node, lambda: reboot(t, node, pods, reboot_command, cni_hold_label), whole_boot=True)
     finally:
         with t.step("cleanup", node=node):
@@ -172,12 +175,16 @@ def clean(t: Test, node: Node, cni_hold_label: str = "") -> None:
     t.k8s.delete("v1", "Namespace", NAMESPACE, wait="30m")
 
 
-def prepare(t: Test, node: Node, version: Version) -> int:
-    """Install portmap and add the load. Return the number of work pods."""
+def prepare(t: Test, node: Node, version: Version, install: bool) -> int:
+    """Install portmap (or check the installed portmap) and add the load. Return the number of work pods."""
     with t.step("preflight", node=node):
         preflight(t, node)
-    with t.step("install portmap " + version.tag, node=node):
-        install_portmap(t, node, version)
+    if install:
+        with t.step("install portmap " + version.tag, node=node):
+            install_portmap(t, node, version)
+    else:
+        with t.step("check the installed portmap", node=node):
+            check_installed(t, node, version)
     with t.step("add the Services", node=node):
         add_services(t, node)
     with t.step("start the work pods", node=node):
@@ -213,6 +220,15 @@ def install_portmap(t: Test, node: Node, version: Version) -> None:
         )
     node.replace_file(CNI_BIN_DIR + "/portmap", portmap_binary(version), mode="0755")
     t.log(f"{node.name}: portmap {version.tag} is installed ({first}: cniVersion {wanted})")
+
+
+def check_installed(t: Test, node: Node, version: Version) -> None:
+    """Make sure that the installed portmap is `version`. Without CNI_COMMAND, portmap writes its
+    version, for example "CNI portmap plugin v0.8.7"."""
+    about = node.run(f"{CNI_BIN_DIR}/portmap 2>&1", check=False).stdout.strip()
+    if version.tag not in about.split():
+        raise RuntimeError(f"{node.name}: {CNI_BIN_DIR}/portmap is {about!r}, not {version.tag}")
+    t.log(f"{node.name}: {about}")
 
 
 def portmap_binary(version: Version) -> bytes:
