@@ -54,7 +54,7 @@ def check_pods(t: Test) -> None:
 
     with t.step(f"the MTU of eth0 of each pod is {MTU}"):
         by_node = {pod.node: pod for pod in t.k8s.pods(NAMESPACE)}
-        found = nodes.run(lambda node: by_node[node.name].interface("eth0"))  # all pods at the same time
+        found = nodes.run(lambda node: by_node[node.name].netns.interface("eth0"))  # all pods at the same time
         for pod, eth0 in zip((by_node[node.name] for node in nodes), found):
             mtu = eth0.mtu if eth0 else None
             t.check(f"{pod.label}: the MTU of eth0 is {MTU}", mtu == MTU, node=pod.node, evidence={"mtu": mtu})

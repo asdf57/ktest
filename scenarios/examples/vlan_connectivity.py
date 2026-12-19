@@ -71,7 +71,7 @@ def run(t: Test, pair: NodeGroup, parent: str) -> None:
         apart = {node.name: names[1] for node, names in zip(pair, added)}
 
     with t.step("the interfaces are up and have their VLAN IDs"):
-        found = pair.run(lambda node: (node.interface(same[node.name]), node.interface(apart[node.name])))
+        found = pair.run(lambda node: (node.netns.interface(same[node.name]), node.netns.interface(apart[node.name])))
         for node, interfaces in zip(pair, found):
             for interface, vlan_id in zip(interfaces, (SAME_VLAN, plan[node.name][1])):
                 t.check(
@@ -83,7 +83,9 @@ def run(t: Test, pair: NodeGroup, parent: str) -> None:
 
     with t.step(f"the same VLAN ({SAME_VLAN}) connects in both directions"):
         # Both nodes probe at the same time.
-        results = pair.run(lambda n: n.probe(other[n.name].at(same[other[n.name].name])).via(same[n.name]).run())
+        results = pair.run(
+            lambda n: n.netns.probe(other[n.name].netns.at(same[other[n.name].name])).via(same[n.name]).run()
+        )
         for node, result in zip(pair, results):
             t.check(result.expect_reachable())
             t.check(result.expect_path(out=same[node.name], arrives_on=same[other[node.name].name]))
@@ -91,7 +93,7 @@ def run(t: Test, pair: NodeGroup, parent: str) -> None:
 
     with t.step("different VLAN tags stay apart in both directions"):
         results = pair.run(
-            lambda n: n.probe(other[n.name].at(apart[other[n.name].name])).via(apart[n.name]).count(2).run()
+            lambda n: n.netns.probe(other[n.name].netns.at(apart[other[n.name].name])).via(apart[n.name]).count(2).run()
         )
         for result in results:
             t.check(result.expect_unreachable())

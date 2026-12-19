@@ -33,13 +33,13 @@ def pause_pod(namespace: str, name: str, node: str) -> JSON:
 def probe_pods(source: Pod, pods: list[Pod], mtu: int) -> list[tuple[ProbeResult, Expectation]]:
     """Probe each other pod from the source pod: 5 pings, then the path MTU. expect_mtu sends packets
     too, so it runs here, in the thread of the node, not in the checks."""
-    results = [source.probe(d).count(5).run() for d in pods if d is not source]
+    results = [source.netns.probe(d.netns).count(5).run() for d in pods if d is not source]
     return [(r, r.expect_mtu(mtu)) for r in results]
 
 
 def probe_from_node(node: Node, pods: list[Pod]) -> list[tuple[Pod, ProbeResult]]:
     """Probe each pod on the other nodes from the node."""
-    return [(pod, node.probe(pod).run()) for pod in pods if pod.node != node.name]
+    return [(pod, node.netns.probe(pod.netns).run()) for pod in pods if pod.node != node.name]
 
 
 @scenario()
@@ -70,7 +70,7 @@ def run(t: Test, namespace: str) -> None:
     mtus: dict[str, int] = {}  # the MTU of eth0 of each pod
     with t.step("each pod has a working eth0"):
         # The nodes read eth0 of their pods at the same time.
-        found = NodeGroup(nodes).run(lambda node: by_node[node.name].interface("eth0"))
+        found = NodeGroup(nodes).run(lambda node: by_node[node.name].netns.interface("eth0"))
         for pod, eth0 in zip((by_node[node.name] for node in nodes), found):
             mtus[pod.name] = eth0.mtu if eth0 else 0
             t.check(

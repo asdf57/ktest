@@ -51,14 +51,14 @@ def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
                 return
 
         with t.step("the rule is there", node=node):
-            rules = node.tc(dev)
+            rules = node.netns.tc(dev)
             t.check(rules.expect_qdisc("clsact"))
             t.check(rules.expect_filter("ingress", kind="flower", match=ICMP, offloaded=offloaded))
 
         with t.step("the rule matches traffic", node=node):
-            before = node.tc(dev).packets("ingress", kind="flower", match=ICMP)
-            t.check(sender.probe(node).count(PINGS).run().expect_reachable())
-            after = node.tc(dev).packets("ingress", kind="flower", match=ICMP)
+            before = node.netns.tc(dev).packets("ingress", kind="flower", match=ICMP)
+            t.check(sender.netns.probe(node.netns).count(PINGS).run().expect_reachable())
+            after = node.netns.tc(dev).packets("ingress", kind="flower", match=ICMP)
             t.check(
                 f"the filter counts the {PINGS} pings",
                 after - before >= PINGS,

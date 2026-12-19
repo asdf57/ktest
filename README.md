@@ -277,8 +277,8 @@ uses sudo, and its docstring tells this.
 ```python
 node.file("/run/flannel/subnet.env")        # the content, or None if the file does not exist
 node.has_file("/etc/cni/net.d/10-flannel.conflist")
-node.interfaces()                           # name, kind, vlan_id, mtu, up, addresses
-node.interface("eth0")                      # one interface, or None (also pod.interface)
+node.netns.interfaces()                     # name, kind, vlan_id, mtu, up, addresses
+node.netns.interface("eth0")                # one interface, or None (also pod.netns.interface)
 node.pods()                                 # the pods on this node
 node.k8s_object()                           # the Node object from the API
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
@@ -579,15 +579,16 @@ node.reboot()
 The task waits until the API reports a new boot ID, then waits `delay`
 seconds, then runs the function.
 
-### Network endpoints
+### Network namespaces
 
-Nodes and pods are network endpoints. `pod.run(cmd)` runs in the network
-namespace of the pod, with the tools of its node.
+A node has a host network namespace (`node.netns`), and a pod has one network
+namespace (`pod.netns`). `pod.netns.run(cmd)` runs in the namespace of the pod,
+with the tools of its node.
 
 ```python
-t.check(a.probe(b).count(5).run().expect_reachable())
-t.check(a.probe(b).run().expect_mtu(1450))
-t.check(node.tc("eth0").expect_filter("ingress", "flower", offloaded=True))
+t.check(a.netns.probe(b.netns).count(5).run().expect_reachable())
+t.check(a.netns.probe(b.netns).run().expect_mtu(1450))
+t.check(node.netns.tc("eth0").expect_filter("ingress", "flower", offloaded=True))
 ```
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
