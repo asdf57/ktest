@@ -582,8 +582,8 @@ seconds, then runs the function.
 ### Network namespaces
 
 A node has a host network namespace (`node.netns`), and a pod has one network
-namespace (`pod.netns`). `pod.netns.run(cmd)` runs in the namespace of the pod,
-with the tools of its node.
+namespace (`pod.netns`). `pod.netns.run(["ip", "route"])` runs an exact command in the
+namespace of the pod, with the tools of its node.
 
 ```python
 t.check(a.netns.probe(b.netns).count(5).run().expect_reachable())
