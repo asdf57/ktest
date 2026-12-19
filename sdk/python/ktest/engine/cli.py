@@ -366,7 +366,8 @@ def _show_nodes(site: str) -> int:
     rows = [("NAME", "INVENTORY", "ADDRESS", "CLUSTER", "GROUPS")]
     with Platform(**platform_keywords(load(site))) as api:
         for n in api.nodes:
-            rows.append((n.name, n.inventory_name, n.address, "yes" if n.in_cluster else "no", ",".join(n.groups)))
+            cluster = "yes" if n.in_cluster else "no"
+            rows.append((n.name, n.inventory_name, n.address, cluster, ",".join(n.inventory.groups)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
     for r in rows:
         click.echo("  ".join(f"{v:<{w}}" for v, w in zip(r, widths)) + "  " + r[-1])

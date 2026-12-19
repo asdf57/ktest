@@ -271,7 +271,7 @@ t.log(f"pods: {n}")                                      # a line with the time;
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
 and `.json_list()`. A node command runs as the SSH user. Use `sudo=True` to run it as
-root. A method that needs root for its own work (`node.journal()`, `node.replace_file()`)
+root. A method that needs root for its own work (`node.journal.entries()`, `node.replace_file()`)
 uses sudo, and its docstring tells this.
 
 ```python
@@ -291,15 +291,15 @@ sandboxes = node.run("crictl pods -o json").json().objs("items")
 sandboxes[0].str("metadata", "name")
 ```
 
-`node.journal()` reads the journal entries of one boot. journalctl applies the
+`node.journal.entries()` reads the journal entries of one boot. journalctl applies the
 filters on the node. Thus only the matching entries come back:
 
 ```python
-node.journal(units=["kubelet.service"], priority="0..3", since=0, until=60)  # times: seconds since boot
-node.journal(identifiers=["kernel"], grep=r"(?i)link is (up|down)", since="-10m")
-node.journal(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
-node.journal(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")        # the local time of the node
-node.journal(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
+node.journal.entries(units=["kubelet.service"], priority="0..3", since=0, until=60)  # times: seconds since boot
+node.journal.entries(identifiers=["kernel"], grep=r"(?i)link is (up|down)", since="-10m")
+node.journal.entries(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
+node.journal.entries(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")        # the local time of the node
+node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
 ```
 
 JSON values are `Json` objects. Read them with `.str`, `.int`, `.float`,
@@ -314,7 +314,7 @@ To run on all nodes at the same time, give `t.nodes.run` a function:
 ```python
 uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)
 target = t.nodes.group("workers")[0]     # the first node of an inventory group, by name
-port = target.hostvars["api_port"]
+port = target.inventory.hostvars["api_port"]
 ```
 
 `t.nodes.run` returns the results in node order. If a function raises an

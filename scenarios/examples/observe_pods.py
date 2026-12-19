@@ -105,7 +105,7 @@ def run(t: Test, pods: int, target: Node) -> None:
     t.metric("max_concurrent_cni_processes", execs.int("max_concurrent", default=0), node=target)
     t.metric("xtables_lock_held_seconds", lock.float("held_seconds", default=0), unit="s", node=target)
 
-    timeline = target.boot_timeline(
+    timeline = target.systemd.boot_timeline(
         units=["containerd.service", "kubelet.service"], files=["/etc/cni/net.d"], processes=["kubelet"]
     )
     t.artifact("boot-timeline.json", dataclasses.asdict(timeline))
@@ -119,7 +119,7 @@ def run(t: Test, pods: int, target: Node) -> None:
         evidence={"units": {name: vars(unit) for name, unit in timeline.units.items()}},
     )
     t.check("no systemd unit failed", not timeline.failed, severity="warn", node=target, evidence=timeline.failed)
-    sandboxes = target.journal(
+    sandboxes = target.journal.entries(
         units=["containerd.service"],
         grep=r"RunPodSandbox",
         group=r"RunPodSandbox for &PodSandboxMetadata\{Name:([a-z-]+)",
