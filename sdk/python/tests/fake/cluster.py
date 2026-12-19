@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import override
 
 from ktest_api import Json
-from ktest_api._json import get_dict, get_str, loads
 
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
@@ -53,14 +52,14 @@ class Run:
     dir: pathlib.Path
 
     def verdicts(self) -> Json:
-        return Json(get_dict(loads((self.dir / "verdicts.json").read_text())))
+        return Json(json.loads((self.dir / "verdicts.json").read_text()))
 
     def checks(self) -> dict[str, str]:
         """The verdict of each check, by check name."""
         return {c.str("name"): c.str("verdict") for c in self.verdicts().objs("checks")}
 
     def timeline(self) -> list[str]:
-        return [get_str(loads(line), "name") for line in (self.dir / "timeline.jsonl").read_text().splitlines()]
+        return [str(json.loads(line)["name"]) for line in (self.dir / "timeline.jsonl").read_text().splitlines()]
 
 
 class Cluster:
@@ -89,11 +88,7 @@ class Cluster:
             )
         )
         (self.root / "hosts.yaml").write_text("all:\n  hosts:\n    a:\n    b:\n")
-        site = (
-            "kubeconfig: kubeconfig\ndiscover: false\nnodes: [{name: a, address: a}, {name: b, address: b}]\n"
-            "ansible: {inventory: hosts.yaml}\n"
-        )
-        (self.root / "site.yaml").write_text(site)
+        (self.root / "site.yaml").write_text("kubeconfig: kubeconfig\nansible: {inventory: hosts.yaml}\n")
 
     def close(self) -> None:
         self.api.shutdown()

@@ -1,10 +1,14 @@
-"""The `t` object that a test receives. It gives the platform objects (t.node, t.k8s, t.wait)
-and the test functions: checks, metrics, artifacts, steps, background tasks and observations."""
+"""The `t` object that a test receives. It gives the platform objects (t.node, t.k8s, t.wait,
+t.ansible) and the test functions: checks, metrics, artifacts, steps, shell commands, background
+tasks and observations."""
 
 import contextlib
 import dataclasses
 import json
 import logging
+import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -12,23 +16,21 @@ import traceback
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence, Sized
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union
 
-from ktest_api import Cancelled, Duration, Expectation, JSONInput, JSONValue, Json, Node, Platform, Result, WaitResult
-from ktest_api import seconds
-from ktest_api._api import PROGRESS_EVERY
-from ktest_api._current import call
-from ktest_api._json import plain
+from ktest_api import CommandFailed, Duration, Expectation, JSONInput, JSONValue, Json, KtestError, Node, Platform
+from ktest_api import Result, WaitResult, seconds
 
 from . import _run
 from ._explain import explain
+from ._run import Cancelled
 from .observe import Observation, Observer
 
 if TYPE_CHECKING:
-    from ktest_api.engine.engine import Engine
     from _typeshed import DataclassInstance
 
 T = TypeVar("T")
 
 STEP_DURATION_FROM = 10.0  # seconds: a step that takes this long logs its duration at the end
+PROGRESS_EVERY = 60.0  # seconds: t.progress logs a line this often
 
 # The data that check(evidence=) and artifact() take: JSON data. Dataclasses (a Pod, an Interface,
 # a BootTimeline...) can be at any level in it.
@@ -58,6 +60,55 @@ def _name(node: Node | str | None) -> str | None:
     return node.name if isinstance(node, Node) else node
 
 
+def _shell(cmd: str, cwd: str, env: dict[str, str], timeout: float, stream: bool) -> Result:
+    """Run sh -c cmd in its own process group. Kill the group when the command ends early (a timeout,
+    Ctrl-C). With stream, log each line when it arrives.
+
+    Raises KtestError if the command cannot start or does not end in time."""
+    started = time.monotonic()
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - the command of the test
+            ["sh", "-c", cmd],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as e:
+        raise KtestError(f"local command: {e}") from e
+    out: list[str] = []
+    err: list[str] = []
+    readers = [
+        threading.Thread(target=_read_lines, args=(pipe, lines, stream), daemon=True)
+        for pipe, lines in ((proc.stdout, out), (proc.stderr, err))
+    ]
+    try:
+        for r in readers:
+            r.start()
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        raise KtestError(f"local command: no end after {timeout:.0f}s: {cmd}") from None
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        for r in readers:
+            r.join(5)
+    return Result(proc.returncode, "".join(out), "".join(err), time.monotonic() - started)
+
+
+def _read_lines(pipe: Iterable[str] | None, lines: list[str], stream: bool) -> None:
+    """Read a pipe to its end. Keep each line, and log it if stream is set."""
+    for line in pipe or ():
+        lines.append(line)
+        if stream:
+            log.info("shell| %s", line.rstrip("\n"))
+
+
 class Background:
     """A function that runs in a thread until the test ends or until stop(). ktest calls it as
     fn(stopping). `stopping` is a threading.Event that ktest sets when the function must stop.
@@ -76,19 +127,23 @@ class Background:
             pass
         except BaseException as e:
             text = traceback.format_exc()
-            call(_run.run().engine, _run.run().error, message=f"background {self.name}: {e}\n{text}")
+            _run.run().error(f"background {self.name}: {e}\n{text}")
 
     def stop(self, timeout: Duration = 30) -> None:
         self.stopping.set()
         self._thread.join(seconds(timeout))
 
 
-class Test(Platform):
-    """The object that a test receives as `t`: the platform (ktest_api.Platform: nodes, k8s, wait,
+class Test:
+    """The object that a test receives as `t`: the objects of the platform (nodes, k8s, wait,
     ansible), and the functions of a test."""
 
-    def __init__(self, info: Json, engine: "Engine") -> None:
-        super().__init__(engine=engine)
+    def __init__(self, info: Json, platform: Platform, site_dir: str = "") -> None:
+        self.nodes = platform.nodes
+        self.k8s = platform.k8s
+        self.wait = platform.wait
+        self.ansible = platform.ansible
+        self._site_dir = site_dir or os.getcwd()
         self.name: str = info.str("scenario")  # the test name: use it for fixed resource names
         self.run_id: str = info.str("run_id")  # for the run directory, not for resource names
         self.run_dir: str = info.str("run_dir")
@@ -96,18 +151,41 @@ class Test(Platform):
         self._background: list[Background] = []
         self._observer: Observer | None = None
 
+    def node(self, name: str) -> Node:
+        """The node with this name: the Kubernetes name, the inventory name or the SSH address.
+
+        Raises KtestError if no node has the name."""
+        return self.nodes.get(name)
+
+    def shell(
+        self,
+        cmd: str,
+        timeout: Duration = 60,
+        check: bool = True,
+        env: dict[str, str] | None = None,
+        cwd: str = "",
+        stream: bool = False,
+    ) -> Result:
+        """Run sh -c cmd on this machine, in the directory cwd. A relative cwd is relative to the
+        directory of the site file. Without cwd: the directory of the site file. With stream=True, the
+        log also shows each line of the output when it arrives ("shell| <line>").
+
+        Raises KtestError if cwd is not a directory or the command does not end in time. Raises
+        CommandFailed if check=True and the exit code is not 0."""
+        directory = os.path.join(self._site_dir, os.path.expanduser(cwd)) if cwd else self._site_dir
+        if not os.path.isdir(directory):
+            raise KtestError(f"local command: {directory} is not a directory")
+        res = _shell(cmd, directory, {**os.environ, **(env or {})}, seconds(timeout), stream)
+        if check and not res.ok:
+            raise CommandFailed("local", cmd, res)
+        return res
+
     def log(self, message: object) -> None:
         """Write a line to the log of the run: the terminal and log.txt."""
         log.info(str(message))
 
     def _event(self, name: str, node: Node | str | None = None, **attrs: JSONInput) -> None:
-        call(
-            self._engine,
-            _run.run().event,
-            name=name,
-            node=_name(node),
-            attrs={k: plain(v) for k, v in attrs.items()} or None,
-        )
+        _run.run().event(name, _name(node), {k: _as_json(v) for k, v in attrs.items()} or None)
 
     def check(
         self,
@@ -137,40 +215,24 @@ class Test(Platform):
         compared = None
         if not ok and (found := explain(sys._getframe(1))):  # pylint: disable=protected-access
             compared = {"expression": found[0], "values": found[1]}
-        call(
-            self._engine,
-            _run.run().check,
-            name=name,
-            ok=bool(ok),
-            severity=severity,
-            node=_name(node),
-            evidence=_as_json(evidence),
-            compared=compared,
-        )
+        _run.run().check(name, bool(ok), severity, _name(node), _as_json(evidence), compared)
         return bool(ok)
 
     def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:
         """Record a number to compare between runs (metrics.json, timeline)."""
-        call(self._engine, _run.run().metric, name=name, value=float(value), unit=unit or None, node=_name(node))
+        _run.run().metric(name, float(value), unit or None, _name(node))
 
     def artifact(self, name: str, content: Evidence) -> str:
         """Write text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run directory.
         Returns the path of the file."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
-        return call(self._engine, _run.run().write_artifact, name=name, content=text)
+        return _run.run().write_artifact(name, text)
 
     def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
         """At the end of the run, run cmd on the node and write its output to collect/<node>/<name> in
         the run directory. The collectors run after the test function returns."""
-        call(
-            self._engine,
-            _run.run().register_collector,
-            node=node.name if isinstance(node, Node) else node,
-            name=name,
-            cmd=cmd,
-            sudo=sudo,
-        )
+        _run.run().register_collector(_name(node) or "", name, cmd, sudo)
 
     def after_new_boot(
         self, name: str, node: "Node | str", action: Callable[[], object], delay: Duration = 0

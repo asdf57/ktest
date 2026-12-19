@@ -18,16 +18,14 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import KtestError, Platform
-from ktest_api.engine.ansible import AnsibleError, Runner
-from ktest_api.engine.engine import Env
-from ktest_api.engine.proc import Context, background
+from ktest_api import KtestError, Node, Platform
 
 from .._paths import sdk_path, shipped
 from ..cli import fail, site_option
 from .core import (
     Options,
     ParamError,
+    RunEnv,
     describe,
     interrupted,
     is_terminal,
@@ -40,7 +38,7 @@ from .core import (
 )
 from .results import ERROR, FAILED, PASSED, STOPPED, first_line, write_json
 from .schedule import Item, groups, plan_text
-from .site import InitOptions, load, render
+from .site import InitOptions, load, platform_keywords, render
 
 
 class Commands(click.Group):
@@ -98,10 +96,10 @@ def main() -> None:
     """ktest: tests for Kubernetes nodes."""
 
 
-def _finish(fn: Callable[[Context], int | None]) -> None:
+def _finish(fn: Callable[[], int | None]) -> None:
     """Run a built-in command and exit with its code. An error gives `ktest: <error>` and code 2."""
     try:
-        code = fn(background()) or 0
+        code = fn() or 0
     except Exception as e:
         fail(e)
     sys.exit(code)
@@ -156,15 +154,15 @@ def run_cmd(
         raise click.UsageError("Missing argument 'PATHS...'.")
     found = tuple(scenario_path(p) for p in paths)
     if show_help:
-        _finish(lambda _: _show_description(found, False))
-    _finish(lambda ctx: _run_paths(ctx, site, found, list(sets), Sweep(repeat, resume, jobs, full)))
+        _finish(lambda: _show_description(found, False))
+    _finish(lambda: _run_paths(site, found, list(sets), Sweep(repeat, resume, jobs, full)))
 
 
-def _run_paths(ctx: Context, site: str, paths: tuple[str, ...], sets: list[str], opts: "Sweep") -> int:
+def _run_paths(site: str, paths: tuple[str, ...], sets: list[str], opts: "Sweep") -> int:
     """One run for one test file, or a sweep for more."""
     if len(paths) == 1 and not os.path.isdir(paths[0]) and opts.repeat == 1 and not opts.resume:
-        return run(ctx, Options(site, paths[0], sets, sys.stdout))
-    return sweep(ctx, site, scenario_files(paths), sets, opts, sys.stdout)
+        return run(Options(site, paths[0], sets, sys.stdout))
+    return sweep(site, scenario_files(paths), sets, opts, sys.stdout)
 
 
 @main.command("plan")
@@ -175,7 +173,7 @@ def _run_paths(ctx: Context, site: str, paths: tuple[str, ...], sets: list[str],
 def plan_cmd(paths: tuple[str, ...], sets: tuple[str, ...], repeat: int, jobs: int) -> None:
     """Show the schedule of `ktest run PATHS`, and run nothing. The schedule shows the order of the
     tests, the tests that run alone, and the tests that run together."""
-    _finish(lambda _: _show_plan(paths, list(sets), repeat, jobs))
+    _finish(lambda: _show_plan(paths, list(sets), repeat, jobs))
 
 
 def _show_plan(paths: tuple[str, ...], sets: list[str], repeat: int, jobs: int) -> int:
@@ -191,14 +189,13 @@ def _show_plan(paths: tuple[str, ...], sets: list[str], repeat: int, jobs: int) 
 @site_option
 def run_one_cmd(path: str, params: str, report: str, site: str) -> None:
     """Do one run of a group of parallel runs. The sweep starts this command."""
-    _finish(lambda ctx: _run_one(ctx, path, params, report, site))
+    _finish(lambda: _run_one(path, params, report, site))
 
 
-def _run_one(ctx: Context, path: str, params: str, report: str, site: str) -> int:
-    env = load_env(ctx, site, sys.stdout)
-    code, run_dir = run_scenario(
-        ctx, env, path, describe(path), json.loads(params), Options(site, path, [], sys.stdout)
-    )
+def _run_one(path: str, params: str, report: str, site: str) -> int:
+    env = load_env(site)
+    with env.platform:
+        code, run_dir = run_scenario(env, path, describe(path), json.loads(params), Options(site, path, [], sys.stdout))
     write_json(report, {"code": code, "run_dir": run_dir})
     return code
 
@@ -233,7 +230,7 @@ def ls_cmd(path: str, full: bool) -> None:
     """List the tests of ktest (or the tests in PATH): the name, the file and the first line of the
     docstring. Each directory has its own line, and its tests are indented below it. `ktest run`
     accepts the name of a test, or the directory and the file name joined."""
-    _finish(lambda _: _show_list(path, full))
+    _finish(lambda: _show_list(path, full))
 
 
 def _show_list(path: str, full: bool) -> int:
@@ -323,7 +320,7 @@ def _given_name(decorator: ast.expr) -> str:
 @click.argument("dirs", nargs=-1, required=True)
 def compare_cmd(dirs: tuple[str, ...]) -> None:
     """Show the metrics of each test over the runs of a sweep (or of run directories)."""
-    _finish(lambda _: compare(list(dirs), sys.stdout))
+    _finish(lambda: compare(list(dirs), sys.stdout))
 
 
 @main.command("describe")
@@ -332,7 +329,7 @@ def compare_cmd(dirs: tuple[str, ...]) -> None:
 def describe_cmd(paths: tuple[str, ...], as_json: bool) -> None:
     """Show the help of tests: the docstring and the params. A path is a test name, a test file or a
     directory, as in `ktest run`."""
-    _finish(lambda _: _show_description(tuple(scenario_path(p) for p in paths), as_json))
+    _finish(lambda: _show_description(tuple(scenario_path(p) for p in paths), as_json))
 
 
 def _show_description(found: tuple[str, ...], as_json: bool) -> int:
@@ -362,12 +359,12 @@ def _help_text(path: str, info: dict[str, Any]) -> str:
 def ls_inv_cmd(site: str) -> None:
     """List the nodes. A node is selected by each of its names: the Kubernetes name, the name in the
     inventory, and the SSH address (for example `--set nodes=<any of them>`)."""
-    _finish(lambda _: _show_nodes(site))
+    _finish(lambda: _show_nodes(site))
 
 
 def _show_nodes(site: str) -> int:
     rows = [("NAME", "INVENTORY", "ADDRESS", "CLUSTER", "GROUPS")]
-    with Platform(site=load(site)[0]) as api:
+    with Platform(**platform_keywords(load(site))) as api:
         for n in api.nodes:
             rows.append((n.name, n.inventory_name, n.address, "yes" if n.in_cluster else "no", ",".join(n.groups)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
@@ -380,7 +377,7 @@ def _show_nodes(site: str) -> int:
 @site_option
 def doctor_cmd(site: str) -> None:
     """Check the site: the API, SSH, sudo, the clocks, and the tools on each node."""
-    _finish(lambda ctx: doctor(ctx, site, sys.stdout))
+    _finish(lambda: doctor(site, sys.stdout))
 
 
 @main.command("init")
@@ -390,20 +387,18 @@ def doctor_cmd(site: str) -> None:
 @click.option("--identity", default="", help="The SSH private key.")
 @click.option("--certificate", default="", help="The SSH certificate.")
 @click.option("--proxy-jump", default="", help="The SSH jump host.")
-@click.option("--become", default="sudo", type=click.Choice(["sudo", "none"]))
 @click.option(
     "--from-ansible-inventory",
     "inventory",
     required=True,
     metavar="INVENTORY",
-    help="The Ansible inventory (required). ktest reads the node addresses, users, groups and vars from it.",
+    help="The Ansible inventory (required). Its hosts are the nodes, with their users, groups and vars.",
 )
-@click.option("--group", default="", help="The inventory group to read (default: all).")
 @click.option("--ansible-project-dir", "project_dir", default="", help="The base directory for ansible.play paths.")
 @click.option("--force", is_flag=True, help="Replace a site file that exists.")
 def init_cmd(site: str, force: bool, **fields: str) -> None:
-    """Write a site file (nodes, SSH, kubeconfig)."""
-    _finish(lambda _: init_site(site, force, InitOptions(**fields), sys.stdout))
+    """Write a site file (kubeconfig, SSH, Ansible inventory)."""
+    _finish(lambda: init_site(site, force, InitOptions(**fields), sys.stdout))
 
 
 def init_site(site: str, force: bool, opts: InitOptions, out: TextIO) -> int:
@@ -519,18 +514,24 @@ class _SweepState:
         return "\n".join(lines) + "\n"
 
 
-def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], opts: Sweep, out: TextIO) -> int:
+def sweep(site_path: str, scenarios: list[str], sets: list[str], opts: Sweep, out: TextIO) -> int:
     """Run each test `repeat` times in alternating order (all one time, then all again). Thus a slow
     change in the system has the same effect on each test. In a round, the tests with parallel=True
     run together (schedule.groups). Before the first run, check the params of all tests. A resumed
     sweep skips the finished runs and runs the other runs again. A sweep stops after a run that
     stopped before its end (exit code 3: the site can have leftovers), or after an interrupt. At the
     end, show the status of each run."""
-    repeat = max(opts.repeat, 1)
     items = collect(scenarios, sets)
     items = [items[i] for group in groups(items, opts.jobs) for i in group]  # the run order: [n/N] counts up
-    env = load_env(ctx, site_path, out)
-    directory = opts.resume or os.path.join(env.settings.results.dir, "sweep-" + stamp())
+    env = load_env(site_path)
+    with env.platform:
+        return _sweep(env, site_path, items, opts, out)
+
+
+def _sweep(env: RunEnv, site_path: str, items: list[Item], opts: Sweep, out: TextIO) -> int:
+    """The runs of a sweep, with the open platform of the site."""
+    repeat = max(opts.repeat, 1)
+    directory = opts.resume or os.path.join(env.site.results.dir, "sweep-" + stamp())
     os.makedirs(directory, exist_ok=True)
     state = _SweepState(items, repeat, directory, out)
     state.say(
@@ -547,7 +548,7 @@ def sweep(ctx: Context, site_path: str, scenarios: list[str], sets: list[str], o
                 item = items[index % len(items)]
                 state.say(f"\n━━ {state.label(index)}\n")
                 code, run_dir = run_scenario(
-                    ctx, env, item.path, item.scenario, item.params, Options(site_path, item.path, [], out)
+                    env, item.path, item.scenario, item.params, Options(site_path, item.path, [], out)
                 )
                 state.finish(index, code, run_dir)
                 continue
@@ -823,34 +824,37 @@ NODE_TOOLS = [
 ]
 
 
-def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
+def doctor(site_path: str, out: TextIO) -> int:
     """Check the API, and each node over SSH: sudo, the clock and the tools. Return 1 if a node is not usable."""
-    env = load_env(ctx, site_path, out)
+    env = load_env(site_path)
+    with env.platform:
+        return _doctor(env, out)
+
+
+def _doctor(env: RunEnv, out: TextIO) -> int:
+    """The checks of doctor, with the open platform of the site."""
+    k8s, nodes = env.platform.k8s, list(env.platform.nodes)
     try:
-        server = env.kube.server_version(ctx)
-    except Exception as e:
-        raise KtestError(f"API {env.kube.host}: {e}") from None
+        server = k8s.version()
+    except KtestError as e:
+        raise KtestError(f"API {k8s.api.host}: {e}") from None
     out.write(f"site:     {env.site.path}\n")
-    out.write(f"cluster:  {env.kube.host} (kubernetes {server}), {len(env.nodes)} nodes\n")
-    try:
-        Runner(env.site.ansible).available()
-        out.write(
-            f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", '
-            f'inventory "{env.site.ansible.inventory}"\n'
-        )
-    except AnsibleError as e:
-        out.write(f"ansible:  not available ({e}). A call to ansible.play fails.\n")
+    out.write(f"cluster:  {k8s.api.host} (kubernetes {server}), {len(nodes)} nodes\n")
+    if shutil.which("ansible-playbook"):
+        out.write(f'ansible:  project dir "{env.site.ansible.project_dir}", inventory "{env.site.ansible.inventory}"\n')
+    else:
+        out.write("ansible:  ansible-playbook is not installed. A call to ansible.play fails.\n")
     sdk = sdk_path()
     out.write(f"sdk:      {sdk} ({sys.executable})\n\n")
-    reports: list[dict[str, Any]] = [{} for _ in env.nodes]
-    threads = [threading.Thread(target=_check_into, args=(ctx, env, i, reports)) for i in range(len(env.nodes))]
+    reports: list[dict[str, Any]] = [{} for _ in nodes]
+    threads = [threading.Thread(target=_check_into, args=(n, i, reports)) for i, n in enumerate(nodes)]
     for th in threads:
         th.start()
     for th in threads:
         th.join()
     code = 0
     rows = [["NODE", "ADDRESS", "SSH", "SUDO", "SKEW", "KERNEL / MISSING TOOLS"]]
-    for rep, n in zip(reports, env.nodes, strict=True):
+    for rep, n in zip(reports, nodes, strict=True):
         addr = f"{n.user}@{n.address}" if n.user else n.address
         if rep.get("err"):
             code = 1
@@ -864,13 +868,11 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     return code
 
 
-def _check_into(ctx: Context, env: Env, i: int, reports: list[dict[str, Any]]) -> None:
-    reports[i] = check_node(ctx, env, i)
+def _check_into(n: Node, i: int, reports: list[dict[str, Any]]) -> None:
+    reports[i] = check_node(n)
 
 
-def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
-    n = env.nodes[i]
-    cctx = ctx.with_timeout(30)
+def check_node(n: Node) -> dict[str, Any]:
     script = (
         "cat /proc/sys/kernel/random/boot_id\nuname -r\ndate +%s.%N\nPATH=$PATH:/usr/sbin:/sbin\nfor t in "
         + " ".join(NODE_TOOLS)
@@ -878,7 +880,7 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
     )
     before = time.time_ns()
     try:
-        res = env.ssh.run(cctx, n, script, False)
+        res = n.run(script, timeout=30, check=False)
     except Exception as e:
         return {"err": str(e)}
     after = time.time_ns()
@@ -897,12 +899,10 @@ def check_node(ctx: Context, env: Env, i: int) -> dict[str, Any]:
         "kernel": lines[1],
         "skew": skew,
         "missing": [line.removeprefix("missing:") for line in lines[3:] if line.startswith("missing:")],
-        "sudo": "not used",
+        "sudo": "FAIL",
     }
-    if env.site.ssh.become == "sudo":
-        try:
-            sres = env.ssh.run(cctx, n, "true", True)
-            rep["sudo"] = "ok" if sres.rc == 0 else "FAIL"
-        except Exception:
-            rep["sudo"] = "FAIL"
+    try:
+        rep["sudo"] = "ok" if n.run("true", sudo=True, timeout=30, check=False).ok else "FAIL"
+    except KtestError:
+        pass
     return rep

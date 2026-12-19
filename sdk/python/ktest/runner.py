@@ -1,4 +1,4 @@
-"""Load a test file and run its @scenario function. The engine calls these functions in its own process."""
+"""Load a test file and run its @scenario function. The run calls these functions in its own process."""
 
 import importlib.util
 import inspect
@@ -6,10 +6,10 @@ import os
 import sys
 import traceback
 
-from ktest_api import Cancelled, Json
-from ktest_api._current import call
+from ktest_api import Json
 
 from . import _scenario
+from ._run import Cancelled
 from ._run import run as current
 from ._test import Test
 
@@ -45,10 +45,9 @@ def run(scenario: _scenario.Scenario) -> bool:
     """Run the test. Returns True if the test function reached its end, False if it raised an
     exception or was cancelled. Errors go to the run (run.error), not to the caller."""
     r = current()
-    info = Json(call(r.engine, r.info))
-    t = Test(info, r.engine)
+    t = Test(Json(r.info()), r.platform, os.path.dirname(r.site.path))
     try:
-        scenario.fn(t, **info.obj("params"))
+        scenario.fn(t, **t.params)
     except Cancelled:
         return False
     except BaseException:  # pylint: disable=broad-exception-caught  # the run records each error
@@ -63,7 +62,7 @@ def _report(text: str, prefix: str = "") -> None:
     sys.stderr.write(text)
     try:
         r = current()
-        call(r.engine, r.error, message=prefix + text.strip().splitlines()[-1] + "\n" + text)
+        r.error(prefix + text.strip().splitlines()[-1] + "\n" + text)
     except Cancelled:
         pass
 

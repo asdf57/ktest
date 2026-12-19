@@ -15,7 +15,6 @@ import secrets
 import shutil
 import signal
 import sys
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -24,17 +23,13 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import Cancelled, KtestError, seconds
-from ktest_api.engine.engine import Engine, Env, is_local
-from ktest_api.engine.engine import load_env as api_load_env
-from ktest_api.engine.kube import KubeError, ListOptions
-from ktest_api.engine.proc import Canceled, Context, background
-from ktest_api.engine.site import Node
+from ktest_api import KtestError, Node, Platform, seconds
 
 from .. import _run, runner
+from .._run import Cancelled
 from .._scenario import Scenario, _Missing
 from .results import EXIT_CODES, Results, print_verdicts, timestamp, write_json
-from .site import Settings
+from .site import Site, platform_keywords
 from .site import load as load_site
 
 # A signal sets this event when it stops a run. Then the sweep stops and does not continue.
@@ -217,17 +212,26 @@ def is_terminal(out: TextIO) -> bool:
 
 
 @dataclass
-class RunEnv(Env):
-    """The environment of a run: the ktest_api environment and the ktest settings."""
+class RunEnv:
+    """The environment of the runs of one command: the site file, and the platform that it opens.
+    Close the platform at the end (env.platform.close(), or `with env.platform:`)."""
 
-    settings: Settings
+    site: Site
+    platform: Platform
 
 
-def load_env(ctx: Context, site_path: str, warn: TextIO) -> RunEnv:
-    """Load the site file, connect to the cluster and resolve the nodes."""
-    site, settings = load_site(site_path)
-    env = api_load_env(ctx, site, warn)
-    return RunEnv(env.site, env.kube, env.ssh, env.nodes, settings)
+def load_env(site_path: str) -> RunEnv:
+    """Load the site file, connect to the cluster and read the nodes of the inventory.
+
+    Raises SiteError if the site file is not valid, and KtestError if the cluster or the inventory
+    cannot be read."""
+    site = load_site(site_path)
+    return RunEnv(site, Platform(**platform_keywords(site)))
+
+
+def is_local(name: str) -> bool:
+    """True if name is a relative path that stays in its directory."""
+    return bool(name) and not os.path.isabs(name) and not os.path.normpath(name).startswith("..")
 
 
 # --- the run -----------------------------------------------------------------------------------
@@ -279,13 +283,10 @@ class Run:
         self.name = scenario if isinstance(scenario, str) else scenario.name
         self.description = {"name": scenario} if isinstance(scenario, str) else scenario.describe()
         self.site = env.site
-        self.settings = env.settings
-        self.nodes = env.nodes
-        self.kube = env.kube
-        self.ssh = env.ssh
+        self.platform = env.platform
         self.params = params or {}
         self.id = f"{stamp()}-{self.name}-{secrets.token_hex(2)}"  # the run directory; not for resource names
-        self.dir = directory or _new_run_dir(self.settings.results.dir, self.id)
+        self.dir = directory or _new_run_dir(self.site.results.dir, self.id)
         self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
         self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
         self._handler = LogHandler(self.log.line)
@@ -293,26 +294,12 @@ class Run:
             logging.getLogger(name).addHandler(self._handler)
             logging.getLogger(name).setLevel(logging.INFO)
         self.r = Results(self.dir)
-        self.engine = Engine(
-            env.site,
-            env.kube,
-            env.ssh,
-            env.nodes,
-            event=lambda name, node, attrs: self.r.event("engine", name, node, attrs),
-        )
         self._lock = threading.Lock()
         self._signals = 0  # the signals that arrived during execute
-        self._phase = "scenario"  # "collect" after the test
-        self._stop = background()  # execute sets it: the second signal cancels it
         self.collectors: list[Collector] = []
 
-    @property
-    def ctx(self) -> Context:
-        """The context of the SDK calls (connect)."""
-        return self.engine.ctx
-
     def node(self, name: str) -> Node:
-        return self.engine.node(name)
+        return self.platform.node(name)
 
     def write_info(self) -> None:
         """Write site.yaml, params.json and run.json to the run directory."""
@@ -325,8 +312,8 @@ class Run:
                 "scenario": self.path,
                 "meta": self.description,
                 "site": self.site.path,
-                "cluster": self.kube.host,
-                "nodes": [n.to_json() for n in self.nodes],
+                "cluster": self.platform.k8s.api.host,
+                "nodes": [_node_json(n) for n in self.platform.nodes],
                 "version": version(),
                 "started": timestamp(fraction=False),
             },
@@ -339,17 +326,15 @@ class Run:
             logging.getLogger(name).removeHandler(self._handler)
         self._log_file.close()
 
-    def start(self, control: str) -> str:
-        """Open the SSH connections (control: a directory for their sockets) and record the start.
-        Return the start time."""
-        self.engine.open(control)
-        self.r.event("engine", "scenario.start", "", {"params": self.params})
+    def start(self) -> str:
+        """Record the start. Return the start time."""
+        self.r.event("run", "scenario.start", "", {"params": self.params})
         return timestamp(fraction=False)
 
-    def end(self, ctx: Context, started_at: str, started: bool, completed: bool) -> dict[str, Any]:
+    def end(self, started_at: str, started: bool, completed: bool) -> dict[str, Any]:
         """Run the collectors. Then write and print the verdicts."""
-        self.r.event("engine", "scenario.end", "", {"completed": completed})
-        self.collect(ctx)
+        self.r.event("run", "scenario.end", "", {"completed": completed})
+        self.collect()
         try:
             verdicts = self.r.finish(self.name, started_at, started, completed)
         except OSError as e:
@@ -360,26 +345,23 @@ class Run:
 
     # --- execute ---
 
-    def execute(self, parent: Context) -> int:
+    def execute(self) -> int:
         """Run the test in this process. Then run the collectors and write the verdicts.
 
-        Signals (SIGINT, SIGTERM): the first lets the running API call finish, then raises Cancelled
-        one time in the test, so its finally blocks still run. The second ends the running call and
-        each later call, and stops the collectors. The third exits at once."""
+        Signals (SIGINT, SIGTERM): the first raises Cancelled in the test code at once. A running
+        command stops, and the finally blocks of the test run. The second raises Cancelled again: it
+        stops the finally blocks or the collectors. The third exits at once."""
         self.log.line(f"run {self.id}: test {self.name} params {json.dumps(self.params)}")
-        stop = self._stop = parent.child()  # the second signal cancels it: the test calls and the collectors
-        scenario_ctx = stop.child()
-        self._signals, self._phase = 0, "scenario"
+        self._signals = 0
         previous = {s: signal.signal(s, self._on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
-        control = tempfile.mkdtemp(prefix="ktest-")
         started = completed = False
         try:
-            started_at = self.start(control)
+            started_at = self.start()
             output = _LineWriter(self.log.prefixed("scenario| "))
             try:
                 scenario = runner.load(self.path)  # a new import: each run of a sweep starts with new module state
                 started = True
-                with self.connect(scenario_ctx), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                with self.attached(), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                     completed = runner.run(scenario)
             except Cancelled:
                 pass  # the signal arrived between two steps of the runner
@@ -389,13 +371,13 @@ class Run:
                 output.flush()
             if started and not completed and self._signals:
                 self.r.error("interrupted: a signal stopped the test before its end")
-            self._phase = "collect"
-            scenario_ctx.cancel()  # the background threads of the test stop
-            verdicts = self.end(stop.with_timeout(30 * 60), started_at, started, completed)
+            try:
+                verdicts = self.end(started_at, started, completed)
+            except Cancelled:
+                self.log.line("the collectors stopped: a signal stopped them")
+                verdicts = self.r.finish(self.name, started_at, started, completed)
             return EXIT_CODES[str(verdicts["status"])]
         finally:
-            self.engine.close()
-            shutil.rmtree(control, ignore_errors=True)
             for s, h in previous.items():
                 signal.signal(s, h)
 
@@ -406,43 +388,34 @@ class Run:
         if self._signals > 2:  # a forced stop: no wait for a thread or a lock
             os.write(2, b"third signal: ktest stops now\n")
             os._exit(128 + signum)
-        if self._signals == 1 and self._phase == "scenario":
+        if self._signals == 1:
             self.log.line(
                 "interrupted: the test stops now. Its finally blocks run (send the signal again to stop them)"
             )
-            raise Cancelled("interrupted")  # in the test code; a running call kills its command and stops
-        self.log.line("the calls and the collectors stop now (send the signal again to exit)")
-        self._stop.cancel()
+        else:
+            self.log.line("the finally blocks and the collectors stop now (send the signal again to exit)")
+        raise Cancelled("interrupted")  # in the main thread: a running command stops
 
     @contextlib.contextmanager
-    def connect(self, ctx: Context) -> Generator[None]:
-        """Make this run the engine of the SDK calls in this process, while the block runs. The SDK
-        calls use ctx: when ctx ends, the calls raise Cancelled."""
-        self.engine.ctx = ctx
+    def attached(self) -> Generator[None]:
+        """Make this run the run of the test calls (t.check, t.metric...) in this process, while the block runs."""
         _run.attach(self)
         try:
             yield
         finally:
             _run.attach(None)
 
-    def collect(self, ctx: Context) -> None:
+    def collect(self) -> None:
         """Run the registered collectors and the default collectors. Log each failure, and continue."""
         self.log.write("\n[collecting]\n")
         directory = os.path.join(self.dir, "collect")
         cluster = os.path.join(directory, "cluster")
         os.makedirs(cluster, exist_ok=True)
-        cluster_lists = {
-            "nodes.json": ListOptions("v1", "Node"),
-            "pods.json": ListOptions("v1", "Pod", all_namespaces=True),
-            "events.json": ListOptions("v1", "Event", all_namespaces=True),
-        }
-        for name, opts in cluster_lists.items():
-            if ctx.err() is not None:
-                self.log.line("the collectors stop: a signal cancelled them")
-                return
+        cluster_lists = {"nodes.json": "Node", "pods.json": "Pod", "events.json": "Event"}
+        for name, kind in cluster_lists.items():
             try:
-                items = self.kube.list(ctx, opts)
-            except (KubeError, Canceled) as e:
+                items = self.platform.k8s.list("v1", kind, all_namespaces=kind != "Node")
+            except KtestError as e:
                 self.log.line(f"collector {name} failed: {e}")
                 continue
             write_json(os.path.join(cluster, name), items)
@@ -453,13 +426,13 @@ class Run:
         for c in collectors:
             slot = slots.setdefault(c.node, threading.Semaphore(4))
 
-            th = threading.Thread(target=self._collect_one, args=(ctx, directory, c, slot))
+            th = threading.Thread(target=self._collect_one, args=(directory, c, slot), daemon=True)
             th.start()
             threads.append(th)
         for th in threads:
             th.join()
 
-    def _collect_one(self, ctx: Context, directory: str, c: Collector, slot: threading.Semaphore) -> None:
+    def _collect_one(self, directory: str, c: Collector, slot: threading.Semaphore) -> None:
         """Run one collector on its node, and write its output. Log a failure."""
         with slot:
             try:
@@ -470,7 +443,7 @@ class Run:
             path = os.path.join(directory, c.node, c.name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             try:
-                res = self.ssh.run(ctx.with_timeout(300), n, c.cmd, c.sudo)
+                res = n.run(c.cmd, sudo=c.sudo, timeout=300, check=False)
             except Exception as e:
                 self.log.line(f"collector {c.node}/{c.name} failed: {e}")
                 _write(path + ".error", str(e) + "\n")
@@ -537,6 +510,17 @@ class Run:
         self.r.metric(name, value, (unit or ""), (node or ""))
 
 
+def _node_json(n: Node) -> dict[str, Any]:
+    """A node in run.json."""
+    return {
+        "name": n.name,
+        "address": n.address,
+        "inventory_name": n.inventory_name,
+        "user": n.user,
+        "in_cluster": n.in_cluster,
+    }
+
+
 def _write(path: str, text: str) -> None:
     try:
         with open(path, "w", encoding="utf-8") as f:
@@ -573,22 +557,21 @@ class _LineWriter(io.TextIOBase):
 # --- entry points -----------------------------------------------------------------------------
 
 
-def run_scenario(
-    ctx: Context, env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any], opts: Options
-) -> tuple[int, str]:
+def run_scenario(env: RunEnv, path: str, scenario: Scenario, params: dict[str, Any], opts: Options) -> tuple[int, str]:
     """Run a described test against a loaded environment. Return the exit code and the run directory."""
     r = Run(env, scenario, opts.out, path=path, params=params)
     try:
         r.write_info()
-        return r.execute(ctx), r.dir
+        return r.execute(), r.dir
     finally:
         r.close()
 
 
-def run(ctx: Context, opts: Options) -> int:
+def run(opts: Options) -> int:
     scenario = os.path.abspath(opts.scenario)
     described = describe(scenario)
     params = resolve_params(described, opts.sets)
-    env = load_env(ctx, opts.site_path, opts.out)
-    code, _ = run_scenario(ctx, env, scenario, described, params, opts)
+    env = load_env(opts.site_path)
+    with env.platform:
+        code, _ = run_scenario(env, scenario, described, params, opts)
     return code

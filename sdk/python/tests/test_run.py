@@ -89,8 +89,8 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
-        for event in ("reboot.issued", "node.unreachable", "node.booted"):
-            self.assertIn(event, run.timeline())
+        self.assertIn("rebooting a via ssh", run.output)
+        self.assertIn("a is back with boot_id", run.output)
 
     def test_a_reboot_start_function(self) -> None:
         run = self.cluster.run(
@@ -156,7 +156,7 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
-        self.assertIn("reboot.failed", run.timeline())
+        self.assertIn("<lambda> (boot_id boot-1)", run.output)
 
     def wait_for_marker(self) -> None:
         deadline = time.monotonic() + 30
@@ -217,18 +217,20 @@ class RunTest(unittest.TestCase):
         run = self.cluster.finish(proc)
         self.assertLess(time.monotonic() - started, 15, run.output)
         self.assertEqual(run.code, 3, run.output)
-        self.assertIn("the calls and the collectors stop now", run.output)
+        self.assertIn("the finally blocks and the collectors stop now", run.output)
         self.assertTrue(self.marker.exists())  # the call in the finally raised Cancelled
 
     def test_a_third_interrupt_stops_at_once(self) -> None:
-        # A thread that does not stop at a cancel (time.sleep) keeps the test in its NodeGroup.run.
+        # A test that catches each signal does not stop at the first two.
         proc = self.cluster.start(
             body(
                 TOUCH_MARKER,
                 "import time",
-                "from ktest_api import NodeGroup",
-                'print("marker made")',
-                'NodeGroup([t.node("a")]).run(lambda n: time.sleep(600))',
+                "while True:",
+                "    try:",
+                "        time.sleep(600)",
+                "    except BaseException:",
+                "        pass",
             )
         )
         self.wait_for_marker()

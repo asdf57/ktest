@@ -26,9 +26,9 @@ uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 ```
 
 `ktest init` writes `site.yaml`. This file describes your cluster. The Ansible inventory is
-required: ktest reads the node addresses, users, groups and vars from it. `--group <group>` reads
-only one group. The inventory can list a node by its Kubernetes name or by its IP address. ktest
-matches each host to its Kubernetes node. `--set nodes=` accepts the name or the IP address.
+required: its hosts are the nodes, with their addresses, users, groups and vars. The inventory can
+list a node by its Kubernetes name or by its IP address. ktest matches each host to its Kubernetes
+node. `--set nodes=` accepts the name or the IP address.
 
 `uv run` installs Python 3.12+, ktest-api, PyYAML and click into `.venv`. The node agent is a Go
 binary. If Go is installed, ktest builds the agent when a node first needs it.
@@ -209,11 +209,11 @@ a temporary cluster first (`make kind`).
 
 To stop a run, press Ctrl-C (SIGINT or SIGTERM):
 
-1. The first signal lets the API call that runs finish. Then the test stops with
-   `Cancelled`. The `finally` blocks of the test run, and later calls work. Thus
-   the cleanup step in a `finally` runs.
-2. The second signal ends the API call that runs at once. Each later call and the
-   collectors stop.
+1. The first signal stops the test at once with `Cancelled`. A command that runs
+   stops. The `finally` blocks of the test run, and later calls work. Thus the
+   cleanup step in a `finally` runs.
+2. The second signal raises `Cancelled` again. It stops the `finally` blocks or
+   the collectors.
 3. The third signal stops ktest at once, with exit code 128 + the signal number.
 
 A test that stops before its end has exit code 3 (`stopped`). Its cleanup may not

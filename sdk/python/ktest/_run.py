@@ -1,10 +1,14 @@
-"""The link from Test to the run. A ktest run attaches itself and its engine. The platform objects
-of Test (ktest_api) call the engine. The test calls (check, metric, artifact) call the run."""
+"""The link from Test to the run. A ktest run attaches itself. The test calls (check, metric,
+artifact) call the run."""
 
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .engine.core import Run
+
+
+class Cancelled(BaseException):
+    """A signal stopped the test. ktest raises it in the test code. `except Exception` does not catch it."""
 
 
 class _Current:  # pylint: disable=too-few-public-methods

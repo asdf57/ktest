@@ -26,7 +26,7 @@ import click
 
 from ktest_api import Platform
 
-from .engine.site import load
+from .engine.site import load, platform_keywords
 
 site_option = click.option(
     "--site",
@@ -49,7 +49,7 @@ def command(fn: Callable[..., None]) -> click.Command:
     @functools.wraps(fn)
     def run(site: str, **params: Any) -> None:
         try:
-            with Platform(site=load(site)[0]) as api:
+            with Platform(**platform_keywords(load(site))) as api:
                 fn(api, **params)
         except Exception as e:  # the same output as the built-in commands
             fail(e)

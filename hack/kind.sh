@@ -47,7 +47,6 @@ up() {
   if [[ ! -f $dir/id_ed25519 ]]; then
     ssh-keygen -q -t ed25519 -N '' -C "ktest-kind" -f "$dir/id_ed25519"
   fi
-  nodes=""
   declare -A host  # the inventory entry of each node: its published SSH port
   for node in $("$kind" get nodes --name "$name"); do
     echo "sshd on $node"
@@ -58,7 +57,6 @@ up() {
       echo "$node publishes no SSH port: the cluster is older than this script; run make kind-down first" >&2
       exit 1
     fi
-    nodes+="  - { name: $node, address: 127.0.0.1, port: ${port##*:} }"$'\n'
     host[$node]="{ ansible_host: 127.0.0.1, ansible_port: ${port##*:}, ansible_user: root }"
   done
   cat > "$dir/site.yaml" <<SITE
@@ -68,14 +66,10 @@ ssh:
   user: root
   identity: id_ed25519
   known_hosts: known_hosts
-discover: false
-nodes:
-$nodes
 ansible:
   inventory: inventory.yaml
 SITE
-  # The inventory groups that the tests select nodes from: t.nodes.group("workers")[0]. The
-  # addresses let ktest-api use the inventory without the site file (the ktest-api demos).
+  # The nodes, and the inventory groups that the tests select nodes from: t.nodes.group("workers")[0].
   cat > "$dir/inventory.yaml" <<INVENTORY
 all:
   children:
