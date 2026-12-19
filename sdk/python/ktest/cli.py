@@ -2,13 +2,13 @@
 
     # cmd/drain_and_reboot.py: `ktest drain-and-reboot NODE [--cold]`
     import click
-    from ktest_api import Session
+    from ktest_api import Platform
     from ktest.cli import command
 
     @command
     @click.argument("node")
     @click.option("--cold", is_flag=True, help="A cold boot.")
-    def drain_and_reboot(api: Session, node: str, cold: bool) -> None:
+    def drain_and_reboot(api: Platform, node: str, cold: bool) -> None:
         \"\"\"Drain the node, reboot it, and wait until it is Ready.\"\"\"
 
 The function must have the name of the file. @command adds --site. It opens a ktest_api session
@@ -24,7 +24,7 @@ from typing import Any, NoReturn
 
 import click
 
-from ktest_api import Session
+from ktest_api import Platform
 
 from .engine.site import load
 
@@ -49,7 +49,7 @@ def command(fn: Callable[..., None]) -> click.Command:
     @functools.wraps(fn)
     def run(site: str, **params: Any) -> None:
         try:
-            with Session(site=load(site)[0]) as api:
+            with Platform(site=load(site)[0]) as api:
                 fn(api, **params)
         except Exception as e:  # the same output as the built-in commands
             fail(e)

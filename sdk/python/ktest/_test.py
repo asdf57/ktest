@@ -16,13 +16,14 @@ from ktest_api import Cancelled, Duration, Expectation, JSONInput, JSONValue, Js
 from ktest_api import seconds
 from ktest_api._api import PROGRESS_EVERY
 from ktest_api._current import call
-from ktest_api._json import loads, plain
+from ktest_api._json import plain
 
 from . import _run
 from ._explain import explain
 from .observe import Observation, Observer
 
 if TYPE_CHECKING:
+    from ktest_api.engine.engine import Engine
     from _typeshed import DataclassInstance
 
 T = TypeVar("T")
@@ -40,14 +41,17 @@ log = logging.getLogger("ktest")
 
 
 def _as_json(value: Evidence) -> JSONValue:
-    """Evidence as JSON. A field of a dataclass that is not JSON becomes a string."""
+    """Evidence as JSON. A dataclass becomes an object of its fields, without the fields that its repr
+    leaves out (for example the platform of a node). Another value becomes a string."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Mapping):
         return {str(k): _as_json(v) for k, v in value.items()}
     if isinstance(value, Sequence):
         return [_as_json(v) for v in value]
-    return loads(json.dumps(dataclasses.asdict(value), default=str))
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _as_json(getattr(value, f.name)) for f in dataclasses.fields(value) if f.repr}
+    return str(value)
 
 
 def _name(node: Node | str | None) -> str | None:
@@ -72,7 +76,7 @@ class Background:
             pass
         except BaseException as e:
             text = traceback.format_exc()
-            call(_run.run().error, message=f"background {self.name}: {e}\n{text}")
+            call(_run.run().engine, _run.run().error, message=f"background {self.name}: {e}\n{text}")
 
     def stop(self, timeout: Duration = 30) -> None:
         self.stopping.set()
@@ -83,8 +87,8 @@ class Test(Platform):
     """The object that a test receives as `t`: the platform (ktest_api.Platform: nodes, k8s, wait,
     ansible), and the functions of a test."""
 
-    def __init__(self, info: Json) -> None:
-        super().__init__()
+    def __init__(self, info: Json, engine: "Engine") -> None:
+        super().__init__(engine=engine)
         self.name: str = info.str("scenario")  # the test name: use it for fixed resource names
         self.run_id: str = info.str("run_id")  # for the run directory, not for resource names
         self.run_dir: str = info.str("run_dir")
@@ -97,7 +101,13 @@ class Test(Platform):
         log.info(str(message))
 
     def _event(self, name: str, node: Node | str | None = None, **attrs: JSONInput) -> None:
-        call(_run.run().event, name=name, node=_name(node), attrs={k: plain(v) for k, v in attrs.items()} or None)
+        call(
+            self._engine,
+            _run.run().event,
+            name=name,
+            node=_name(node),
+            attrs={k: plain(v) for k, v in attrs.items()} or None,
+        )
 
     def check(
         self,
@@ -128,6 +138,7 @@ class Test(Platform):
         if not ok and (found := explain(sys._getframe(1))):  # pylint: disable=protected-access
             compared = {"expression": found[0], "values": found[1]}
         call(
+            self._engine,
             _run.run().check,
             name=name,
             ok=bool(ok),
@@ -140,19 +151,20 @@ class Test(Platform):
 
     def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:
         """Record a number to compare between runs (metrics.json, timeline)."""
-        call(_run.run().metric, name=name, value=float(value), unit=unit or None, node=_name(node))
+        call(self._engine, _run.run().metric, name=name, value=float(value), unit=unit or None, node=_name(node))
 
     def artifact(self, name: str, content: Evidence) -> str:
         """Write text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run directory.
         Returns the path of the file."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
-        return call(_run.run().write_artifact, name=name, content=text)
+        return call(self._engine, _run.run().write_artifact, name=name, content=text)
 
     def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
         """At the end of the run, run cmd on the node and write its output to collect/<node>/<name> in
         the run directory. The collectors run after the test function returns."""
         call(
+            self._engine,
             _run.run().register_collector,
             node=node.name if isinstance(node, Node) else node,
             name=name,

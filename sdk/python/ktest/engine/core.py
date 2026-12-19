@@ -24,7 +24,7 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import Cancelled, KtestError, in_call, interrupt, seconds
+from ktest_api import Cancelled, KtestError, seconds
 from ktest_api.engine.engine import Engine, Env, is_local
 from ktest_api.engine.engine import load_env as api_load_env
 from ktest_api.engine.kube import KubeError, ListOptions
@@ -408,13 +408,9 @@ class Run:
             os._exit(128 + signum)
         if self._signals == 1 and self._phase == "scenario":
             self.log.line(
-                "interrupted: the test stops after its running call. Its finally blocks run"
-                " (send the signal again to stop at once)"
+                "interrupted: the test stops now. Its finally blocks run (send the signal again to stop them)"
             )
-            if in_call():
-                interrupt()  # the call finishes, then raises Cancelled
-                return
-            raise Cancelled("interrupted")  # no call runs: raise in the test code now
+            raise Cancelled("interrupted")  # in the test code; a running call kills its command and stops
         self.log.line("the calls and the collectors stop now (send the signal again to exit)")
         self._stop.cancel()
 

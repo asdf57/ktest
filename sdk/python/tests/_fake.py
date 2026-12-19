@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any, TypeAlias, override
 from unittest import mock
 
-from ktest_api import Json, _current
+from ktest_api import Json
 from ktest_api.engine.proc import background
 
 from ktest import Test, _run
@@ -44,12 +44,11 @@ class SDKTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = FakeEngine()
         self.calls = self.engine.calls
-        runs = mock.patch.object(_run._Current, "run", self.engine)  # pylint: disable=protected-access
-        engines = mock.patch.object(_current._Current, "engine", self.engine)  # pylint: disable=protected-access
-        for patcher in (runs, engines):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.t = Test(Json({"run_id": "r1", "scenario": "s", "run_dir": "/tmp", "params": {}}))
+        patcher = mock.patch.object(_run._Current, "run", self.engine)  # pylint: disable=protected-access
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        info = Json({"run_id": "r1", "scenario": "s", "run_dir": "/tmp", "params": {}})
+        self.t = Test(info, self.engine)  # ty: ignore[invalid-argument-type]  # a fake engine
 
     def answer(self, method: str, value: Any) -> None:
         self.engine.answers[method] = value if callable(value) else (lambda **_: value)

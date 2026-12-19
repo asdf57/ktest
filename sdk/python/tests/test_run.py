@@ -164,7 +164,7 @@ class RunTest(unittest.TestCase):
             time.sleep(0.1)
         time.sleep(0.5)  # the test now runs its next line
 
-    def test_the_first_interrupt_lets_the_call_finish_and_the_finally_run(self) -> None:
+    def test_the_first_interrupt_stops_the_call_and_the_finally_runs(self) -> None:
         proc = self.cluster.start(
             body(
                 TOUCH_MARKER,
@@ -182,7 +182,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 3, run.output)
         self.assertIn("interrupted", run.output)
         self.assertIn("scenario| marker made", (run.dir / "log.txt").read_text(encoding="utf-8"))
-        self.assertTrue(self.cluster.node_file("a", "done").exists())  # the running call finished
+        self.assertFalse(self.cluster.node_file("a", "done").exists())  # the running call was killed
         self.assertFalse(self.cluster.node_file("a", "never").exists())  # the next call did not run
         self.assertFalse(self.marker.exists())  # the finally ran its call
 
@@ -198,14 +198,21 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 3, run.output)
         self.assertFalse(self.marker.exists())
 
-    def test_a_second_interrupt_ends_the_call_at_once(self) -> None:
+    def test_a_second_interrupt_stops_the_finally(self) -> None:
         proc = self.cluster.start(
-            body(TOUCH_MARKER, "try:", '    t.node("a").run("sleep 600")', "finally:", f"    {RM_MARKER}")
+            body(
+                TOUCH_MARKER,
+                "try:",
+                '    t.node("a").run("sleep 600")',
+                "finally:",
+                '    t.node("a").run("sleep 600")',
+                f"    {RM_MARKER}",
+            )
         )
         self.wait_for_marker()
         started = time.monotonic()
         proc.send_signal(signal.SIGINT)
-        time.sleep(1)  # the first signal waits for the call; the second ends it
+        time.sleep(1)  # the first signal stops the test; its finally runs a long call; the second ends it
         proc.send_signal(signal.SIGINT)
         run = self.cluster.finish(proc)
         self.assertLess(time.monotonic() - started, 15, run.output)

@@ -629,7 +629,7 @@ import ktest_api
 from ktest.engine.site import load
 
 site, _ = load("site.yaml")          # the Site, and the ktest settings
-with ktest_api.Session(site=site) as api:
+with ktest_api.Platform(site=site) as api:
     ...
 ```
 
@@ -645,12 +645,12 @@ session closes. The session undoes nothing: the command cleans up its own change
 ```python
 # cmd/uptime.py: `ktest uptime [NODE...]`
 import click
-from ktest_api import Node, NodeGroup, Session
+from ktest_api import Node, NodeGroup, Platform
 from ktest.cli import command
 
 @command
 @click.argument("nodes", nargs=-1)
-def uptime(api: Session, nodes: tuple[str, ...]) -> None:
+def uptime(api: Platform, nodes: tuple[str, ...]) -> None:
     """Show the time since the last boot of each node (default: all nodes)."""
     group = NodeGroup(api.node(n) for n in nodes) if nodes else NodeGroup(api.nodes)
     ...

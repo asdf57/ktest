@@ -78,11 +78,11 @@ Exit codes and statuses:
 
 Signals (SIGINT, SIGTERM):
 
-1. The first signal: an API call that runs finishes (`ktest_api.interrupt()`). Then `Cancelled` is
-   raised one time in the test. If no API call runs, the signal handler raises `Cancelled` at once
-   (`ktest_api.in_call()` is false). Later calls work. Thus a `finally` and its cleanup step run.
-2. The second signal: the API call that runs ends at once, each later call raises `Cancelled`,
-   and the collectors stop.
+1. The first signal: the signal handler raises `Cancelled` in the test at once. An API call that
+   runs stops, and its command is killed. Later calls work. Thus a `finally` and its cleanup step
+   run.
+2. The second signal: the API call that runs ends at once, each later call raises `Cancelled`
+   (also in a `finally`), and the collectors stop.
 3. The third signal: ktest exits at once, with 128 + the signal number.
 
 With more than one test or with `--repeat`, `ktest run` makes a sweep. It runs the tests

@@ -3,8 +3,6 @@ of Test (ktest_api) call the engine. The test calls (check, metric, artifact) ca
 
 from typing import TYPE_CHECKING
 
-from ktest_api import _current
-
 if TYPE_CHECKING:
     from .engine.core import Run
 
@@ -14,10 +12,8 @@ class _Current:  # pylint: disable=too-few-public-methods
 
 
 def attach(r: "Run | None") -> None:
-    """Make `r` the run of the calls in this process. Make its engine the engine of ktest_api.
-    None removes the run."""
+    """Make `r` the run of the calls in this process. None removes the run."""
     _Current.run = r
-    _current.attach(r.engine if r is not None else None)
 
 
 def run() -> "Run":

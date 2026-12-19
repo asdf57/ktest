@@ -18,7 +18,7 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import KtestError, Session
+from ktest_api import KtestError, Platform
 from ktest_api.engine.ansible import AnsibleError, Runner
 from ktest_api.engine.engine import Env
 from ktest_api.engine.proc import Context, background
@@ -367,7 +367,7 @@ def ls_inv_cmd(site: str) -> None:
 
 def _show_nodes(site: str) -> int:
     rows = [("NAME", "INVENTORY", "ADDRESS", "CLUSTER", "GROUPS")]
-    with Session(site=load(site)[0]) as api:
+    with Platform(site=load(site)[0]) as api:
         for n in api.nodes:
             rows.append((n.name, n.inventory_name, n.address, "yes" if n.in_cluster else "no", ",".join(n.groups)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]

@@ -44,8 +44,9 @@ def load(path: str) -> _scenario.Scenario:
 def run(scenario: _scenario.Scenario) -> bool:
     """Run the test. Returns True if the test function reached its end, False if it raised an
     exception or was cancelled. Errors go to the run (run.error), not to the caller."""
-    info = Json(call(current().info))
-    t = Test(info)
+    r = current()
+    info = Json(call(r.engine, r.info))
+    t = Test(info, r.engine)
     try:
         scenario.fn(t, **info.obj("params"))
     except Cancelled:
@@ -61,7 +62,8 @@ def run(scenario: _scenario.Scenario) -> bool:
 def _report(text: str, prefix: str = "") -> None:
     sys.stderr.write(text)
     try:
-        call(current().error, message=prefix + text.strip().splitlines()[-1] + "\n" + text)
+        r = current()
+        call(r.engine, r.error, message=prefix + text.strip().splitlines()[-1] + "\n" + text)
     except Cancelled:
         pass
 
