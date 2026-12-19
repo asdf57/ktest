@@ -18,7 +18,7 @@ from typing import Any, TextIO, override
 
 import click
 
-from ktest_api import KtestError, connect
+from ktest_api import KtestError, Session
 from ktest_api.engine.ansible import AnsibleError, Runner
 from ktest_api.engine.engine import Env
 from ktest_api.engine.proc import Context, background
@@ -367,7 +367,7 @@ def ls_inv_cmd(site: str) -> None:
 
 def _show_nodes(site: str) -> int:
     rows = [("NAME", "INVENTORY", "ADDRESS", "CLUSTER", "GROUPS")]
-    with connect(site=load(site)[0]) as api:
+    with Session(site=load(site)[0]) as api:
         for n in api.nodes:
             rows.append((n.name, n.inventory_name, n.address, "yes" if n.in_cluster else "no", ",".join(n.groups)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)]
@@ -833,7 +833,7 @@ def doctor(ctx: Context, site_path: str, out: TextIO) -> int:
     out.write(f"site:     {env.site.path}\n")
     out.write(f"cluster:  {env.kube.host} (kubernetes {server}), {len(env.nodes)} nodes\n")
     try:
-        Runner(env.site.ansible, lambda _: None).available()
+        Runner(env.site.ansible).available()
         out.write(
             f'ansible:  {env.site.ansible.playbook}, project dir "{env.site.ansible.project_dir}", '
             f'inventory "{env.site.ansible.inventory}"\n'

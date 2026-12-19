@@ -629,7 +629,7 @@ import ktest_api
 from ktest.engine.site import load
 
 site, _ = load("site.yaml")          # the Site, and the ktest settings
-with ktest_api.connect(site=site) as api:
+with ktest_api.Session(site=site) as api:
     ...
 ```
 

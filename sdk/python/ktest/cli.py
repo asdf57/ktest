@@ -24,7 +24,7 @@ from typing import Any, NoReturn
 
 import click
 
-from ktest_api import connect
+from ktest_api import Session
 
 from .engine.site import load
 
@@ -49,7 +49,7 @@ def command(fn: Callable[..., None]) -> click.Command:
     @functools.wraps(fn)
     def run(site: str, **params: Any) -> None:
         try:
-            with connect(site=load(site)[0]) as api:
+            with Session(site=load(site)[0]) as api:
                 fn(api, **params)
         except Exception as e:  # the same output as the built-in commands
             fail(e)

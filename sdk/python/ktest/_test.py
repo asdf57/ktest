@@ -4,6 +4,7 @@ and the test functions: checks, metrics, artifacts, steps, background tasks and 
 import contextlib
 import dataclasses
 import json
+import logging
 import sys
 import threading
 import time
@@ -34,6 +35,8 @@ Evidence: TypeAlias = Union[
     None, bool, int, float, str, Sequence["Evidence"], Mapping[str, "Evidence"], "DataclassInstance"
 ]
 Severity: TypeAlias = Literal["fail", "warn"]
+
+log = logging.getLogger("ktest")
 
 
 def _as_json(value: Evidence) -> JSONValue:
@@ -88,6 +91,10 @@ class Test(Platform):
         self.params: Json = info.obj("params")
         self._background: list[Background] = []
         self._observer: Observer | None = None
+
+    def log(self, message: object) -> None:
+        """Write a line to the log of the run: the terminal and log.txt."""
+        log.info(str(message))
 
     def _event(self, name: str, node: Node | str | None = None, **attrs: JSONInput) -> None:
         call(_run.run().event, name=name, node=_name(node), attrs={k: plain(v) for k, v in attrs.items()} or None)

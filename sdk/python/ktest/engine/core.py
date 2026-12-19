@@ -8,6 +8,7 @@ import datetime
 import importlib.metadata
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -144,6 +145,21 @@ def explain_lines(compared: dict[str, Any] | None, evidence: Any) -> list[str]:
     return lines
 
 
+LOGGERS = ("ktest_api", "ktest")
+
+
+class LogHandler(logging.Handler):
+    """Sends each record of the loggers in LOGGERS to the log of a run, as one line with the time."""
+
+    def __init__(self, line: Callable[[str], None]) -> None:
+        super().__init__(logging.INFO)
+        self.line = line
+
+    @override
+    def emit(self, record: logging.LogRecord) -> None:
+        self.line(record.getMessage())
+
+
 class Logger:
     """Writes lines with the time to the terminal and to log.txt."""
 
@@ -272,13 +288,16 @@ class Run:
         self.dir = directory or _new_run_dir(self.settings.results.dir, self.id)
         self._log_file = open(os.path.join(self.dir, "log.txt"), "a", encoding="utf-8")  # noqa: SIM115 - close()
         self.log = Logger(*[o for o in (out, self._log_file) if o is not None])
+        self._handler = LogHandler(self.log.line)
+        for name in LOGGERS:  # the log of ktest-api and of the test goes to the terminal and log.txt
+            logging.getLogger(name).addHandler(self._handler)
+            logging.getLogger(name).setLevel(logging.INFO)
         self.r = Results(self.dir)
         self.engine = Engine(
             env.site,
             env.kube,
             env.ssh,
             env.nodes,
-            log=self.log.line,
             event=lambda name, node, attrs: self.r.event("engine", name, node, attrs),
         )
         self._lock = threading.Lock()
@@ -316,6 +335,8 @@ class Run:
     def close(self) -> None:
         """Close the log file and the timeline."""
         self.r.close()
+        for name in LOGGERS:
+            logging.getLogger(name).removeHandler(self._handler)
         self._log_file.close()
 
     def start(self, control: str) -> str:
