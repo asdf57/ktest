@@ -9,16 +9,17 @@ test, see the [main README](../README.md).
 | [`portmap/`](#portmap) | the portmap pile-up tests (v0.8.6 and v0.8.7) |
 | [`portmap_installed/`](#portmap_installed) | the portmap pile-up tests on the portmap that is installed (v0.8.7) |
 | [`examples/`](#examples) | examples of the ktest features |
-| [`flannel/`](#flannel-boot-trials) | the Flannel boot trials of the lab |
+| [`flannel/`](#flannel) | the Flannel tests: the boot trials of the lab, the pod MTU and the image version |
 
 ## cluster
 
-The tests in `cluster/` take no params. Each test selects its nodes from the
-inventory groups (`coords`, `infra`, `workers`). Thus `ktest run scenarios/cluster`
-needs no `--set`. A unit test makes sure of this.
+The tests in `cluster/` need no params. A param of these tests has a default.
+Each test selects its nodes from the inventory groups (`coords`, `infra`, `workers`).
+Thus `ktest run scenarios/cluster` needs no `--set`. A unit test makes sure of this.
 
-`smoke.py`, `pods.py` and `daemonset.py` have `parallel=True`: each uses its own
-namespace. `cordon.py` runs alone, because the other tests see the cordoned node.
+`smoke.py`, `pods.py` and `daemonset.py` have `parallel=True`: each uses its own namespace.
+`cordon.py` runs alone, because the other tests see the cordoned node.
+`pod_connectivity.py` also runs alone.
 
 | File | What it checks |
 |---|---|
@@ -45,11 +46,14 @@ the cluster while they run. Each test cleans up at its start and at its end: it
 restores the original portmap, sets the CNI label again, and deletes the namespace
 `ktest-portmap`.
 
-The reboot tests take two optional params. `reboot_command` is a command that reboots the
-node (default: `systemctl reboot` through SSH). `cni_hold_label` is the node
-label that the CNI DaemonSet needs, for example `lab/flannel=yes`. Without it,
-the result of the v0.8.6 reboot test depends on chance. `scenarios/lib/portmap.py`
-describes the problem and the results on the lab node.
+The reboot tests take two optional params:
+
+- `reboot_command`: a command on this machine that reboots the node.
+  It gets `KTEST_NODE` and `KTEST_BOOT_ID`. Default: `systemctl reboot` through SSH.
+- `cni_hold_label`: the node label that the CNI DaemonSet needs, for example `lab/flannel=yes`.
+  Without it, the result of the v0.8.6 reboot test depends on chance.
+
+`scenarios/lib/portmap.py` describes the problem and the results on the lab node.
 
 ```sh
 uv run ktest run scenarios/portmap --site <site> --set cni_hold_label=lab/flannel=yes   # all four
@@ -74,20 +78,28 @@ uv run ktest run scenarios/portmap_installed --site <site> --set cni_hold_label=
 
 ## examples
 
-The tests in `examples/` show the ktest features. Most of them take params
-(for example `node`, `mtu` or `dev`). Give them with `--set`. If a param is
-missing, ktest stops before the first test and names the param.
+The tests in `examples/` show the ktest features.
+Most of them take params (for example `node`, `dev` or `parent`). Give them with `--set`.
+If a required param is missing, ktest stops before the first test and names the param.
 
 | File | What it checks |
 |---|---|
 | `restart_kubelet.py` | a node and its pods recover after a kubelet restart |
 | `vlan_connectivity.py` | the same VLAN connects, and different VLANs stay isolated |
 | `tc_rules.py` | a tc rule is accepted, programmed, and matches traffic |
-| `observe_pods.py` | node samplers (xtables lock, CNI runs, pressure) while pods start and stop |
+| `observe_pods.py` | the node samplers (xtables lock, CNI runs, pressure, kube-proxy), the journal and the boot timeline while pods start and stop |
 | `observe_reboot.py` | the node samplers record each boot: a reboot by the test and a reboot that ktest-api does not start |
 | `kubelet_config.py` | the kubelet starts again with a changed config file, and a sysctl change applies (cleanup to known good values) |
 
-## Flannel boot trials
+## flannel
+
+| File | Test | What it checks |
+|---|---|---|
+| `trial.py` | `flannel_trial` | the lab node recovers from a reboot under the conditions of one case |
+| `pod_mtu.py` | `pod_mtu` | the pods on the Flannel nodes have the MTU of Flannel VXLAN |
+| `flannel_image_version.py` | `image_version` | the binary in the Flannel CNI plugin image shows the expected version |
+
+### Boot trials
 
 `flannel/trial.py` reboots the lab node with the conditions of one case. It
 checks that all pods on the node run again, that Flannel does not stop, and that
@@ -98,6 +110,15 @@ uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --site <
 uv run ktest run scenarios/flannel/trial.py --set case=kill_hold_script --set script=v13 --site <lab site>
 ```
 
+The code of the trials is in `flannel/lib/flannel/`:
+
+- `cases.py` lists the cases.
+- `conditions.py` sets the conditions with the experiment plays of the lab.
+- `__init__.py` describes the startup script.
+- `conditions.Lab` has the lab node and the lab paths.
+
+### Pod MTU
+
 `flannel/pod_mtu.py` checks that the pods on the Flannel nodes have the MTU of
 Flannel VXLAN (the constant `MTU = 1450`). It needs no params:
 
@@ -105,7 +126,13 @@ Flannel VXLAN (the constant `MTU = 1450`). It needs no params:
 uv run ktest run scenarios/flannel/pod_mtu.py --site <lab site>
 ```
 
-`lib/flannel/cases.py` lists the cases. `lib/flannel/conditions.py` sets the
-conditions with the experiment plays of the lab. `lib/flannel/__init__.py`
-describes the startup script. `conditions.Lab` has the lab node and the lab
-paths.
+### Image version
+
+`flannel/flannel_image_version.py` gets the binary `/flannel` from the image
+`ghcr.io/flannel-io/flannel-cni-plugin` in the registry, without Docker.
+It runs the binary on this machine and checks the first line of its output.
+The params `image`, `path` and `expected` have defaults. The test has `parallel=True`.
+
+```sh
+uv run ktest run image_version --site <site>
+```
