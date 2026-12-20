@@ -7,6 +7,7 @@ uncordons the nodes and deletes its namespace at its start and at its end.
 
 import time
 
+import ktest_api
 from ktest_api import Node, NodeGroup, Pod
 
 from ktest import Test, param, scenario
@@ -75,6 +76,8 @@ def cordon(t: Test, nodes: str) -> None:
         targets = NodeGroup(t.nodes.get(name) for name in nodes.split(","))
     else:
         targets = NodeGroup(t.nodes.group("infra")[:1])
+    if not targets:
+        raise ktest_api.Error('no node to cordon: the inventory group "infra" is empty; use --set nodes=...')
 
     t.log(f"cordon {len(targets)} nodes: {', '.join(n.name for n in targets)}")
     with t.step("clean up leftovers"):
