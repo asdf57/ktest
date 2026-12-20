@@ -190,9 +190,9 @@ class Trial:
         if ready.ok and ready.stdout.strip().isdigit():
             t.metric("flannel_ready_after_boot", float(ready.stdout), unit="s", node=node)
         lock = obs.summary("xtables_lock", node)
-        if lock:
-            t.metric("xtables_lock_held_seconds", lock.get("held_seconds", 0.0), unit="s", node=node)
-            t.metric("xtables_lock_max_waiters", lock.get("max_waiters", 0.0), node=node)
+        if lock.records:
+            t.metric("xtables_lock_held_seconds", lock.held_seconds, unit="s", node=node)
+            t.metric("xtables_lock_max_waiters", lock.max_waiters, node=node)
 
     def _start_background(self) -> None:
         """Start the tasks that run during the reboot. Each task runs in its own thread until the trial

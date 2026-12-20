@@ -86,8 +86,8 @@ def observe_reboot(t: Test, node: str, reboot_command: str) -> None:
     for seg in segments[1:]:
         t.check(f"boot {seg.seq} is sampled from early in the boot", seg.from_boot, severity="warn", node=target)
     for seg in segments:
-        records = seg.summaries.get("pressure", {}).get("records", 0)
-        held = seg.summaries.get("xtables_lock", {}).get("held_seconds", 0.0)
+        records = seg.summaries.pressure.records
+        held = seg.summaries.xtables_lock.held_seconds
         t.check(f"boot {seg.seq} has pressure records", records > 0, node=target)
         t.metric("xtables_lock_held_seconds", held, unit="s", node=target)
         t.log(

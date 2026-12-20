@@ -306,8 +306,7 @@ node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boo
 
 The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
 others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,
-`result.json()`, the `.raw` field of a class and the summaries of the observer. Read it with
-`[]` and `.get()`.
+`result.json()` and the `.raw` field of a class. Read it with `[]` and `.get()`.
 
 A clean step must also work if the change did not occur:
 `! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
@@ -526,7 +525,7 @@ with t.observe(node, "xtables_lock", "cni_exec", "procs") as obs:
     t.ansible.play("plays/update.yml", limit=node)   # also a reboot from a play or a crash
     t.wait.pods_settled(node)
 lock = obs.summary("xtables_lock", node)
-t.check("no queue on the iptables lock", lock.get("max_waiters", 0.0) <= 5, evidence=lock)
+t.check("no queue on the iptables lock", lock.max_waiters <= 5, evidence=lock)
 ```
 
 #### How it works
@@ -576,59 +575,78 @@ The start of a record is the fork time of the process, and its end is a multiple
 #### Summary fields
 
 `obs.summary(sampler, node)` gives the summary of the latest boot of the node.
-It gives an empty dict if there is none.
-Each summary has `records` and `window`.
+The summary is a typed class. The class depends on the sampler:
 
-`xtables_lock`:
+| Sampler | Class |
+|---|---|
+| `xtables_lock` | `LockSummary` |
+| `cni_exec` | `CniExecSummary` |
+| `procs` | `ProcsSummary` |
+| `pressure` | `PressureSummary` |
+| `kube_proxy` | `KubeProxySummary` |
+
+Import the classes from `ktest`.
+Each class has these fields:
 
 - `records`: the number of records
-- `window`: `from` and `to`, the first and the last time, in seconds since the boot (`None` if there are no records)
+- `window`: a `Window` with `start` and `end`, the first and the last time, in seconds since the boot
+- `raw`: the summary as a dict
+
+If there is no data, the summary is empty:
+
+- `records` is 0 and `window` is `None`.
+- The numbers are 0, and the dicts and the lists are empty.
+- `longest_hold` and the `kube_proxy` fields that need metrics are `None`.
+- `raw` is `{}`.
+
+`LockSummary` (`xtables_lock`):
+
 - `held_seconds`: the time that a process held the lock
 - `held_by_comm`: the hold time by the comm of the holder
 - `waiting_seconds`: the time that one or more processes waited for the lock
 - `max_waiters`: the highest number of waiters
 - `max_waiters_by_comm`: the highest number of waiters by comm
-- `longest_hold`: the longest hold: `comm`, `cmd`, `seconds` and `at` (its start)
+- `longest_hold`: the longest hold, a `LockHold`
+- `LockHold` has `comm`, `cmd`, `seconds` and `at` (its start)
 
-`cni_exec`:
+`CniExecSummary` (`cni_exec`):
 
-- `records`, `window`: as for `xtables_lock`
 - `method`: `proc_connector` or `poll` (the `/proc` scan)
 - `processes`: the number of traced processes
-- `by_program`: the durations by program: `count`, `total`, `p50`, `p90`, `max` (seconds)
-- `by_cni_command`: the same durations by "program CNI_COMMAND", for example "portmap ADD"
+- `by_program`: a `ProgramStats` for each program
+- `ProgramStats` has the durations in seconds: `count`, `total`, `p50`, `p90` and `max`
+- `by_cni_command`: a `ProgramStats` for each "program CNI_COMMAND", for example "portmap ADD"
 - `by_parent`: the process count by "program<-parent", for example "iptables<-portmap"
 - `max_concurrent`: the highest number of traced processes at the same time
 - `max_concurrent_by_program`: the same number by program
-- `longest`: the records of the five longest processes
+- `longest`: the five longest processes, a list of `Process`
+- `Process` has `program`, `args`, `parent`, `cni_command`, `start`, `end`, `duration` and `raw` (the record)
 - `lost_events`: the number of receive overflows of the proc connector
 
-`procs`:
+`ProcsSummary` (`procs`):
 
-- `records`, `window`: as for `xtables_lock`
 - `max_count`: the highest process count by program
 - `max_orphaned`: the highest count of processes whose parent is PID 1, by program
 - `oldest`: the highest age of a process by program, in seconds
 - `max_by_parent`: the highest process count by "program<-parent"
 - `last`: the process count by program in the last record: the processes that stay at the end
-- `peaks`: the highest count by program in each span of 5 s: `t` and `count`
-- `t` of a peak: the start of the span, in seconds after the first record
+- `peaks`: the highest count by program in each span of 5 s, a list of `Peak`
+- `Peak` has `t` (the start of the span, in seconds after the first record) and `count`
 
-`pressure`:
+`PressureSummary` (`pressure`):
 
-- `records`, `window`: as for `xtables_lock`
 - `max`: the highest value of each PSI `avg10` field (for example `cpu_some_avg10`) and of `load1`
 
-`kube_proxy`:
+`KubeProxySummary` (`kube_proxy`):
 
-- `records`, `window`: as for `xtables_lock`
 - `unreachable_samples`: the records with no metrics (no answer, or an answer that is not 200 OK)
 - `first_reachable`: the time of the first record with metrics, in seconds since the boot
 - `syncs`: the number of syncs of the proxy rules during the observation
 - `sync_seconds`: the total time of these syncs
 - `max_mean_sync_seconds`: the highest mean sync time between two records
 - `restore_failures`: the number of failed `iptables-restore` calls during the observation
-- `last`: the last record with metrics
+- `last`: the metrics of the last record with metrics
+- The fields from `first_reachable` to `restore_failures` are `None` if no record has metrics.
 
 #### Limits and results
 
@@ -638,6 +656,8 @@ Each summary has `records` and `window`.
 - The unit does not start the samplers after the deadline.
 - `obs.segments[node.name]` has one segment for each boot of the node, in the order of the boots.
 - A segment has `seq`, `boot_id`, `started`, `stopped` and `summaries`.
+- `summaries` of a segment has one field for each sampler, for example `seg.summaries.xtables_lock`.
+- A sampler with no data in that boot has an empty summary.
 - `from_boot` of a segment is true if the boot unit started the samplers in that boot.
 - `errors` of a segment has the error of each failed sampler and each full file.
 - `path` of a segment is the directory of the raw records (JSON lines), relative to the run directory.

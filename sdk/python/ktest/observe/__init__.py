@@ -4,7 +4,7 @@ uses only the public platform calls (node.run, node.pull).
 The modules:
   __init__.py   Observer, Observation and Segment (the results)
   agent.py      the ktest-agent binary, and its copy on a node
-  summary.py    the summary of the records of each sampler
+  summary.py    the summary of the records of each sampler, and its typed class
 
 An observation is a systemd unit on each node. The unit starts the samplers now, and early in each
 next boot, before containerd and kubelet. Thus a reboot from any source (the test, an Ansible play,
@@ -20,13 +20,21 @@ import os
 import shlex
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 import ktest_api
 from ktest_api import Node
 
 from . import agent
-from .summary import summarize
+from .summary import (
+    CniExecSummary,
+    KubeProxySummary,
+    LockSummary,
+    PressureSummary,
+    ProcsSummary,
+    Summaries,
+    summarize,
+)
 
 if TYPE_CHECKING:
     from .._test import Test
@@ -46,7 +54,7 @@ class Segment:
     started: float  # seconds since the boot
     stopped: float
     path: str  # the raw records, relative to the run directory
-    summaries: dict[str, dict[str, Any]]
+    summaries: Summaries  # the summary of each sampler, for example summaries.xtables_lock
     errors: dict[str, str]
 
 
@@ -76,12 +84,36 @@ class Observation:
             self.stopped = True
             self.observer.stop(self)
 
-    def summary(self, sampler: str, node: "Node | str") -> dict[str, Any]:
-        """The summary of a sampler for the latest boot of the node. An empty dict if there is none."""
+    @overload
+    def summary(self, sampler: Literal["xtables_lock"], node: "Node | str") -> LockSummary: ...
+    @overload
+    def summary(self, sampler: Literal["cni_exec"], node: "Node | str") -> CniExecSummary: ...
+    @overload
+    def summary(self, sampler: Literal["procs"], node: "Node | str") -> ProcsSummary: ...
+    @overload
+    def summary(self, sampler: Literal["pressure"], node: "Node | str") -> PressureSummary: ...
+    @overload
+    def summary(self, sampler: Literal["kube_proxy"], node: "Node | str") -> KubeProxySummary: ...
+    def summary(
+        self, sampler: str, node: "Node | str"
+    ) -> LockSummary | CniExecSummary | ProcsSummary | PressureSummary | KubeProxySummary:
+        """The summary of a sampler for the latest boot of the node. If there is no data, the summary
+        is empty: records is 0 and window is None.
+
+        Raises ktest_api.Error if the sampler is not known."""
         segments = self.segments.get(node.name if isinstance(node, Node) else node) or []
-        if not segments:
-            return {}
-        return segments[-1].summaries.get(sampler) or {}
+        s = segments[-1].summaries if segments else Summaries.from_raw({})
+        by_sampler = {
+            "xtables_lock": s.xtables_lock,
+            "cni_exec": s.cni_exec,
+            "procs": s.procs,
+            "pressure": s.pressure,
+            "kube_proxy": s.kube_proxy,
+        }
+        found = by_sampler.get(sampler)
+        if found is None:
+            raise ktest_api.Error(f'unknown sampler "{sampler}" (known: {", ".join(SAMPLERS)})')
+        return found
 
 
 class Observer:
@@ -203,7 +235,16 @@ cat /proc/sys/kernel/random/boot_id"""
         except ktest_api.Error as e:
             self.t.log(f"observe {obs.id} on {n.name}: the data is lost: {e}")
             obs.segments.setdefault(n.name, []).append(
-                Segment(1, "", False, 0.0, 0.0, os.path.relpath(local, self.t.run_dir), {}, {"segment": str(e)})
+                Segment(
+                    1,
+                    "",
+                    False,
+                    0.0,
+                    0.0,
+                    os.path.relpath(local, self.t.run_dir),
+                    Summaries.from_raw({}),
+                    {"segment": str(e)},
+                )
             )
             return
         boots = os.listdir(local) if os.path.isdir(local) else []
@@ -213,7 +254,14 @@ cat /proc/sys/kernel/random/boot_id"""
         for seq, boot in enumerate(boots, start=1):
             directory = os.path.join(local, boot)
             segment = Segment(
-                seq, boot, boot != s.first_boot, 0.0, 0.0, os.path.relpath(directory, self.t.run_dir), {}, {}
+                seq,
+                boot,
+                boot != s.first_boot,
+                0.0,
+                0.0,
+                os.path.relpath(directory, self.t.run_dir),
+                Summaries.from_raw({}),
+                {},
             )
             _read(segment, directory, obs.samplers)
             obs.segments.setdefault(n.name, []).append(segment)
@@ -241,6 +289,7 @@ def _read(segment: Segment, directory: str, samplers: list[str]) -> None:
         segment.errors[str(s)] = f"the file has its maximum size ({MAX_FILE_MB} MiB): later records are lost"
     segment.started = float(meta.get("started") or 0)
     segment.stopped = float(meta.get("stopped") or 0)
+    raw: dict[str, dict[str, Any]] = {}
     for s in samplers:
         try:
             with open(os.path.join(directory, s + ".error"), encoding="utf-8", errors="replace") as f:
@@ -249,6 +298,7 @@ def _read(segment: Segment, directory: str, samplers: list[str]) -> None:
             pass
         try:
             with open(os.path.join(directory, s + ".jsonl"), "rb") as f:
-                segment.summaries[s] = summarize(s, f.read())
+                raw[s] = summarize(s, f.read())
         except OSError:
             continue
+    segment.summaries = Summaries.from_raw(raw)

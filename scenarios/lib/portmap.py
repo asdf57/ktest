@@ -68,7 +68,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ktest_api import Node
-from ktest import Test, param
+from ktest import CniExecSummary, LockSummary, ProcsSummary, Test, param
 
 CNI_BIN_DIR = "/opt/cni/bin"
 CNI_CONF_DIR = "/etc/cni/net.d"
@@ -535,8 +535,9 @@ def watch(t: Test, node: Node, action: Callable[[], None], whole_boot: bool = Fa
     with t.step("check", node=node):
         ended = quiet is not None
         t.check(f"the portmap work ends: no portmap process for {QUIET:.0f}s within {QUIET_MAX}", ended, node=node)
-        summaries = [obs.summary(name, node) for name in ("procs", "cni_exec", "xtables_lock")]
-        check_pileup(t, node, *summaries)
+        check_pileup(
+            t, node, obs.summary("procs", node), obs.summary("cni_exec", node), obs.summary("xtables_lock", node)
+        )
         check_errors(t, node, start, before)
 
 
@@ -547,26 +548,26 @@ def is_quiet(node: Node, since: list[float]) -> bool:
     return time.monotonic() - since[0] >= QUIET
 
 
-def check_pileup(t: Test, node: Node, procs: dict[str, Any], execs: dict[str, Any], lock: dict[str, Any]) -> None:
+def check_pileup(t: Test, node: Node, procs: ProcsSummary, execs: CniExecSummary, lock: LockSummary) -> None:
     """Check that no portmap or iptables processes pile up, and that each portmap call ends. The procs
     sampler counts the processes each 0.1 s. The cni_exec sampler records each process exactly."""
-    at_once = execs.get("max_concurrent_by_program", {}).get("portmap", 0)
-    longest = execs.get("by_program", {}).get("portmap", {}).get("max", 0.0)
-    by_parent = execs.get("by_parent", {})
-    commands = sum(n for k, n in by_parent.items() if k.endswith("<-portmap"))
-    counts = procs.get("max_count", {})
-    iptables = sum(n for k, n in counts.items() if k.startswith(("iptables", "ip6tables")))
-    orphaned = procs.get("max_orphaned", {}).get("portmap", 0)
-    left = procs.get("last", {}).get("portmap", 0)
-    max_waiters = lock.get("max_waiters", 0.0)
+    at_once = execs.max_concurrent_by_program.get("portmap", 0)
+    portmap = execs.by_program.get("portmap")
+    longest = portmap.max if portmap else 0.0
+    commands = sum(n for k, n in execs.by_parent.items() if k.endswith("<-portmap"))
+    iptables = sum(n for k, n in procs.max_count.items() if k.startswith(("iptables", "ip6tables")))
+    orphaned = procs.max_orphaned.get("portmap", 0)
+    left = procs.last.get("portmap", 0)
+    max_waiters = lock.max_waiters
 
     t.log("the maximum number of processes in each 5 s: iptables / ip6tables / portmap")
-    for peak in procs.get("peaks", []):
-        c = peak["count"]
-        t.log(f"  +{peak['t']:4.0f}s  {c.get('iptables', 0)} / {c.get('ip6tables', 0)} / {c.get('portmap', 0)}")
-    t.log(f"CNI calls: {json.dumps(execs.get('by_cni_command', {}))}")
-    t.log(f"processes by parent: {json.dumps(by_parent)}")
-    t.log(f"xtables lock: held by {json.dumps(lock.get('held_by_comm', {}))}; maximum waiters {max_waiters:.0f}")
+    for peak in procs.peaks:
+        c = peak.count
+        t.log(f"  +{peak.t:4.0f}s  {c.get('iptables', 0)} / {c.get('ip6tables', 0)} / {c.get('portmap', 0)}")
+    calls = ", ".join(f"{k}: {v.count} (max {v.max:.1f}s)" for k, v in execs.by_cni_command.items())
+    t.log(f"CNI calls: {calls}")
+    t.log(f"processes by parent: {json.dumps(execs.by_parent)}")
+    t.log(f"xtables lock: held by {json.dumps(lock.held_by_comm)}; maximum waiters {max_waiters}")
     t.metric("portmap_at_once", at_once, node=node)
     t.metric("iptables_commands_by_portmap", commands, node=node)
     t.metric("xtables_lock_max_waiters", max_waiters, node=node)
@@ -576,19 +577,19 @@ def check_pileup(t: Test, node: Node, procs: dict[str, Any], execs: dict[str, An
         f"no more than {MAX_PORTMAP_AT_ONCE} portmap processes at the same time",
         at_once <= MAX_PORTMAP_AT_ONCE,
         node=node,
-        evidence={"at the same time": at_once, "calls": execs.get("by_cni_command", {})},
+        evidence={"at the same time": at_once, "calls": execs.by_cni_command},
     )
     t.check(
         f"each portmap call ends within {MAX_PORTMAP_CALL:.0f}s",
         longest <= MAX_PORTMAP_CALL,
         node=node,
-        evidence={"longest": longest, "slowest": execs.get("longest", [])},
+        evidence={"longest": longest, "slowest": execs.longest},
     )
     t.check(
         f"no more than {MAX_IPTABLES_AT_ONCE} iptables and ip6tables processes at the same time",
         iptables <= MAX_IPTABLES_AT_ONCE,
         node=node,
-        evidence=counts,
+        evidence=procs.max_count,
     )
     t.check(
         "no portmap process without a parent (kubelet did not stop a CNI call at its limit)",
@@ -596,7 +597,7 @@ def check_pileup(t: Test, node: Node, procs: dict[str, Any], execs: dict[str, An
         node=node,
         evidence={"maximum at the same time": orphaned},
     )
-    t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.get("last", {}))
+    t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.last)
 
 
 def check_errors(t: Test, node: Node, since: datetime.datetime | None, before: dict[str, int]) -> None:

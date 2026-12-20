@@ -1,8 +1,10 @@
 """Summaries of the JSON lines that the ktest-agent samplers write. The raw records
-stay in the run directory. The summaries go to the test."""
+stay in the run directory. The summaries go to the test: summarize() makes the summary dict of a
+sampler, and one class for each sampler (LockSummary and the others) gives its typed fields."""
 
 import json
 import math
+from dataclasses import dataclass, field
 from typing import Any, TypeAlias, TypeGuard
 
 Record: TypeAlias = dict[str, Any]
@@ -244,8 +246,8 @@ def _procs(records: list[Record]) -> dict[str, Any]:
     peaks: dict[int, dict[str, float]] = {}
     first = _num(records[0], "t") if records else 0.0
     for r in records:
-        for field, highest in maxima.items():
-            values = r.get(field)
+        for kind, highest in maxima.items():
+            values = r.get(kind)
             if not isinstance(values, dict):
                 continue
             for key, value in values.items():
@@ -268,3 +270,285 @@ def _procs(records: list[Record]) -> dict[str, Any]:
         "last": last if isinstance(last, dict) else {},
         "peaks": [{"t": n * PEAK_EVERY, "count": counts} for n, counts in sorted(peaks.items())],
     }
+
+
+# The typed summaries. Each class reads the summary dict of its sampler (summarize). The dict stays in
+# .raw. Missing data (no records, or no file) gives records=0, window=None, zero numbers and empty
+# dicts and lists. The kube_proxy fields that need a record with metrics are None then.
+
+
+def _int(r: Record, key: str) -> int:
+    return int(_num(r, key))
+
+
+def _dict(r: Record, key: str) -> dict[str, Any]:
+    v = r.get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def _list(r: Record, key: str) -> list[Any]:
+    v = r.get(key)
+    return v if isinstance(v, list) else []
+
+
+def _floats(r: Record, key: str) -> dict[str, float]:
+    return {str(k): float(v) for k, v in _dict(r, key).items() if _is_num(v)}
+
+
+def _ints(r: Record, key: str) -> dict[str, int]:
+    return {str(k): int(v) for k, v in _dict(r, key).items() if _is_num(v)}
+
+
+@dataclass(frozen=True)
+class Window:
+    """The time of the first and the last record, in seconds since the boot."""
+
+    start: float
+    end: float
+
+
+def _window_of(raw: Record) -> Window | None:
+    w = raw.get("window")
+    if not isinstance(w, dict):
+        return None
+    return Window(_num(w, "from"), _num(w, "to"))
+
+
+@dataclass(frozen=True)
+class LockHold:
+    """One hold of the iptables lock."""
+
+    comm: str  # the comm of the holder
+    cmd: str  # the command line of the holder
+    seconds: float
+    at: float  # the start of the hold, in seconds since the boot
+
+
+@dataclass(frozen=True)
+class LockSummary:
+    """The summary of the xtables_lock sampler."""
+
+    records: int
+    window: Window | None
+    held_seconds: float  # the time that a process held the lock
+    held_by_comm: dict[str, float]  # the hold time by the comm of the holder
+    waiting_seconds: float  # the time that one or more processes waited for the lock
+    max_waiters: int  # the highest number of waiters
+    max_waiters_by_comm: dict[str, int]  # the highest number of waiters by comm
+    longest_hold: LockHold | None  # None if no process held the lock
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the summary dict
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "LockSummary":
+        """The LockSummary of a summary dict. A missing field gets its empty value."""
+        hold = _dict(raw, "longest_hold")
+        return cls(
+            records=_int(raw, "records"),
+            window=_window_of(raw),
+            held_seconds=_num(raw, "held_seconds"),
+            held_by_comm=_floats(raw, "held_by_comm"),
+            waiting_seconds=_num(raw, "waiting_seconds"),
+            max_waiters=_int(raw, "max_waiters"),
+            max_waiters_by_comm=_ints(raw, "max_waiters_by_comm"),
+            longest_hold=(
+                LockHold(_str(hold, "comm"), _str(hold, "cmd"), _num(hold, "seconds"), _num(hold, "at"))
+                if hold
+                else None
+            ),
+            raw=raw,
+        )
+
+
+@dataclass(frozen=True)
+class ProgramStats:
+    """The durations of the traced processes of one program, in seconds. All are 0 if count is 0."""
+
+    count: int
+    total: float
+    p50: float
+    p90: float
+    max: float
+
+
+def _stats_of(raw: Record, key: str) -> dict[str, ProgramStats]:
+    out: dict[str, ProgramStats] = {}
+    for name, value in _dict(raw, key).items():
+        s = value if isinstance(value, dict) else {}
+        out[str(name)] = ProgramStats(
+            _int(s, "count"), _num(s, "total"), _num(s, "p50"), _num(s, "p90"), _num(s, "max")
+        )
+    return out
+
+
+@dataclass(frozen=True)
+class Process:
+    """One traced process of the cni_exec sampler."""
+
+    program: str  # the base name of the program
+    args: str  # the arguments
+    parent: str  # the comm of the parent
+    cni_command: str  # CNI_COMMAND of a CNI plugin, for example "ADD"; "" for other programs
+    start: float  # in seconds since the boot
+    end: float
+    duration: float
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the record
+
+
+@dataclass(frozen=True)
+class CniExecSummary:
+    """The summary of the cni_exec sampler."""
+
+    records: int
+    window: Window | None
+    method: str  # "proc_connector" or "poll" (the /proc scan)
+    lost_events: int  # the number of receive overflows of the proc connector
+    processes: int  # the number of traced processes
+    by_program: dict[str, ProgramStats]  # the durations by program
+    by_cni_command: dict[str, ProgramStats]  # the durations by "program CNI_COMMAND", for example "portmap ADD"
+    by_parent: dict[str, int]  # the process count by "program<-parent", for example "iptables<-portmap"
+    max_concurrent: int  # the highest number of traced processes at the same time
+    max_concurrent_by_program: dict[str, int]  # the same number by program
+    longest: list[Process]  # the five longest processes
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the summary dict
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "CniExecSummary":
+        """The CniExecSummary of a summary dict. A missing field gets its empty value."""
+        longest = [r for r in _list(raw, "longest") if isinstance(r, dict)]
+        return cls(
+            records=_int(raw, "records"),
+            window=_window_of(raw),
+            method=_str(raw, "method"),
+            lost_events=_int(raw, "lost_events"),
+            processes=_int(raw, "processes"),
+            by_program=_stats_of(raw, "by_program"),
+            by_cni_command=_stats_of(raw, "by_cni_command"),
+            by_parent=_ints(raw, "by_parent"),
+            max_concurrent=_int(raw, "max_concurrent"),
+            max_concurrent_by_program=_ints(raw, "max_concurrent_by_program"),
+            longest=[
+                Process(
+                    _str(r, "program"),
+                    _str(r, "args"),
+                    _str(r, "parent"),
+                    _str(r, "cni_command"),
+                    _num(r, "start"),
+                    _num(r, "end"),
+                    _num(r, "duration"),
+                    r,
+                )
+                for r in longest
+            ],
+            raw=raw,
+        )
+
+
+@dataclass(frozen=True)
+class Peak:
+    """The highest process counts by program in one span of PEAK_EVERY seconds."""
+
+    t: float  # the start of the span, in seconds after the first record
+    count: dict[str, int]
+
+
+@dataclass(frozen=True)
+class ProcsSummary:
+    """The summary of the procs sampler."""
+
+    records: int
+    window: Window | None
+    max_count: dict[str, int]  # the highest process count by program
+    max_orphaned: dict[str, int]  # the highest count of processes whose parent is PID 1, by program
+    oldest: dict[str, float]  # the highest age of a process by program, in seconds
+    max_by_parent: dict[str, int]  # the highest process count by "program<-parent"
+    last: dict[str, int]  # the process count by program in the last record
+    peaks: list[Peak]
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the summary dict
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "ProcsSummary":
+        """The ProcsSummary of a summary dict. A missing field gets its empty value."""
+        peaks = [p for p in _list(raw, "peaks") if isinstance(p, dict)]
+        return cls(
+            records=_int(raw, "records"),
+            window=_window_of(raw),
+            max_count=_ints(raw, "max_count"),
+            max_orphaned=_ints(raw, "max_orphaned"),
+            oldest=_floats(raw, "oldest"),
+            max_by_parent=_ints(raw, "max_by_parent"),
+            last=_ints(raw, "last"),
+            peaks=[Peak(_num(p, "t"), _ints(p, "count")) for p in peaks],
+            raw=raw,
+        )
+
+
+@dataclass(frozen=True)
+class PressureSummary:
+    """The summary of the pressure sampler."""
+
+    records: int
+    window: Window | None
+    max: dict[str, float]  # the highest value of each PSI avg10 field (for example cpu_some_avg10) and of load1
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the summary dict
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "PressureSummary":
+        """The PressureSummary of a summary dict. A missing field gets its empty value."""
+        return cls(records=_int(raw, "records"), window=_window_of(raw), max=_floats(raw, "max"), raw=raw)
+
+
+@dataclass(frozen=True)
+class KubeProxySummary:
+    """The summary of the kube_proxy sampler. The fields that are None need a record with metrics."""
+
+    records: int
+    window: Window | None
+    unreachable_samples: int  # the records with no metrics
+    first_reachable: float | None  # the time of the first record with metrics, in seconds since the boot
+    syncs: int | None  # the number of syncs of the proxy rules
+    sync_seconds: float | None  # the total time of these syncs
+    max_mean_sync_seconds: float | None  # the highest mean sync time between two records
+    restore_failures: int | None  # the number of failed iptables-restore calls
+    last: dict[str, float]  # the metrics of the last record with metrics; {} if there is none
+    raw: dict[str, Any] = field(compare=False, repr=False)  # the summary dict
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "KubeProxySummary":
+        """The KubeProxySummary of a summary dict. A missing field gets its empty value."""
+        reached = "first_reachable" in raw
+        return cls(
+            records=_int(raw, "records"),
+            window=_window_of(raw),
+            unreachable_samples=_int(raw, "unreachable_samples"),
+            first_reachable=_num(raw, "first_reachable") if reached else None,
+            syncs=_int(raw, "syncs") if reached else None,
+            sync_seconds=_num(raw, "sync_seconds") if reached else None,
+            max_mean_sync_seconds=_num(raw, "max_mean_sync_seconds") if reached else None,
+            restore_failures=_int(raw, "restore_failures") if reached else None,
+            last=_floats(raw, "last"),
+            raw=raw,
+        )
+
+
+@dataclass(frozen=True)
+class Summaries:
+    """The summary of each sampler for one boot. A sampler with no data has an empty summary."""
+
+    xtables_lock: LockSummary
+    cni_exec: CniExecSummary
+    procs: ProcsSummary
+    pressure: PressureSummary
+    kube_proxy: KubeProxySummary
+    raw: dict[str, dict[str, Any]] = field(compare=False, repr=False)  # the summary dict of each sampler
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, dict[str, Any]]) -> "Summaries":
+        """The Summaries of the summary dicts by sampler name. A missing sampler gets an empty summary."""
+        return cls(
+            xtables_lock=LockSummary.from_raw(raw.get("xtables_lock") or {}),
+            cni_exec=CniExecSummary.from_raw(raw.get("cni_exec") or {}),
+            procs=ProcsSummary.from_raw(raw.get("procs") or {}),
+            pressure=PressureSummary.from_raw(raw.get("pressure") or {}),
+            kube_proxy=KubeProxySummary.from_raw(raw.get("kube_proxy") or {}),
+            raw=raw,
+        )

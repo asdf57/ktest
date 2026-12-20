@@ -152,6 +152,8 @@ calls: `node.run` and `node.pull`. All commands to a node share one OpenSSH mast
 4. The samplers write one directory for each boot ID. Each file has a maximum size (256 MiB).
 5. At the end of the block, the observer disables the unit, pulls the directories, and removes the
    files. Each boot is a segment.
+6. The observer summarizes the records of each sampler for each boot. A summary is a typed class
+   for its sampler, for example `LockSummary`. Its `raw` field has the summary as a dict.
 
 Thus a reboot from any source (the test, an Ansible play, a crash) continues the observation. No
 reboot needs to tell the observer. Times are seconds since the boot, as in the journal.

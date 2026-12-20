@@ -89,22 +89,17 @@ def run(t: Test, pods: int, target: Node) -> None:
         "summaries.json",
         {"cni_exec": execs, "xtables_lock": lock, "kube_proxy": proxy, "pressure": obs.summary("pressure", target)},
     )
-    t.check(
-        "the agent traced the CNI plugin runs",
-        execs.get("processes", 0) > 0,
-        node=target,
-        evidence=execs.get("by_program"),
-    )
-    t.check("the agent sampled the xtables lock", lock.get("records", 0) > 0, node=target, evidence=lock)
+    t.check("the agent traced the CNI plugin runs", execs.processes > 0, node=target, evidence=execs.by_program)
+    t.check("the agent sampled the xtables lock", lock.records > 0, node=target, evidence=lock)
     t.check(
         "the agent read the kube-proxy metrics",
-        proxy.get("syncs") is not None,
+        proxy.syncs is not None,
         severity="warn",
         node=target,
         evidence=proxy,
     )
-    t.metric("max_concurrent_cni_processes", execs.get("max_concurrent", 0), node=target)
-    t.metric("xtables_lock_held_seconds", lock.get("held_seconds", 0.0), unit="s", node=target)
+    t.metric("max_concurrent_cni_processes", execs.max_concurrent, node=target)
+    t.metric("xtables_lock_held_seconds", lock.held_seconds, unit="s", node=target)
 
     timeline = target.systemd.boot_timeline(
         units=["containerd.service", "kubelet.service"], files=["/etc/cni/net.d"], processes=["kubelet"]
