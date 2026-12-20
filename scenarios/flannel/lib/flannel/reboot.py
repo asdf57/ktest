@@ -5,6 +5,8 @@ from typing import Any
 import threading
 import time
 
+import ktest_api
+
 from ktest import Observation, Test
 
 from .cases import Case
@@ -115,8 +117,8 @@ class Trial:
             boot_id = self.node.run("cat /proc/sys/kernel/random/boot_id", timeout=30).stdout.strip()
             if not self.lab.flannel_ready():
                 return False
-        except Exception:
-            return False
+        except (ktest_api.Unreachable, ktest_api.WaitTimeout):
+            return False  # the node does not answer yet: it has not settled
         status = self.t.k8s.node(self.node)
         pods = self.t.k8s.pods(node=self.node)
         if status is None or status.boot_id != boot_id or not status.ready:
@@ -138,8 +140,8 @@ class Trial:
         cmd = f'test -s {SUBNET_ENV} || [ "$(cut -d. -f1 /proc/uptime)" -lt {STALL_AFTER} ]'
         try:
             return not self.node.run(cmd, timeout=10, check=False, sudo=True).ok
-        except Exception:
-            return True
+        except (ktest_api.Unreachable, ktest_api.WaitTimeout):
+            return True  # the node does not answer: count it as stalled
 
     def _watch(self, returned: float) -> tuple[float | None, bool]:
         """Watch the node until it settles, until TRIAL_MAX seconds pass, or until Flannel stalls.
@@ -240,7 +242,7 @@ def churn(t: Test, every: float, stopping: threading.Event) -> None:
     while names and not stopping.is_set():
         try:
             t.k8s.rollout_restart("Deployment", names[turn % len(names)], NS)
-        except Exception as e:  # a restart can fail during the reboot. This is not a failure of the trial.
+        except ktest_api.Error as e:  # a restart can fail during the reboot. This is not a failure of the trial.
             t.log(f"churn: {e}")
         turn += 1
         stopping.wait(every)
