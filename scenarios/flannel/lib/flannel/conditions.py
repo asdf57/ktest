@@ -330,9 +330,8 @@ def _startup_script(t: Test, lab: Lab, script: str) -> None:
 
 
 def _daemonset_ready(t: Test) -> bool:
-    status = (t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) or {}).get("status", {})
-    desired = status.get("desiredNumberScheduled", -1)
-    return bool(desired == status.get("numberReady", -2) == status.get("updatedNumberScheduled", -3))
+    ds = t.k8s.workload("DaemonSet", "hostport-ds", NS)
+    return ds is not None and ds.rolled_out
 
 
 TAG = "homelab-boot-chaos"

@@ -98,7 +98,7 @@ class Trial:
                 boot = node.reboot(via=self._operator_reboot, timeout="20m")
                 returned = time.monotonic()
                 t.wait.until(
-                    lambda: t.k8s.boot_id(node) == boot.new_boot_id,
+                    lambda: getattr(t.k8s.node_status(node), "boot_id", "") == boot.new_boot_id,
                     timeout="30m",
                     interval=2,
                     what="the API reports the new boot",
@@ -235,10 +235,7 @@ class Trial:
 def churn(t: Test, every: float, stopping: threading.Event) -> None:
     """Restart the next backend Deployment (rolling) each `every` seconds. Thus the node must program
     the Service endpoints again and again."""
-    names = [
-        d.get("metadata", {}).get("name", "")
-        for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")
-    ]
+    names = [d.name for d in t.k8s.workloads("Deployment", namespace=NS, selector="role=backend")]
     turn = 0
     while names and not stopping.is_set():
         try:

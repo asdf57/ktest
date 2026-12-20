@@ -240,7 +240,8 @@ class Test:
     ) -> Background:
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
         Call it before the reboot. If the test ends first, the task stops and does not run the action."""
-        old_boot = self.k8s.boot_id(node)
+        status = self.k8s.node_status(node)
+        old_boot = status.boot_id if status is not None else ""
         return self.background(name, lambda stopping: self._after_boot(node, old_boot, action, delay, stopping))
 
     def _after_boot(
