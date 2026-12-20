@@ -577,11 +577,12 @@ The start of a record is the fork time of the process, and its end is a multiple
 
 `obs.summary(sampler, node)` gives the summary of the latest boot of the node.
 It gives an empty dict if there is none.
+Each summary has `records` and `window`.
 
 `xtables_lock`:
 
 - `records`: the number of records
-- `window`: the first and the last time, in seconds since the boot
+- `window`: `from` and `to`, the first and the last time, in seconds since the boot (`None` if there are no records)
 - `held_seconds`: the time that a process held the lock
 - `held_by_comm`: the hold time by the comm of the holder
 - `waiting_seconds`: the time that one or more processes waited for the lock
@@ -591,6 +592,7 @@ It gives an empty dict if there is none.
 
 `cni_exec`:
 
+- `records`, `window`: as for `xtables_lock`
 - `method`: `proc_connector` or `poll` (the `/proc` scan)
 - `processes`: the number of traced processes
 - `by_program`: the durations by program: `count`, `total`, `p50`, `p90`, `max` (seconds)
@@ -619,7 +621,7 @@ It gives an empty dict if there is none.
 
 `kube_proxy`:
 
-- `records`: the number of records
+- `records`, `window`: as for `xtables_lock`
 - `unreachable_samples`: the records with no metrics (no answer, or an answer that is not 200 OK)
 - `first_reachable`: the time of the first record with metrics, in seconds since the boot
 - `syncs`: the number of syncs of the proxy rules during the observation

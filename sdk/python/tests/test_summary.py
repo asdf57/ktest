@@ -47,5 +47,17 @@ class ProcsSummary(unittest.TestCase):
         )
 
 
+class AllSummaries(unittest.TestCase):
+    def test_each_summary_has_records_and_window(self) -> None:
+        for sampler in ("xtables_lock", "cni_exec", "pressure", "kube_proxy", "procs"):
+            with self.subTest(sampler=sampler):
+                out = summarize(sampler, lines({"t": 3.0}, {"t": 1.0}, {"t": 2.0, "error": "unreachable"}))
+                self.assertEqual(out["records"], 3)
+                self.assertEqual(out["window"], {"from": 1.0, "to": 3.0})
+                empty = summarize(sampler, b"")
+                self.assertEqual(empty["records"], 0)
+                self.assertIsNone(empty["window"])
+
+
 if __name__ == "__main__":
     unittest.main()

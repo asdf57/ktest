@@ -9,6 +9,8 @@ Record: TypeAlias = dict[str, Any]
 
 
 def summarize(sampler: str, data: bytes) -> dict[str, Any]:
+    """The summary of the records of a sampler. Each summary has "records" (the number of records) and
+    "window" (the first and the last "t", or None if there are no records)."""
     records = _parse(data)
     if sampler == "xtables_lock":
         return _lock(records)
@@ -20,7 +22,7 @@ def summarize(sampler: str, data: bytes) -> dict[str, Any]:
         return _kube_proxy(records)
     if sampler == "procs":
         return _procs(records)
-    return {"records": len(records)}
+    return {"records": len(records), "window": _window(records)}
 
 
 def _is_num(v: object) -> TypeGuard[int | float]:
@@ -172,6 +174,8 @@ def _exec(records: list[Record]) -> dict[str, Any]:
         peak[program] = max(peak.get(program, 0), now[program])
     longest = sorted(traced, key=lambda r: -_num(r, "duration"))[:5]
     return {
+        "records": len(records),
+        "window": _window(records),
         "method": method,
         "lost_events": lost,
         "processes": len(traced),
@@ -217,7 +221,7 @@ def _kube_proxy(records: list[Record]) -> dict[str, Any]:
                 max_sync = ds / dc
         prev = r
         last = r
-    out: dict[str, Any] = {"records": len(records), "unreachable_samples": unreachable}
+    out: dict[str, Any] = {"records": len(records), "window": _window(records), "unreachable_samples": unreachable}
     if first is None or last is None:
         return out
     out["first_reachable"] = _num(first, "t")
