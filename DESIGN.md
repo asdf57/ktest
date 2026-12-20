@@ -42,7 +42,7 @@ test.py     ──calls──► ktest (uv run ktest)        ktest-api
   `wait`, `ansible`, `node()`) and the functions of a test (checks, metrics, artifacts,
   collectors, steps, `shell`, background tasks, observations). The test calls go to the current
   run. Durations are in seconds: the SDK converts "10m" before the call.
-- **Errors:** ktest-api raises `KtestError`. A signal raises `Cancelled` (ktest's own,
+- **Errors:** ktest-api raises `ktest_api.Error`. A signal raises `Cancelled` (ktest's own,
   `ktest/_run.py`) in the test code. It derives from `BaseException`.
 - **One process:** the test and the platform run in the same Python process. The signals stop the
   test in steps (section 3). Each command and each wait has a timeout. Thus a node or a command

@@ -16,9 +16,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TextIO, override
 
+import ktest_api
 import click
 
-from ktest_api import KtestError, Node, Platform
+from ktest_api import Node, Platform
 
 from .._paths import sdk_path, shipped
 from ..cli import fail, site_option
@@ -775,7 +776,7 @@ def compare(paths: list[str], out: TextIO) -> None:
             with open(os.path.join(p, "run.json"), encoding="utf-8") as f:
                 info = json.load(f)
         except OSError:
-            raise KtestError(f"{p}: not a sweep directory or a run directory") from None
+            raise ktest_api.Error(f"{p}: not a sweep directory or a run directory") from None
         except ValueError:
             info = {}
         runs.setdefault(str(((info or {}).get("meta") or {}).get("name") or ""), []).append(p)
@@ -837,10 +838,10 @@ def _doctor(env: RunEnv, out: TextIO) -> int:
     k8s, nodes = env.platform.k8s, list(env.platform.nodes)
     try:
         server = k8s.version()
-    except KtestError as e:
-        raise KtestError(f"API {k8s.api.host}: {e}") from None
+    except ktest_api.Error as e:
+        raise ktest_api.Error(f"API {k8s.host}: {e}") from None
     out.write(f"site:     {env.site.path}\n")
-    out.write(f"cluster:  {k8s.api.host} (kubernetes {server}), {len(nodes)} nodes\n")
+    out.write(f"cluster:  {k8s.host} (kubernetes {server}), {len(nodes)} nodes\n")
     if shutil.which("ansible-playbook"):
         out.write(f'ansible:  project dir "{env.site.ansible.project_dir}", inventory "{env.site.ansible.inventory}"\n')
     else:
@@ -904,6 +905,6 @@ def check_node(n: Node) -> dict[str, Any]:
     }
     try:
         rep["sudo"] = "ok" if n.run("true", sudo=True, timeout=30, check=False).ok else "FAIL"
-    except KtestError:
+    except ktest_api.Error:
         pass
     return rep

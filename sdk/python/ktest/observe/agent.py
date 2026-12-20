@@ -8,7 +8,8 @@ import subprocess
 import threading
 from collections.abc import Callable
 
-from ktest_api import KtestError, Node
+import ktest_api
+from ktest_api import Node
 
 from .._paths import bundle_path, ktest_home
 
@@ -19,13 +20,13 @@ def install(node: Node, directory: str, log: Callable[[str], None]) -> str:
     """Copy ktest-agent to directory/ktest-agent on the node, as root, if it is not there. Returns
     its path. The directory is on disk, so a boot unit can start the agent after a reboot.
 
-    Raises KtestError if the architecture is not supported, or if the copy fails."""
+    Raises ktest_api.Error if the architecture is not supported, or if the copy fails."""
     path = directory + "/ktest-agent"
     res = node.run(f"uname -m; sha256sum {path} 2>/dev/null | cut -d' ' -f1", timeout=30, check=False, sudo=True)
     lines = res.stdout.strip().split("\n")
     arch = ARCHS.get(lines[0].strip())
     if arch is None:
-        raise KtestError(f'{node.name}: unsupported architecture "{lines[0]}"')
+        raise ktest_api.Error(f'{node.name}: unsupported architecture "{lines[0]}"')
     binary = agent_binary(arch)
     if len(lines) > 1 and lines[1].strip() == hashlib.sha256(binary).hexdigest():
         return path
@@ -39,7 +40,7 @@ mv "$d/ktest-agent.tmp" "$d/ktest-agent"
 """
     res = node.run(upload, timeout=300, stdin=binary, check=False, sudo=True)
     if not res.ok:
-        raise KtestError(f"cannot copy ktest-agent to {node.name}: rc={res.rc} {res.stderr.strip()}")
+        raise ktest_api.Error(f"cannot copy ktest-agent to {node.name}: rc={res.rc} {res.stderr.strip()}")
     log(f"ktest-agent ({arch}, {len(binary) // 1024} KiB) copied to {node.name}")
     return path
 
@@ -49,7 +50,7 @@ def agent_binary(arch: str) -> bytes:
     installed, ktest builds it there when it is missing or older than its sources. In an installed
     package, the binary is in the bundle.
 
-    Raises KtestError if the binary is not available and ktest cannot build it."""
+    Raises ktest_api.Error if the binary is not available and ktest cannot build it."""
     name = "ktest-agent-linux-" + arch
     home = ktest_home()
     if not home:
@@ -57,14 +58,14 @@ def agent_binary(arch: str) -> bytes:
             with open(os.path.join(bundle_path(), name), "rb") as f:
                 return f.read()
         except OSError:
-            raise KtestError(f"no {name} in the package: install a release wheel (make wheel)") from None
+            raise ktest_api.Error(f"no {name} in the package: install a release wheel (make wheel)") from None
     out = os.path.join(home, ".cache", name)
     if shutil.which("go") is None or not _agent_stale(home, out):
         try:
             with open(out, "rb") as f:
                 return f.read()
         except OSError:
-            raise KtestError(f"no {name} in {home}/.cache, and no Go toolchain to build it") from None
+            raise ktest_api.Error(f"no {name} in {home}/.cache, and no Go toolchain to build it") from None
     env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"  # more than one node can start a build at the same time
@@ -76,7 +77,7 @@ def agent_binary(arch: str) -> bytes:
         check=False,
     )
     if proc.returncode != 0:
-        raise KtestError(
+        raise ktest_api.Error(
             f"cannot build {name}: exit status {proc.returncode}: {proc.stdout.decode() + proc.stderr.decode()}"
         )
     os.replace(tmp, out)  # .cache never contains a partly written binary

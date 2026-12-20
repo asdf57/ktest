@@ -90,8 +90,8 @@ Actions:
 
 Exceptions:
 
-- Each exception of ktest-api is a subclass of `KtestError`. `except
-  KtestError` catches each ktest-api failure and nothing else.
+- Each exception of ktest-api is a subclass of `ktest_api.Error`. `except
+  ktest_api.Error` catches each ktest-api failure and nothing else.
 - Give an exception its own subclass only when a caller must handle it in code.
   Put the data on it as fields (`CommandFailed.result`, `WaitTimeout.result`).
 - The message tells what failed, where (the node or the object), and the cause

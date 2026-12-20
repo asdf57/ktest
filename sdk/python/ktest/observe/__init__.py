@@ -21,7 +21,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from ktest_api import Json, KtestError, Node
+import ktest_api
+from ktest_api import Json, Node
 
 from . import agent
 from .summary import summarize
@@ -103,17 +104,17 @@ class Observer:
     def start(self, nodes: list[Node], samplers: list[str], max_age: float) -> Observation:
         for s in samplers:
             if s not in SAMPLERS:
-                raise KtestError(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
+                raise ktest_api.Error(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
         if not samplers or not nodes:
-            raise KtestError("observe needs nodes and samplers")
+            raise ktest_api.Error("observe needs nodes and samplers")
         with self._lock:
             obs = Observation(len(self.observations) + 1, samplers, max_age, self)
             self.observations.append(obs)
         for n in nodes:
             try:
                 self._start(obs, n)
-            except KtestError as e:
-                raise KtestError(f"observe on {n.name}: {e}") from None
+            except ktest_api.Error as e:
+                raise ktest_api.Error(f"observe on {n.name}: {e}") from None
         return obs
 
     def stop(self, obs: Observation) -> None:
@@ -142,7 +143,7 @@ rm -rf {self.node_dir}""",
     def _start(self, obs: Observation, n: Node) -> None:
         """Install and start the unit of the observation on the node.
 
-        Raises KtestError if the unit does not start."""
+        Raises ktest_api.Error if the unit does not start."""
         self._remove_leftovers(n)
         path = agent.install(n, self.node_dir, self.t.log)
         unit = self._unit(obs)
@@ -177,7 +178,7 @@ systemctl enable --quiet --now {unit}
 cat /proc/sys/kernel/random/boot_id"""
         res = n.run(install, timeout=60, stdin=body, check=False, sudo=True)
         if not res.ok:
-            raise KtestError(f"cannot start {unit}: rc={res.rc} {res.stderr.strip()}")
+            raise ktest_api.Error(f"cannot start {unit}: rc={res.rc} {res.stderr.strip()}")
         obs.running[n.name] = _Running(unit, data, res.stdout.strip())
 
     def _stop(self, obs: Observation, n: Node) -> None:
@@ -199,7 +200,7 @@ cat /proc/sys/kernel/random/boot_id"""
             if not others:  # the last observation of the test on the node removes all its files
                 remove = f"rm -rf {shlex.quote(self.node_dir)}; rmdir {NODE_ROOT} 2>/dev/null || true"
             n.run(remove, timeout=60, sudo=True)
-        except KtestError as e:
+        except ktest_api.Error as e:
             self.t.log(f"observe {obs.id} on {n.name}: the data is lost: {e}")
             obs.segments.setdefault(n.name, []).append(
                 Segment(1, "", False, 0.0, 0.0, os.path.relpath(local, self.t.run_dir), {}, {"segment": str(e)})

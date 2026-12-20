@@ -21,9 +21,10 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any, TextIO, override
 
+import ktest_api
 import click
 
-from ktest_api import KtestError, Node, Platform, seconds
+from ktest_api import Node, Platform, seconds
 
 from .. import _run, runner
 from .._run import Cancelled
@@ -223,7 +224,7 @@ class RunEnv:
 def load_env(site_path: str) -> RunEnv:
     """Load the site file, connect to the cluster and read the nodes of the inventory.
 
-    Raises SiteError if the site file is not valid, and KtestError if the cluster or the inventory
+    Raises SiteError if the site file is not valid, and ktest_api.Error if the cluster or the inventory
     cannot be read."""
     site = load_site(site_path)
     return RunEnv(site, Platform(**platform_keywords(site)))
@@ -312,7 +313,7 @@ class Run:
                 "scenario": self.path,
                 "meta": self.description,
                 "site": self.site.path,
-                "cluster": self.platform.k8s.api.host,
+                "cluster": self.platform.k8s.host,
                 "nodes": [_node_json(n) for n in self.platform.nodes],
                 "version": version(),
                 "started": timestamp(fraction=False),
@@ -415,7 +416,7 @@ class Run:
         for name, kind in cluster_lists.items():
             try:
                 items = self.platform.k8s.list("v1", kind, all_namespaces=kind != "Node")
-            except KtestError as e:
+            except ktest_api.Error as e:
                 self.log.line(f"collector {name} failed: {e}")
                 continue
             write_json(os.path.join(cluster, name), items)
@@ -437,7 +438,7 @@ class Run:
         with slot:
             try:
                 n = self.node(c.node)
-            except KtestError as e:
+            except ktest_api.Error as e:
                 self.log.line(f"collector {c.node}/{c.name}: {e}")
                 return
             path = os.path.join(directory, c.node, c.name)
@@ -479,7 +480,7 @@ class Run:
         expression and the values of its names) and the evidence."""
         severity = severity or "fail"
         if severity not in ("fail", "warn"):
-            raise KtestError("the severity must be fail or warn")
+            raise ktest_api.Error("the severity must be fail or warn")
         verdict = self.r.check(name, ok, severity, (node or ""), evidence, compared)
         self.log.line(f"check {verdict}: {name}")
         if verdict != "pass":
@@ -487,26 +488,26 @@ class Run:
 
     def write_artifact(self, name: str, content: str) -> str:
         if not is_local(name):
-            raise KtestError("the artifact name must be a relative path in the run directory")
+            raise ktest_api.Error("the artifact name must be a relative path in the run directory")
         path = os.path.join(self.dir, "artifacts", os.path.normpath(name))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
         except OSError as e:
-            raise KtestError(f"cannot write {path}: {e.strerror or e}") from None
+            raise ktest_api.Error(f"cannot write {path}: {e.strerror or e}") from None
         return path
 
     def register_collector(self, node: str, name: str, cmd: str, sudo: bool = True) -> None:
         self.node(node)
         if not is_local(name):
-            raise KtestError("the collector name must be a relative path")
+            raise ktest_api.Error("the collector name must be a relative path")
         with self._lock:
             self.collectors.append(Collector(name, node, cmd, sudo))
 
     def metric(self, name: str, value: float, unit: str | None = None, node: str | None = None) -> None:
         if not name:
-            raise KtestError("a metric must have a name")
+            raise ktest_api.Error("a metric must have a name")
         self.r.metric(name, value, (unit or ""), (node or ""))
 
 

@@ -16,7 +16,8 @@ import traceback
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence, Sized
 from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union
 
-from ktest_api import CommandFailed, Duration, Expectation, JSONInput, JSONValue, Json, KtestError, Node, Platform
+import ktest_api
+from ktest_api import CommandFailed, Duration, Expectation, JSONInput, JSONValue, Json, Node, Platform
 from ktest_api import Result, WaitResult, seconds
 
 from . import _run
@@ -64,7 +65,7 @@ def _shell(cmd: str, cwd: str, env: dict[str, str], timeout: float, stream: bool
     """Run sh -c cmd in its own process group. Kill the group when the command ends early (a timeout,
     Ctrl-C). With stream, log each line when it arrives.
 
-    Raises KtestError if the command cannot start or does not end in time."""
+    Raises ktest_api.Error if the command cannot start or does not end in time."""
     started = time.monotonic()
     try:
         proc = subprocess.Popen(  # noqa: S603 - the command of the test
@@ -79,7 +80,7 @@ def _shell(cmd: str, cwd: str, env: dict[str, str], timeout: float, stream: bool
             start_new_session=True,
         )
     except OSError as e:
-        raise KtestError(f"local command: {e}") from e
+        raise ktest_api.Error(f"local command: {e}") from e
     out: list[str] = []
     err: list[str] = []
     readers = [
@@ -91,7 +92,7 @@ def _shell(cmd: str, cwd: str, env: dict[str, str], timeout: float, stream: bool
             r.start()
         proc.wait(timeout)
     except subprocess.TimeoutExpired:
-        raise KtestError(f"local command: no end after {timeout:.0f}s: {cmd}") from None
+        raise ktest_api.Error(f"local command: no end after {timeout:.0f}s: {cmd}") from None
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -154,7 +155,7 @@ class Test:
     def node(self, name: str) -> Node:
         """The node with this name: the Kubernetes name, the inventory name or the SSH address.
 
-        Raises KtestError if no node has the name."""
+        Raises ktest_api.Error if no node has the name."""
         return self.nodes.get(name)
 
     def shell(
@@ -170,11 +171,11 @@ class Test:
         directory of the site file. Without cwd: the directory of the site file. With stream=True, the
         log also shows each line of the output when it arrives ("shell| <line>").
 
-        Raises KtestError if cwd is not a directory or the command does not end in time. Raises
+        Raises ktest_api.Error if cwd is not a directory or the command does not end in time. Raises
         CommandFailed if check=True and the exit code is not 0."""
         directory = os.path.join(self._site_dir, os.path.expanduser(cwd)) if cwd else self._site_dir
         if not os.path.isdir(directory):
-            raise KtestError(f"local command: {directory} is not a directory")
+            raise ktest_api.Error(f"local command: {directory} is not a directory")
         res = _shell(cmd, directory, {**os.environ, **(env or {})}, seconds(timeout), stream)
         if check and not res.ok:
             raise CommandFailed("local", cmd, res)
@@ -292,7 +293,7 @@ class Test:
         observation. Each boot is a segment. The samplers run as root, from /var/lib/ktest/<test name>
         on the node. At the end of the block, ktest pulls the data and removes the files.
 
-        Raises KtestError if a sampler is unknown, if nodes or samplers are empty, or if the samplers
+        Raises ktest_api.Error if a sampler is unknown, if nodes or samplers are empty, or if the samplers
         do not start on a node."""
         if self._observer is None:
             self._observer = Observer(self)

@@ -9,13 +9,13 @@ import typing
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+import ktest_api
 import yaml
-from ktest_api import KtestError
 
 T = TypeVar("T")
 
 
-class SiteError(KtestError):
+class SiteError(ktest_api.Error):
     """The site file is not valid."""
 
 

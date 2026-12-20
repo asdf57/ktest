@@ -112,11 +112,11 @@ class RunTest(unittest.TestCase):
                 'here = os.path.realpath(t.shell("pwd", cwd="tools").stdout.strip())',
                 f't.check("a relative directory", here == os.path.join({site_dir!r}, "tools"))',
                 't.check("an absolute directory", t.shell("pwd", cwd="/").stdout.strip() == "/")',
-                "from ktest_api import KtestError",
+                "import ktest_api",
                 "try:",
                 '    t.shell("true", cwd="nothing")',
                 '    t.check("a missing directory is an error", False)',
-                "except KtestError as e:",
+                "except ktest_api.Error as e:",
                 '    t.check("a missing directory is an error", "is not a directory" in str(e))',
             )
         )
