@@ -64,7 +64,7 @@ py-version = "3.12"
 max-line-length = 120
 
 [tool.pylint.basic]
-# Module-level state (a registry, the open session) is not a constant.
+# Module-level state (a registry) is not a constant.
 const-naming-style = "any"
 good-names = ["JSON", "do_GET"]
 
@@ -73,8 +73,7 @@ good-names = ["JSON", "do_GET"]
 ignored-argument-names = "_.*|signum|frame"
 
 [tool.pylint.design]
-# Json.str() and the similar methods have the name of the type that they return. type= and vars=
-# are the words of the API.
+# type= and vars= are the words of the API.
 allowed-redefined-builtins = ["type", "vars", "str", "int", "float", "bool", "list"]
 
 [tool.pylint."messages control"]
@@ -85,7 +84,7 @@ disable = [
     "too-many-arguments", "too-many-positional-arguments", "too-many-locals", "too-many-instance-attributes",
     "too-few-public-methods", "too-many-branches", "too-many-statements", "too-many-public-methods",
     "too-many-ancestors", "too-many-lines", "too-many-return-statements",
-    # The engine catches each error at its edges. Thus the undo always runs.
+    # The engine catches each error at its edges. Thus the collectors and the verdicts always run.
     "broad-exception-caught",
     # The code closes long-lived files and processes (logs, the test process) explicitly.
     "consider-using-with",

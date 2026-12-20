@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// samplePressure records PSI (cpu/memory/io "some avg10" and the totals) and
-// the load average each second.
+// samplePressure records PSI (cpu/memory/io, "some" and "full": avg10 and total)
+// and the load average each second.
 func samplePressure(ctx context.Context, w *Writer) error {
 	if _, err := os.Stat("/proc/pressure/cpu"); err != nil {
 		return fmt.Errorf("no PSI on this kernel: %w", err)
