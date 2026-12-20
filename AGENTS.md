@@ -28,11 +28,11 @@ products). ktest is one consumer of it. ktest-api has no opinions:
 - No added data: no labels, annotations or names of a consumer on the objects of the caller.
 - No policy: no guards, no confirmations, no health checks, no retries. A consumer writes its
   policy as code before its call.
-- No callbacks: ktest-api calls no code of the consumer. The log and the events go to the sinks
-  that the consumer gives.
+- No callbacks: ktest-api calls no code of the consumer. It logs with the standard `logging`
+  module (the logger "ktest_api").
 - No sudo unless the caller asks (`sudo=True`). A method that needs root for its own work uses sudo,
   and its docstring tells this.
-- ktest-api installs no signal handler. A consumer stops it with `interrupt()` or `cancel()`.
+- ktest-api installs no signal handler. Ctrl-C is a normal `KeyboardInterrupt`.
 - The design is in `DESIGN.md` of ktest-api.
 
 ## 2. API design
@@ -99,8 +99,8 @@ Exceptions:
 - Keep the original exception: `raise ... from e`.
 - Do not catch an exception only to return `None` or `False`.
 - Do not use `except` for cleanup. Use `with` or `finally`.
-- `Cancelled` stops the session. Do not catch it, except to clean up and raise
-  it again.
+- `KeyboardInterrupt` and ktest's `Cancelled` stop a run. Do not catch them, except to clean
+  up and raise them again.
 - In the docstring, write each subclass that the function raises and when, for
   example "Raises WaitTimeout if the node is not Ready in time".
 
@@ -156,7 +156,7 @@ Exceptions:
   that it needs as arguments. A one-line lambda is permitted.
 - Look for code smells in each change: repeated code, a long operation that can
   be a method, shell commands that the SDK already does (for example
-  `journalctl | grep` instead of `node.journal()`).
+  `journalctl | grep` instead of `node.journal.entries()`).
 - Test a change on a temporary cluster (`make kind`) before the lab.
 
 ## 7. Writing style

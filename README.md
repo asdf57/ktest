@@ -639,9 +639,9 @@ with ktest_api.Platform(site=site) as api:
 Each Python file in `cmd/` is a `ktest` command. `cmd/drain_and_reboot.py` gives
 `ktest drain-and-reboot`. `ktest --help` shows these commands in the section
 "Custom". ktest uses [click](https://click.palletsprojects.com) for
-the arguments and options. `@command` adds `--site`, opens a ktest-api session
-(`ktest_api.connect`) and gives it to the function. When the function ends, the
-session closes. The session undoes nothing: the command cleans up its own changes.
+the arguments and options. `@command` adds `--site`, opens a ktest-api `Platform`
+from the site file and gives it to the function. When the function ends, the
+platform closes. It undoes nothing: the command cleans up its own changes.
 
 ```python
 # cmd/uptime.py: `ktest uptime [NODE...]`
