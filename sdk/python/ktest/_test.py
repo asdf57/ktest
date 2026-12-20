@@ -144,6 +144,7 @@ class Test:
         self.k8s = platform.k8s
         self.wait = platform.wait
         self.ansible = platform.ansible
+        self.pod_netns = platform.pod_netns  # the network namespace of a pod, on its node
         self._site_dir = site_dir or os.getcwd()
         self.name: str = str(info["scenario"])  # the test name: use it for fixed resource names
         self.run_id: str = str(info["run_id"])  # for the run directory, not for resource names
@@ -240,7 +241,7 @@ class Test:
     ) -> Background:
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
         Call it before the reboot. If the test ends first, the task stops and does not run the action."""
-        status = self.k8s.node_status(node)
+        status = self.k8s.node(node)
         old_boot = status.boot_id if status is not None else ""
         return self.background(name, lambda stopping: self._after_boot(node, old_boot, action, delay, stopping))
 

@@ -31,16 +31,16 @@ def pause_pod(namespace: str, name: str, node: str) -> dict[str, Any]:
     }
 
 
-def probe_pods(source: Pod, pods: list[Pod], mtu: int) -> list[tuple[ProbeResult, Expectation]]:
+def probe_pods(t: Test, source: Pod, pods: list[Pod], mtu: int) -> list[tuple[ProbeResult, Expectation]]:
     """Probe each other pod from the source pod: 5 pings, then the path MTU. expect_mtu sends packets
     too, so it runs here, in the thread of the node, not in the checks."""
-    results = [source.netns.probe(d.netns).count(5).run() for d in pods if d is not source]
+    results = [t.pod_netns(source).probe(t.pod_netns(d)).count(5).run() for d in pods if d is not source]
     return [(r, r.expect_mtu(mtu)) for r in results]
 
 
-def probe_from_node(node: Node, pods: list[Pod]) -> list[tuple[Pod, ProbeResult]]:
+def probe_from_node(t: Test, node: Node, pods: list[Pod]) -> list[tuple[Pod, ProbeResult]]:
     """Probe each pod on the other nodes from the node."""
-    return [(pod, node.netns.probe(pod.netns).run()) for pod in pods if pod.node != node.name]
+    return [(pod, node.netns.probe(t.pod_netns(pod)).run()) for pod in pods if pod.node != node.name]
 
 
 @scenario()
@@ -71,7 +71,7 @@ def run(t: Test, namespace: str) -> None:
     mtus: dict[str, int] = {}  # the MTU of eth0 of each pod
     with t.step("each pod has a working eth0"):
         # The nodes read eth0 of their pods at the same time.
-        found = NodeGroup(nodes).run(lambda node: by_node[node.name].netns.interface("eth0"))
+        found = NodeGroup(nodes).run(lambda node: t.pod_netns(by_node[node.name]).interface("eth0"))
         for pod, eth0 in zip((by_node[node.name] for node in nodes), found):
             mtus[pod.name] = eth0.mtu if eth0 else 0
             t.check(
@@ -83,7 +83,7 @@ def run(t: Test, namespace: str) -> None:
 
     with t.step("each pod reaches the other pods"):
         # The nodes probe at the same time. Each source pod probes its destinations one after another.
-        found = NodeGroup(nodes).run(lambda n: probe_pods(by_node[n.name], pods, mtus[by_node[n.name].name]))
+        found = NodeGroup(nodes).run(lambda n: probe_pods(t, by_node[n.name], pods, mtus[by_node[n.name].name]))
         for results in found:
             for pings, mtu in results:
                 t.check(pings.expect_reachable())
@@ -93,6 +93,6 @@ def run(t: Test, namespace: str) -> None:
                 t.check(mtu)
 
     with t.step("each node reaches the pods on the other nodes"):
-        for results in NodeGroup(nodes).run(lambda node: probe_from_node(node, pods)):
+        for results in NodeGroup(nodes).run(lambda node: probe_from_node(t, node, pods)):
             for _, result in results:
                 t.check(result.expect_reachable())

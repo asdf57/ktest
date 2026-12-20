@@ -323,16 +323,18 @@ def service(i: int) -> dict[str, Any]:
     }
 
 
-def allocatable_pods(node: Node) -> str | None:
+def allocatable_pods(t: Test, node: Node) -> str | None:
     """The allocatable pods of the node in the API, or None if the kubelet has not reported them yet."""
-    status = node.status()
+    status = t.k8s.node(node)
     return status.allocatable.get("pods") if status is not None else None
 
 
 def start_pods(t: Test, node: Node) -> int:
     """Start the work pods on the target node: PODS, or fewer if the node has no room for PODS pods.
     Return the number."""
-    found = t.wait.until(lambda: allocatable_pods(node), timeout="2m", what=f"{node.name} reports its allocatable pods")
+    found = t.wait.until(
+        lambda: allocatable_pods(t, node), timeout="2m", what=f"{node.name} reports its allocatable pods"
+    )
     allocatable = int(found)
     room = allocatable - len(t.k8s.pods(node=node)) - 2
     pods = min(PODS, room)
@@ -494,7 +496,7 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     """The names of the other nodes that are not Ready."""
     down = []
     for other in t.nodes.others(node):
-        status = other.status()
+        status = t.k8s.node(other)
         if status is None or not status.ready:
             down.append(other.name)
     return down

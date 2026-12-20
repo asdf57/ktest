@@ -18,9 +18,9 @@ SYSCTL_GOOD = 7200  # the value of the site (the kernel default)
 PARAMS = {"node": param(str, doc="the node to change")}
 
 
-def max_pods(node: Node) -> int:
+def max_pods(t: Test, node: Node) -> int:
     """The pod capacity of the node in the API, or 0 if the node does not show it (yet)."""
-    status = node.status()
+    status = t.k8s.node(node)
     return int(status.capacity.get("pods", 0)) if status is not None else 0
 
 
@@ -45,7 +45,7 @@ def kubelet_config(t: Test, node: str) -> None:
     target = t.node(node)
     with t.step("clean up leftovers", node=target):
         clean(t, target)
-    before = max_pods(target)
+    before = max_pods(t, target)
 
     with t.step("change the kubelet config", node=target):
         original = target.file(CONFIG)
@@ -57,9 +57,9 @@ def kubelet_config(t: Test, node: str) -> None:
         t.wait.node_ready(target, timeout="3m")
         t.check(
             f"the API reports {MAX_PODS} pods of capacity",
-            t.wait.until(lambda: max_pods(target) == MAX_PODS, timeout="2m", on_timeout="return"),
+            t.wait.until(lambda: max_pods(t, target) == MAX_PODS, timeout="2m", on_timeout="return"),
             node=target,
-            evidence={"pods": max_pods(target)},
+            evidence={"pods": max_pods(t, target)},
         )
 
     with t.step("restore the kubelet config", node=target):
@@ -67,9 +67,9 @@ def kubelet_config(t: Test, node: str) -> None:
         target.run("systemctl restart kubelet", sudo=True)
         t.check(
             f"the API reports {before} pods of capacity again",
-            t.wait.until(lambda: max_pods(target) == before, timeout="3m", on_timeout="return"),
+            t.wait.until(lambda: max_pods(t, target) == before, timeout="3m", on_timeout="return"),
             node=target,
-            evidence={"pods": max_pods(target)},
+            evidence={"pods": max_pods(t, target)},
         )
 
     with t.step("change a sysctl", node=target):

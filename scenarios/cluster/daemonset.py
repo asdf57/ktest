@@ -38,7 +38,7 @@ def run(t: Test) -> None:
             }
         )
     with t.step("one pod runs on each node"):
-        names = sorted(s.name for s in t.k8s.node_statuses() if not s.unschedulable)
+        names = sorted(s.name for s in t.k8s.nodes() if not s.unschedulable)
         done = t.wait.until(
             lambda: sorted(p.node or "" for p in t.k8s.running_pods(NAMESPACE)) == names,
             timeout="3m",

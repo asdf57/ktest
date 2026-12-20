@@ -19,7 +19,7 @@ PARAMS = {"nodes": param(str, "", doc="the nodes to cordon, comma separated. The
 
 def clean(t: Test, targets: NodeGroup) -> None:
     """Idempotent: uncordon the nodes and delete the namespace of the test."""
-    targets.run(lambda node: node.uncordon())
+    targets.run(t.k8s.uncordon)
     t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
 
 
@@ -31,7 +31,7 @@ def pinned_pods(t: Test, node: Node) -> list[Pod]:
 def cordon_node(t: Test, node: Node) -> None:
     """Cordon the node, check that its pod stays Pending, uncordon it, and check that the pod runs."""
     with t.step("cordon the node", node=node):
-        node.cordon()
+        t.k8s.cordon(node)
         t.k8s.apply(
             {
                 "apiVersion": "v1",
@@ -58,7 +58,7 @@ def cordon_node(t: Test, node: Node) -> None:
         )
 
     with t.step("uncordon the node", node=node):
-        node.uncordon()
+        t.k8s.uncordon(node)
         running = t.wait.until(
             lambda: all(p.running for p in pinned_pods(t, node)),
             timeout="2m",

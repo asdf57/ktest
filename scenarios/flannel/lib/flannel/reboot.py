@@ -51,7 +51,7 @@ class Trial:
         """The names of the other nodes that are not Ready."""
         down = []
         for other in self.t.nodes.others(self.node):
-            status = other.status()
+            status = self.t.k8s.node(other)
             if status is None or not status.ready:
                 down.append(other.name)
         return down
@@ -98,7 +98,7 @@ class Trial:
                 boot = node.reboot(via=self._operator_reboot, timeout="20m")
                 returned = time.monotonic()
                 t.wait.until(
-                    lambda: getattr(t.k8s.node_status(node), "boot_id", "") == boot.new_boot_id,
+                    lambda: getattr(t.k8s.node(node), "boot_id", "") == boot.new_boot_id,
                     timeout="30m",
                     interval=2,
                     what="the API reports the new boot",
@@ -117,7 +117,7 @@ class Trial:
                 return False
         except Exception:
             return False
-        status = self.node.status()
+        status = self.t.k8s.node(self.node)
         pods = self.t.k8s.pods(node=self.node)
         if status is None or status.boot_id != boot_id or not status.ready:
             return False

@@ -278,17 +278,16 @@ uses sudo, and its docstring tells this.
 node.file("/run/flannel/subnet.env")        # the content, or None if the file does not exist
 node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.netns.interfaces()                     # name, kind, vlan_id, mtu, up, addresses
-node.netns.interface("eth0")                # one interface, or None (also pod.netns.interface)
-node.pods()                                 # the pods on this node
-node.k8s_object()                           # the Node object from the API
+node.netns.interface("eth0")                # one interface, or None (also t.pod_netns(pod).interface)
+t.k8s.pods(node=node)                       # the pods on this node
+t.k8s.node(node)                            # the Node object of the API: a typed K8sNode, with .raw
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
 changed = node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; keeps the original
 changed.undo()                              # puts the original back
 node.restore_file("/opt/cni/bin/portmap")   # the same, also in a later run; nothing to do if no original is kept
-cordoned = node.cordon()                    # no new pods on the node; returns a Handle
-cordoned.undo()                             # the same as node.uncordon()
-sandboxes = node.run("crictl pods -o json").json()["items"]   # raw data is a plain dict
-sandboxes[0]["metadata"]["name"]
+cordoned = t.k8s.cordon(node)               # no new pods on the node; returns a Handle
+cordoned.undo()                             # the same as t.k8s.uncordon(node)
+node.cri.sandboxes()[0].raw.get("metadata", {}).get("name")   # .raw is a plain dict: read it with .get()
 ```
 
 `node.journal.entries()` reads the journal entries of one boot. journalctl applies the
@@ -583,12 +582,13 @@ seconds, then runs the function.
 ### Network namespaces
 
 A node has a host network namespace (`node.netns`), and a pod has one network
-namespace (`pod.netns`). `pod.netns.run(["ip", "route"])` runs an exact command in the
-namespace of the pod, with the tools of its node.
+namespace (`t.pod_netns(pod)`). `t.pod_netns(pod).run(["ip", "route"])` runs an exact command in
+the namespace of the pod, with the tools of its node.
 
 ```python
-t.check(a.netns.probe(b.netns).count(5).run().expect_reachable())
-t.check(a.netns.probe(b.netns).run().expect_mtu(1450))
+a, b = t.pod_netns(pod_a), t.pod_netns(pod_b)
+t.check(a.probe(b).count(5).run().expect_reachable())
+t.check(a.probe(b).run().expect_mtu(1450))
 t.check(node.netns.tc("eth0").expect_filter("ingress", "flower", offloaded=True))
 ```
 
