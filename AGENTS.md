@@ -30,8 +30,10 @@ products). ktest is one consumer of it. ktest-api has no opinions:
   enforces them. ktest-api never adds a guard by itself.
 - No policy: no confirmations, no health checks, no retries. A consumer writes its policy as code
   before its call.
-- No callbacks: ktest-api calls no code of the consumer. It logs with the standard `logging`
-  module (the logger "ktest_api").
+- No callbacks: ktest-api calls no code of the consumer at its own events.
+  It calls only the function that the caller gives for that call, for example `node.reboot(via=...)`
+  and `wait.until(fn)`.
+- ktest-api logs with the standard `logging` module (the logger "ktest_api").
 - No sudo unless the caller asks (`sudo=True`). A method that needs root for its own work uses sudo,
   and its docstring tells this.
 - ktest-api installs no signal handler. Ctrl-C is a normal `KeyboardInterrupt`.
@@ -116,7 +118,7 @@ Exceptions:
 
 ## 5. Tests and documentation
 
-- Put the quick sanity tests with no params in `scenarios/cluster/`.
+- Put the quick sanity tests that need no params in `scenarios/cluster/`. Optional params are permitted.
   `ktest run scenarios/cluster` must need no `--set` and must be quick.
 - Put slow or disruptive test families in their own directory, for example
   `scenarios/portmap/`.

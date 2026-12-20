@@ -74,7 +74,7 @@ ignored-argument-names = "_.*|signum|frame"
 
 [tool.pylint.design]
 # type= and vars= are the words of the API.
-allowed-redefined-builtins = ["type", "vars", "str", "int", "float", "bool", "list"]
+allowed-redefined-builtins = ["type", "vars"]
 
 [tool.pylint."messages control"]
 disable = [
