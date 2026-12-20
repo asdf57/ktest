@@ -28,8 +28,8 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     down = []
     for other in t.nodes.others(node):
         conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
-        ready = [c for c in conditions if c["type"] == "Ready"]
-        if not ready or ready[0]["status"] != "True":
+        ready = [c for c in conditions if c.get("type") == "Ready"]
+        if not ready or ready[0].get("status") != "True":
             down.append(other.name)
     return down
 

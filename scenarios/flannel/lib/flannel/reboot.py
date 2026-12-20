@@ -52,8 +52,8 @@ class Trial:
         down = []
         for other in self.t.nodes.others(self.node):
             conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
-            ready = [c for c in conditions if c["type"] == "Ready"]
-            if not ready or ready[0]["status"] != "True":
+            ready = [c for c in conditions if c.get("type") == "Ready"]
+            if not ready or ready[0].get("status") != "True":
                 down.append(other.name)
         return down
 
@@ -237,7 +237,8 @@ def churn(t: Test, every: float, stopping: threading.Event) -> None:
     """Restart the next backend Deployment (rolling) each `every` seconds. Thus the node must program
     the Service endpoints again and again."""
     names = [
-        d["metadata"]["name"] for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")
+        d.get("metadata", {}).get("name", "")
+        for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")
     ]
     turn = 0
     while names and not stopping.is_set():

@@ -39,7 +39,7 @@ def run(t: Test) -> None:
         )
     with t.step("one pod runs on each node"):
         names = sorted(
-            node["metadata"]["name"]
+            node.get("metadata", {}).get("name", "")
             for node in t.k8s.list("v1", "Node")
             if not node.get("spec", {}).get("unschedulable", False)
         )

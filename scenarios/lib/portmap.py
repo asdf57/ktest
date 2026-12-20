@@ -326,7 +326,10 @@ def service(i: int) -> dict[str, Any]:
 def start_pods(t: Test, node: Node) -> int:
     """Start the work pods on the target node: PODS, or fewer if the node has no room for PODS pods.
     Return the number."""
-    allocatable = int((node.k8s_object() or {})["status"]["allocatable"]["pods"])
+    found = (node.k8s_object() or {}).get("status", {}).get("allocatable", {}).get("pods")
+    if found is None:
+        raise RuntimeError(f"{node.name} reports no allocatable pods: the kubelet has not sent the node status yet")
+    allocatable = int(found)
     room = allocatable - len(t.k8s.pods(node=node)) - 2
     pods = min(PODS, room)
     if pods < MIN_PODS:
@@ -488,8 +491,8 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     down = []
     for other in t.nodes.others(node):
         conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
-        ready = [c for c in conditions if c["type"] == "Ready"]
-        if not ready or ready[0]["status"] != "True":
+        ready = [c for c in conditions if c.get("type") == "Ready"]
+        if not ready or ready[0].get("status") != "True":
             down.append(other.name)
     return down
 
