@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,11 +18,11 @@ func TestParseLocks(t *testing.T) {
 3: FLOCK  ADVISORY  WRITE 4444 00:19:568 0 EOF
 `
 	holders, waiters := parseLocks(data, 0x00, 0x19, 567)
-	if len(holders) != 1 || holders[0].PID != 1234 {
-		t.Fatalf("holders %+v", holders)
+	if !slices.Equal(holders, []int{1234}) {
+		t.Fatalf("holders %v", holders)
 	}
-	if len(waiters) != 2 || waiters[0].PID != 2222 || waiters[1].PID != 3333 {
-		t.Fatalf("waiters %+v", waiters)
+	if !slices.Equal(waiters, []int{2222, 3333}) {
+		t.Fatalf("waiters %v", waiters)
 	}
 }
 

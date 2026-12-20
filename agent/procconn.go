@@ -148,7 +148,7 @@ func traceWithConnector(ctx context.Context, pc *procConnector, w *Writer) error
 				if rec == nil {
 					continue
 				}
-				live[e.pid] = &tracked{pid: e.pid, start: t, record: rec}
+				live[e.pid] = &tracked{start: t, record: rec}
 				continue
 			}
 			if e.pid != e.tgid {
@@ -193,16 +193,7 @@ func identify(pid int, cniDir string, prefixes []string) map[string]any {
 		rec["args"] = strings.Join(argv[1:], " ")
 	}
 	if strings.HasPrefix(argv0, cniDir) {
-		env := environValues(pid, "CNI_COMMAND", "CNI_CONTAINERID")
-		if env["CNI_COMMAND"] != "" {
-			rec["cni_command"] = env["CNI_COMMAND"]
-		}
-		if id := env["CNI_CONTAINERID"]; id != "" {
-			if len(id) > 12 {
-				id = id[:12]
-			}
-			rec["container"] = id
-		}
+		addCNIEnv(rec, pid)
 	}
 	return rec
 }

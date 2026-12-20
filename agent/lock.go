@@ -14,15 +14,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lockEntry is one line of /proc/locks for the lock file.
-type lockEntry struct {
-	PID     int  `json:"pid"`
-	Blocked bool `json:"-"`
-}
-
-// parseLocks returns the holders and the blocked waiters of the file with the
-// given device and inode. The lines with the mark "->" are blocked requests.
-func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters []lockEntry) {
+// parseLocks returns the pids of the holders and of the blocked waiters of the
+// file with the given device and inode. The lines with the mark "->" are blocked
+// requests.
+func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters []int) {
 	want := fmt.Sprintf("%02x:%02x:%d", major, minor, ino)
 	for _, line := range strings.Split(data, "\n") {
 		fields := strings.Fields(line)
@@ -41,11 +36,10 @@ func parseLocks(data string, major, minor uint32, ino uint64) (holders, waiters 
 		if err != nil {
 			continue
 		}
-		e := lockEntry{PID: pid, Blocked: blocked}
 		if blocked {
-			waiters = append(waiters, e)
+			waiters = append(waiters, pid)
 		} else {
-			holders = append(holders, e)
+			holders = append(holders, pid)
 		}
 	}
 	return holders, waiters
@@ -83,24 +77,24 @@ func sampleLock(ctx context.Context, w *Writer) error {
 		lastWrite = time.Now()
 		rec := map[string]any{"waiters": len(waiters)}
 		var held []map[string]any
-		for _, h := range holders {
-			cmd, ok := cmds[h.PID]
+		for _, pid := range holders {
+			cmd, ok := cmds[pid]
 			if !ok {
-				cmd = strings.Join(cmdline(h.PID, 300), " ")
-				cmds[h.PID] = cmd
+				cmd = strings.Join(cmdline(pid, 300), " ")
+				cmds[pid] = cmd
 			}
-			held = append(held, map[string]any{"pid": h.PID, "comm": comm(h.PID), "cmd": cmd})
+			held = append(held, map[string]any{"pid": pid, "comm": comm(pid), "cmd": cmd})
 		}
 		if held != nil {
 			rec["holders"] = held
 		}
 		if len(waiters) > 0 {
 			counts := map[string]int{}
-			for i, wt := range waiters {
+			for i, pid := range waiters {
 				if i >= 64 {
 					break
 				}
-				counts[comm(wt.PID)]++
+				counts[comm(pid)]++
 			}
 			rec["waiting"] = counts
 		}

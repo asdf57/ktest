@@ -15,10 +15,10 @@ const procsEvery = 100 * time.Millisecond
 
 // procCounts is one sample of the traced processes, by comm.
 type procCounts struct {
-	Count    map[string]int     `json:"count"`     // processes
-	Orphaned map[string]int     `json:"orphaned"`  // processes whose parent is 1 (the original parent ended)
-	Oldest   map[string]float64 `json:"oldest"`    // the age of the oldest process, in seconds
-	ByParent map[string]int     `json:"by_parent"` // processes by "comm<-parent comm"
+	Count    map[string]int     // processes
+	Orphaned map[string]int     // processes whose parent is 1 (the original parent ended)
+	Oldest   map[string]float64 // the age of the oldest process, in seconds
+	ByParent map[string]int     // processes by "comm<-parent comm"
 }
 
 func (c procCounts) equal(o procCounts) bool {

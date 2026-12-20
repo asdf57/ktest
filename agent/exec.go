@@ -13,7 +13,6 @@ import (
 var tracedPrefixes = []string{"iptables", "ip6tables", "nft", "ebtables", "arptables", "xtables"}
 
 type tracked struct {
-	pid    int
 	start  float64
 	record map[string]any
 }
@@ -36,11 +35,8 @@ func sampleExec(ctx context.Context, w *Writer) error {
 }
 
 func pollExec(ctx context.Context, w *Writer) error {
-	seen := map[int]float64{} // pid -> start time; it tells a reused pid from the same process
+	seen := map[int]bool{} // the pids that a scan examined
 	live := map[int]*tracked{}
-	finish := func(t *tracked, end float64, running bool) {
-		finishTracked(w, t, end, running)
-	}
 	every(ctx, execEvery, func() {
 		now := Uptime()
 		current := map[int]bool{}
@@ -53,7 +49,7 @@ func pollExec(ctx context.Context, w *Writer) error {
 			if !ok {
 				continue
 			}
-			seen[pid] = st.start
+			seen[pid] = true
 			argv := cmdline(pid, 600)
 			if len(argv) == 0 {
 				continue // a kernel thread, or the process ended
@@ -71,18 +67,9 @@ func pollExec(ctx context.Context, w *Writer) error {
 				"seen_after": round3(now - st.start),
 			}
 			if strings.HasPrefix(argv[0], cniBinDir) {
-				env := environValues(pid, "CNI_COMMAND", "CNI_CONTAINERID", "CNI_IFNAME")
-				if env["CNI_COMMAND"] != "" {
-					rec["cni_command"] = env["CNI_COMMAND"]
-				}
-				if id := env["CNI_CONTAINERID"]; id != "" {
-					if len(id) > 12 {
-						id = id[:12]
-					}
-					rec["container"] = id
-				}
+				addCNIEnv(rec, pid)
 			}
-			live[pid] = &tracked{pid: pid, start: st.start, record: rec}
+			live[pid] = &tracked{start: st.start, record: rec}
 		}
 		for pid := range seen {
 			if current[pid] {
@@ -90,14 +77,14 @@ func pollExec(ctx context.Context, w *Writer) error {
 			}
 			delete(seen, pid)
 			if t, ok := live[pid]; ok {
-				finish(t, now, false)
+				finishTracked(w, t, now, false)
 				delete(live, pid)
 			}
 		}
 	})
 	now := Uptime()
 	for _, t := range live {
-		finish(t, now, true)
+		finishTracked(w, t, now, true)
 	}
 	return nil
 }
@@ -113,4 +100,19 @@ func traced(argv0, comm, cniDir string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// addCNIEnv adds the CNI command and the short container ID of a CNI plugin
+// process to its record.
+func addCNIEnv(rec map[string]any, pid int) {
+	env := environValues(pid, "CNI_COMMAND", "CNI_CONTAINERID")
+	if env["CNI_COMMAND"] != "" {
+		rec["cni_command"] = env["CNI_COMMAND"]
+	}
+	if id := env["CNI_CONTAINERID"]; id != "" {
+		if len(id) > 12 {
+			id = id[:12]
+		}
+		rec["container"] = id
+	}
 }
