@@ -31,7 +31,7 @@ def pause_pod(name: str, node: str) -> dict[str, Any]:
 @scenario()
 def pod_mtu(t: Test) -> None:
     with t.step("clean up leftovers"):
-        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
     handle = t.k8s.namespace(NAMESPACE)
     try:
         check_pods(t)

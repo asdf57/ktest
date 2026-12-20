@@ -88,7 +88,7 @@ class Trial:
                 timeout=SETTLE_MAX,
                 interval=30,
                 what="the node is settled and programmed",
-                on_timeout="return",
+                check=False,
             )
         down = self.others_not_ready()
         if not t.check("the other nodes are Ready before the reboot", not down, node=node, evidence={"down": down}):
@@ -149,7 +149,7 @@ class Trial:
             timeout=TRIAL_MAX,
             interval=5,
             what="the node settles",
-            on_timeout="return",
+            check=False,
         )
         if end == "stalled":
             self.t.log(f"STALL: Flannel is not ready {STALL_AFTER // 60} min after the boot; the trial ends early")
@@ -159,7 +159,7 @@ class Trial:
     def _check(self, recovered: float | None, stalled: bool) -> None:
         t, node = self.t, self.node
         if recovered is not None:
-            t.wait.node_ready(node, timeout="2m", on_timeout="return")
+            t.wait.node_ready(node, timeout="2m", check=False)
         not_running = {p.name: p.state for p in t.k8s.pods(node=node) if not p.running}
         t.check(
             f"all pods run within {TRIAL_MAX}s of the reboot",
@@ -224,12 +224,12 @@ class Trial:
         )
         time.sleep(3)
         for pod in self.t.k8s.pods("kube-system", selector="k8s-app=kube-proxy", node=self.node):
-            self.t.k8s.delete("v1", "Pod", pod.name, namespace="kube-system")
+            self.t.k8s.delete("v1", "Pod", pod.name, namespace="kube-system", ignore_not_found=True)
 
     def _delete_work_pods(self) -> None:
         """Delete four work pods while the pods still wait for Flannel."""
         for pod in self.t.k8s.pods(NS, node=self.node, name=r"^work-(10|11|12|13)-"):
-            self.t.k8s.delete("v1", "Pod", pod.name, namespace=NS)
+            self.t.k8s.delete("v1", "Pod", pod.name, namespace=NS, ignore_not_found=True)
 
 
 def churn(t: Test, every: float, stopping: threading.Event) -> None:

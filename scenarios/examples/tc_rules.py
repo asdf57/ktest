@@ -10,7 +10,7 @@ workers group. The test removes them at its start and at its end. Then check:
 On a real site, do not add the rule. Use the checks on the rules that the system adds.
 """
 
-from ktest_api import Node
+from ktest_api import Node, NotFound, TcState
 
 from ktest import Test, param, scenario
 
@@ -24,6 +24,14 @@ PARAMS = {
 
 def target(t: Test) -> Node:
     return t.nodes.group("workers")[0]
+
+
+def tc_state(node: Node, dev: str) -> TcState:
+    """The tc state of the device. Raises NotFound if the device does not exist."""
+    state = node.netns.tc(dev)
+    if state is None:
+        raise NotFound(f"{node.name}: no device {dev}")
+    return state
 
 
 def clean(t: Test, dev: str) -> None:
@@ -51,14 +59,14 @@ def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
                 return
 
         with t.step("the rule is there", node=node):
-            rules = node.netns.tc(dev)
+            rules = tc_state(node, dev)
             t.check(rules.expect_qdisc("clsact"))
             t.check(rules.expect_filter("ingress", kind="flower", match=ICMP, offloaded=offloaded))
 
         with t.step("the rule matches traffic", node=node):
-            before = node.netns.tc(dev).packets("ingress", kind="flower", match=ICMP)
+            before = tc_state(node, dev).packets("ingress", kind="flower", match=ICMP)
             t.check(sender.netns.probe(node.netns).count(PINGS).run().expect_reachable())
-            after = node.netns.tc(dev).packets("ingress", kind="flower", match=ICMP)
+            after = tc_state(node, dev).packets("ingress", kind="flower", match=ICMP)
             t.check(
                 f"the filter counts the {PINGS} pings",
                 after - before >= PINGS,

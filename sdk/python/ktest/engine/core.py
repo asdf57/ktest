@@ -300,7 +300,11 @@ class Run:
         self.collectors: list[Collector] = []
 
     def node(self, name: str) -> Node:
-        return self.platform.node(name)
+        """The node with this name. Raises ktest_api.NotFound if no node in the inventory has the name."""
+        found = self.platform.node(name)
+        if found is None:
+            raise ktest_api.NotFound(f"no node {name!r} in the inventory")
+        return found
 
     def write_info(self) -> None:
         """Write site.yaml, params.json and run.json to the run directory."""

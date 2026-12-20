@@ -117,7 +117,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
             # If the node is not Ready in time, this raises an exception, and the test stops.
             t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.
-            settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
+            settled = t.wait.pods_settled(target, timeout="5m", check=False)
             t.check("pods settled after the restart", settled, node=target)
             t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=target)
 
@@ -149,7 +149,7 @@ NAMESPACE = "ktest-net"     # a fixed name from the test name: no run ID, UUID o
 @scenario()
 def pod_connectivity(t: Test) -> None:
     with t.step("clean up leftovers"):
-        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")   # no error if it does not exist
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # no error if it does not exist
     namespace = t.k8s.namespace(NAMESPACE)
     try:
         ...                                                    # the test
@@ -163,8 +163,11 @@ def pod_connectivity(t: Test) -> None:
 - **Only its own resources:** the clean step selects by the names and the labels
   of the test.
 - **Known good values:** a clean function sets the good value (a sysctl, a
-  label). It uses no data from an earlier run. `node.restore_file(path)` puts back
-  the original of a file that `node.replace_file` changed.
+  label). It uses no data from an earlier run. `node.restore_file(path, ignore_not_found=True)`
+  puts back the original of a file that `node.replace_file` changed, if it is there.
+- **`ignore_not_found=True`:** an action on a missing object raises `ktest_api.NotFound`. A clean
+  step passes `ignore_not_found=True` to `t.k8s.delete`, `node.restore_file` and the other actions.
+  Then only "not found" is skipped. Each other failure still raises.
 - **`finally`:** the cleanup step runs also after an exception or the first
   Ctrl-C. Without `finally`, the cleanup runs only when the body reaches its end.
 - **Handles:** a change returns a `Handle` with the old state. `handle.undo()`
@@ -260,7 +263,7 @@ cordon
 ### Nodes
 
 ```python
-node = t.node("beelink")                # t.nodes: all nodes; t.nodes[0]: the first node
+node = t.node("beelink")                # NotFound if no node has the name; t.nodes: all nodes; t.nodes[0]: the first
 load = node.run("cat /proc/loadavg").stdout
 node.run("systemctl restart kubelet", sudo=True)          # raises CommandFailed if the exit code is not 0
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
@@ -284,7 +287,7 @@ t.k8s.node(node)                            # the Node object of the API: a type
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
 changed = node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; keeps the original
 changed.undo()                              # puts the original back
-node.restore_file("/opt/cni/bin/portmap")   # the same, also in a later run; nothing to do if no original is kept
+node.restore_file("/opt/cni/bin/portmap", ignore_not_found=True)  # the same, also in a later run
 cordoned = t.k8s.cordon(node)               # no new pods on the node; returns a Handle
 cordoned.undo()                             # the same as t.k8s.uncordon(node)
 node.cri.sandboxes()[0].raw.get("metadata", {}).get("name")   # .raw is a plain dict: read it with .get()
@@ -336,7 +339,8 @@ running = t.k8s.running_pods("default", selector="app=web")   # the same filters
 label = t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; label.undo() sets the old values
 t.k8s.annotate("v1", "Node", node.name, {"demo/note": "x"})
 t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}})  # a merge patch; .undo() applies the inverse
-t.k8s.delete("v1", "Pod", "web-0", namespace="default")         # no error if it does not exist
+t.k8s.delete("v1", "Pod", "web-0", namespace="default")         # NotFound if it does not exist
+t.k8s.delete("v1", "Pod", "web-0", namespace="default", ignore_not_found=True)  # no error if it does not exist
 t.k8s.rollout_restart("Deployment", "web", "default")
 t.k8s.scale("Deployment", "web", "default", 0)                 # .undo() sets the old number of replicas
 ```
@@ -356,7 +360,7 @@ t.wait.until(lambda: node.has_file("/run/flannel/subnet.env"), timeout="10m", wh
 ```
 
 If the time ends, a wait raises `WaitTimeout`, and the test ends with an
-error. With `on_timeout="return"`, the wait returns a false result, and the test
+error. With `check=False`, the wait returns a false result, and the test
 decides what to do. To record a wait as a check, give its result to `t.check`:
 `t.check("node Ready", t.wait.node_ready(node))`. The evidence is the time and
 the last state of the wait.

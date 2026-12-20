@@ -27,7 +27,7 @@ def pause_pod(namespace: str, name: str) -> dict[str, Any]:
 @scenario(params=PARAMS, parallel=True)
 def pods(t: Test, count: int) -> None:
     with t.step("clean up leftovers"):
-        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
     handle = t.k8s.namespace(NAMESPACE)
     try:
         run(t, count, NAMESPACE)
@@ -45,7 +45,7 @@ def run(t: Test, count: int, namespace: str) -> None:
             lambda: len(t.k8s.running_pods(namespace)) == count,
             timeout="3m",
             what=f"{count} pods run",
-            on_timeout="return",
+            check=False,
         )
 
         t.check(f"all {count} pods run", running is not None, evidence={p.name: p.state for p in t.k8s.pods(namespace)})
@@ -55,11 +55,9 @@ def run(t: Test, count: int, namespace: str) -> None:
     with t.step("delete the pods"):
         started = time.monotonic()
         for pod in t.k8s.pods(namespace):
-            t.k8s.delete("v1", "Pod", pod.name, namespace=namespace)
+            t.k8s.delete("v1", "Pod", pod.name, namespace=namespace, ignore_not_found=True)
 
-        gone = t.wait.until(
-            lambda: not t.k8s.pods(namespace), timeout="2m", what="the pods are gone", on_timeout="return"
-        )
+        gone = t.wait.until(lambda: not t.k8s.pods(namespace), timeout="2m", what="the pods are gone", check=False)
 
         t.check(
             "all pods are gone after the delete", gone is not None, evidence=[p.name for p in t.k8s.pods(namespace)]

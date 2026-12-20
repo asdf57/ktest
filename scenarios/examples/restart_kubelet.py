@@ -28,7 +28,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
             # If the node is not Ready in time, this raises an exception, and the test stops.
             t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.
-            settled = t.wait.pods_settled(target, timeout="5m", on_timeout="return")
+            settled = t.wait.pods_settled(target, timeout="5m", check=False)
             t.check("pods settled after the restart", settled, node=target)
             t.metric("recovery_after_kubelet_restart", time.monotonic() - started, unit="s", node=target)
 

@@ -21,7 +21,7 @@ def check_node(t: Test, node: Node) -> None:
 @scenario(parallel=True)
 def smoke(t: Test) -> None:
     with t.step("clean up leftovers"):
-        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
 
     with t.step("each node answers over SSH"):
         t.nodes.run(lambda node: check_node(t, node))

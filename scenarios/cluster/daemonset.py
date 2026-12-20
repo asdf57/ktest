@@ -9,7 +9,7 @@ NAMESPACE = "ktest-ds"
 @scenario(parallel=True)
 def daemonset(t: Test) -> None:
     with t.step("clean up leftovers"):
-        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m")
+        t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
     namespace = t.k8s.namespace(NAMESPACE)
     try:
         run(t)
@@ -43,7 +43,7 @@ def run(t: Test) -> None:
             lambda: sorted(p.node or "" for p in t.k8s.running_pods(NAMESPACE)) == names,
             timeout="3m",
             what="one running pod on each node",
-            on_timeout="return",
+            check=False,
         )
         t.check(
             f"one pod runs on each of the {len(names)} nodes",

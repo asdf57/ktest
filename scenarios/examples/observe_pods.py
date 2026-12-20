@@ -45,7 +45,7 @@ def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> 
 def clean(t: Test) -> None:
     """Idempotent: delete the Deployments of the test, and wait until they are gone."""
     for name in DEPLOYMENTS:
-        t.k8s.delete("apps/v1", "Deployment", name, namespace="default", wait="2m")
+        t.k8s.delete("apps/v1", "Deployment", name, namespace="default", wait="2m", ignore_not_found=True)
 
 
 @scenario(params=PARAMS)
@@ -73,8 +73,8 @@ def run(t: Test, pods: int, target: Node) -> None:
                 what="the pods run",
             )
         with t.step("stop the pods", node=target):
-            t.k8s.delete("apps/v1", "Deployment", "ktest-plain", namespace="default")
-            t.k8s.delete("apps/v1", "Deployment", "ktest-hostport", namespace="default")
+            t.k8s.delete("apps/v1", "Deployment", "ktest-plain", namespace="default", ignore_not_found=True)
+            t.k8s.delete("apps/v1", "Deployment", "ktest-hostport", namespace="default", ignore_not_found=True)
             t.wait.until(
                 lambda: not t.k8s.pods("default", node=target, name="^ktest-"),
                 timeout=300,
@@ -111,13 +111,15 @@ def run(t: Test, pods: int, target: Node) -> None:
     )
     t.artifact("boot-timeline.json", dataclasses.asdict(timeline))
     kubelet = timeline.units.get("kubelet.service")
+    containerd = timeline.units.get("containerd.service")
     t.check(
         "kubelet is active and started after containerd",
         kubelet is not None
+        and containerd is not None
         and kubelet.active_state == "active"
-        and timeline.since(timeline.units["containerd.service"].active, kubelet.main_started) is not None,
+        and timeline.since(containerd.active, kubelet.main_started) is not None,
         node=target,
-        evidence={"units": {name: vars(unit) for name, unit in timeline.units.items()}},
+        evidence={"units": {name: unit and vars(unit) for name, unit in timeline.units.items()}},
     )
     t.check("no systemd unit failed", not timeline.failed, severity="warn", node=target, evidence=timeline.failed)
     sandboxes = target.journal.entries(

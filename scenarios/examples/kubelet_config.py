@@ -33,8 +33,8 @@ def with_max_pods(config: str, count: int) -> str:
 
 def clean(t: Test, node: Node) -> None:
     """Idempotent. It needs no data from an earlier run: restore_file moves the original back only if
-    a copy from replace_file is there, and the sysctl gets the known good value."""
-    node.restore_file(CONFIG)
+    a copy from replace_file is there (ignore_not_found=True), and the sysctl gets the known good value."""
+    node.restore_file(CONFIG, ignore_not_found=True)
     node.run(f"sysctl -w {SYSCTL}={SYSCTL_GOOD}", sudo=True)
     node.run("systemctl restart kubelet", sudo=True)
     t.wait.node_ready(node, timeout="3m")
@@ -57,7 +57,7 @@ def kubelet_config(t: Test, node: str) -> None:
         t.wait.node_ready(target, timeout="3m")
         t.check(
             f"the API reports {MAX_PODS} pods of capacity",
-            t.wait.until(lambda: max_pods(t, target) == MAX_PODS, timeout="2m", on_timeout="return"),
+            t.wait.until(lambda: max_pods(t, target) == MAX_PODS, timeout="2m", check=False),
             node=target,
             evidence={"pods": max_pods(t, target)},
         )
@@ -67,7 +67,7 @@ def kubelet_config(t: Test, node: str) -> None:
         target.run("systemctl restart kubelet", sudo=True)
         t.check(
             f"the API reports {before} pods of capacity again",
-            t.wait.until(lambda: max_pods(t, target) == before, timeout="3m", on_timeout="return"),
+            t.wait.until(lambda: max_pods(t, target) == before, timeout="3m", check=False),
             node=target,
             evidence={"pods": max_pods(t, target)},
         )

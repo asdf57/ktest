@@ -285,10 +285,10 @@ def apply(t: Test, lab: Lab, conditions: Conditions, script: str) -> None:
             timeout=300,
             interval=5,
             what="the hostport-ds rollout is complete",
-            on_timeout="return",
+            check=False,
         )
-    elif t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) is not None:
-        t.k8s.delete("apps/v1", "DaemonSet", "hostport-ds", namespace=NS)
+    else:
+        t.k8s.delete("apps/v1", "DaemonSet", "hostport-ds", namespace=NS, ignore_not_found=True)
     if conditions.chaos:
         at_next_boot(node, conditions.chaos.value)
 

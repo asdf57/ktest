@@ -169,11 +169,11 @@ def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: 
 def clean(t: Test, node: Node, cni_hold_label: str = "") -> None:
     """Idempotent: set the known good state. Restore the original portmap, set the CNI label again,
     and delete the namespace with the Services and the pods. It needs no data from an earlier run."""
-    node.restore_file(CNI_BIN_DIR + "/portmap")
+    node.restore_file(CNI_BIN_DIR + "/portmap", ignore_not_found=True)
     if cni_hold_label:
         key, _, value = cni_hold_label.partition("=")
         t.k8s.label("v1", "Node", node.name, {key: value})
-    t.k8s.delete("v1", "Namespace", NAMESPACE, wait="30m")
+    t.k8s.delete("v1", "Namespace", NAMESPACE, wait="30m", ignore_not_found=True)
 
 
 def prepare(t: Test, node: Node, version: Version, install: bool) -> int:
@@ -425,7 +425,7 @@ def stop_pods(t: Test, node: Node, pods: int) -> None:
             timeout="10m",
             interval=2,
             what="the work pods are gone",
-            on_timeout="return",
+            check=False,
             status=lambda: f"{len(present)} left",
         )
         t.log(f"{len(gone)} pods are gone. {len(present)} are left.")
@@ -475,7 +475,7 @@ def reboot(t: Test, node: Node, pods: int, reboot_command: str, cni_hold_label: 
             lambda: running(t, node) == pods,
             timeout="15m",
             what=f"{pods} work pods run again",
-            on_timeout="return",
+            check=False,
             status=lambda: f"{running(t, node)} run",
         )
     after = time.monotonic() - returned if again else None
@@ -530,7 +530,7 @@ def watch(t: Test, node: Node, action: Callable[[], None], whole_boot: bool = Fa
                 timeout=QUIET_MAX,
                 interval=1,
                 what="portmap is quiet",
-                on_timeout="return",
+                check=False,
             )
     with t.step("check", node=node):
         ended = quiet is not None

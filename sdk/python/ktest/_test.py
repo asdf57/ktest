@@ -156,8 +156,12 @@ class Test:
     def node(self, name: str) -> Node:
         """The node with this name: the Kubernetes name, the inventory name or the SSH address.
 
-        Raises ktest_api.Error if no node has the name."""
-        return self.nodes.get(name)
+        Raises ktest_api.NotFound if no node in the inventory has the name."""
+        found = self.nodes.get(name)
+        if found is None:
+            known = ", ".join(n.name for n in self.nodes)
+            raise ktest_api.NotFound(f"no node {name!r} in the inventory (the nodes: {known})")
+        return found
 
     def shell(
         self,
