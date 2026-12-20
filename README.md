@@ -9,8 +9,10 @@ ktest needs three things: a kubeconfig, SSH access to the nodes, and
 [uv](https://docs.astral.sh/uv/).
 
 ktest uses [ktest-api](https://github.com/asdf57/ktest-api), the library
-for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots). A test imports `Test`, `scenario` and `param` from `ktest`, and the
-platform types (`Node`, `Pod`, `NodeGroup`...) from `ktest_api`.
+for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots).
+
+A test imports `Test`, `scenario` and `param` from `ktest`.
+It imports the platform types (`Node`, `Pod`, `NodeGroup`...) from `ktest_api`.
 
 [DESIGN.md](DESIGN.md) is for changes to ktest itself.
 
@@ -25,31 +27,36 @@ uv run ktest ls-inv                     # each node: Kubernetes name, inventory 
 uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 ```
 
-`ktest init` writes `site.yaml`. This file describes your cluster. The Ansible inventory is
-required: its hosts are the nodes, with their addresses, users, groups and vars. The inventory can
-list a node by its Kubernetes name or by its IP address. ktest matches each host to its Kubernetes
-node. `--set nodes=` accepts the name or the IP address.
+`ktest init` writes `site.yaml`. This file describes your cluster.
 
-`uv run` installs Python 3.12+, ktest-api, PyYAML and click into `.venv`. The node agent is a Go
-binary. If Go is installed, ktest builds the agent when a node first needs it.
-If Go is not installed, run `make agent` on a different machine and copy
-`.cache/ktest-agent-linux-*` into `.cache/`.
+- The Ansible inventory is required.
+- Its hosts are the nodes, with their addresses, users, groups and vars.
+- The inventory can list a node by its Kubernetes name or by its IP address.
+- ktest matches each host to its Kubernetes node.
+- `--set nodes=` accepts the name or the IP address.
+
+`uv run` installs Python 3.12+, ktest-api, PyYAML and click into `.venv`.
+ktest-api comes from GitHub over SSH (`git+ssh://git@github.com/asdf57/ktest-api.git`).
+Thus the first `uv run` needs an SSH key for GitHub.
+
+The node agent is a Go binary.
+If Go is installed, ktest builds the agent when a node first needs it.
+If Go is not installed, run `make agent` on a different machine.
+Then copy `.cache/ktest-agent-linux-*` into `.cache/`.
 
 ### Container installation
 
-To install ktest in a container without uv, use this command. uv downloads its own Python 3.12+ for
-ktest. Thus an older system Python is sufficient.
+To install ktest in a container without uv, use these commands.
+uv downloads its own Python 3.12+ for ktest. Thus an older system Python is sufficient.
 
 ```sh
 pip install --break-system-packages uv
-uv tool install git+https://github.com/asdf57/ktest
+uv tool install git+ssh://git@github.com/asdf57/ktest.git
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-In an Alpine container, this command installs ktest over SSH. It needs an SSH key for GitHub.
-
-```sh
-sudo pip install uv && uv tool install git+ssh://git@github.com/asdf57/ktest.git && export PATH="$HOME/.local/bin:$PATH"
-```
+The installation needs an SSH key for GitHub, also with an `https://` URL for ktest.
+The reason: ktest gets ktest-api over SSH.
 
 The installed package contains `cmd/` and `scenarios/`, so the commands and the
 tests work in any directory. `ktest ls` lists the tests. If a path to
@@ -187,28 +194,38 @@ uv run ktest ls                                                 # all tests in s
 uv run ktest run restart_kubelet --set node=beelink             # the same test, by its name
 ```
 
-Each test has a name: the function name, or `@scenario(name="...")`. If an argument of `ktest run`,
-`ktest plan` or `ktest describe` is not a path, ktest finds the test with that name in its own
-`scenarios/`. ktest reads the files and does not import them. If two tests have the name, ktest
-stops and names both files. `ktest ls` shows the names.
+#### Test names
 
-`ktest run` also takes more than one file, and directories. A directory gives
-each test in it and in its subdirectories: each `.py` file with a `@scenario`
-function. ktest finds them without importing the files. Thus `lib/` code is not a
-test. The order is the order of the paths. In a directory, the files come first,
-then the subdirectories. ktest sorts them by name.
+Each test has a name: the function name, or `@scenario(name="...")`.
+`ktest ls` shows the names.
+
+- If an argument of `ktest run`, `ktest plan` or `ktest describe` is not a path, it is a test name.
+- ktest finds the test with that name in its own `scenarios/`.
+- ktest reads the files and does not import them.
+- If two tests have the name, ktest stops and names both files.
+
+#### More than one test
+
+`ktest run` also takes more than one file, and directories.
+
+- A directory gives each test in it and in its subdirectories: each `.py` file with a `@scenario` function.
+- ktest finds them without importing the files. Thus `lib/` code is not a test.
+- The order is the order of the paths.
+- In a directory, the files come first, then the subdirectories. ktest sorts them by name.
 
 ```sh
 uv run ktest run scenarios/cluster                       # each test in scenarios/cluster
 uv run ktest run scenarios/examples --set node=beelink   # node goes to each test that has it
 ```
 
-Before the first test starts, ktest checks the params of all tests. If a test
-needs a param that `--set` does not give, no test runs. Each test starts with a
-heading, and a summary at the end gives the status of each test.
+Before the first test starts, ktest checks the params of all tests.
+If a test needs a param that `--set` does not give, no test runs.
+Each test starts with a heading. A summary at the end gives the status of each test.
 
-Use `--site <file>` if the site file is not `./site.yaml`. Test a new test on
-a temporary cluster first (`make kind`).
+The site file is `./site.yaml`, or `$KTEST_SITE` if it is set. Use `--site <file>` for a different file.
+Test a new test on a temporary cluster first (`make kind`).
+
+#### Stop a run
 
 To stop a run, press Ctrl-C (SIGINT or SIGTERM):
 
@@ -219,14 +236,15 @@ To stop a run, press Ctrl-C (SIGINT or SIGTERM):
    the collectors.
 3. The third signal stops ktest at once, with exit code 128 + the signal number.
 
-A test that stops before its end has exit code 3 (`stopped`). Its cleanup may not
-have run. The next run of the test cleans up at its start.
+A test that stops before its end has exit code 3 (`stopped`).
+Its cleanup may not have run. The next run of the test cleans up at its start.
 
 ### Run tests at the same time
 
-A test does not depend on another test. Each test cleans up its own resources at
-its start and at its end. Thus the order of the tests has no meaning, and ktest
-only decides which tests can run at the same time.
+A test does not depend on another test.
+Each test cleans up its own resources at its start and at its end.
+Thus the order of the tests has no meaning.
+ktest only decides which tests can run at the same time.
 
 ```python
 @scenario(parallel=True)
@@ -250,14 +268,17 @@ def smoke(t: Test) -> None: ...
   test after the previous test ended. Without a terminal (CI), ktest always
   works this way.
 
-`ktest plan` shows the schedule and runs nothing. A sweep also shows it at its
-start. Each line is one step, in order. A test alone on a line runs alone. The
-tests in `[...]` run together:
+`ktest plan` shows the schedule and runs nothing. A sweep also shows it at its start.
+
+- Each line is one step, in order.
+- A test alone on a line runs alone.
+- The tests in `[...]` run together.
 
 ```sh
 $ uv run ktest plan scenarios/cluster
 cordon
 [daemonset, pods, smoke]
+pod_connectivity
 ```
 
 ### Nodes
@@ -273,9 +294,21 @@ t.log(f"pods: {n}")                                      # a line with the time;
 ```
 
 A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
-and `.json_list()`. A node command runs as the SSH user. Use `sudo=True` to run it as
-root. A method that needs root for its own work (`node.journal.entries()`, `node.replace_file()`)
+and `.json_list()`.
+
+A node command runs as the SSH user. Use `sudo=True` to run it as root.
+A method that needs root for its own work (`node.journal.entries()`, `node.replace_file()`)
 uses sudo, and its docstring tells this.
+
+`node.file(path)` reads as the SSH user. `node.file(path, sudo=True)` reads under sudo.
+It returns a `FileContent`, or `None` if the file does not exist.
+
+ktest gives no `Limits` to ktest-api. Thus no file, size or kind limit applies.
+
+An action raises a subclass of `ktest_api.Error` when it cannot do its work.
+A question returns `None` or `False` for "not there".
+The [ktest-api README](https://github.com/asdf57/ktest-api#results-not-found-and-errors)
+describes the results and the exceptions.
 
 ```python
 node.file("/run/flannel/subnet.env")        # a FileContent (.text, .truncated), or None if it does not exist
@@ -306,7 +339,7 @@ node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boo
 
 The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
 others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,
-`result.json()` and the `.raw` field of a class. Read it with `[]` and `.get()`.
+`result.json()` and the `.raw` field of a class. Read it with `.get()`, not with `[]` chains.
 
 A clean step must also work if the change did not occur:
 `! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
@@ -316,7 +349,7 @@ To run on all nodes at the same time, give `t.nodes.run` a function:
 ```python
 uptimes = t.nodes.run(lambda n: n.run("cut -d. -f1 /proc/uptime").stdout)
 target = t.nodes.group("workers")[0]     # the first node of an inventory group, by name
-port = target.inventory.hostvars["api_port"]
+port = target.inventory.hostvars.get("api_port")
 ```
 
 `t.nodes.run` returns the results in node order. If a function raises an
@@ -324,8 +357,10 @@ exception, `t.nodes.run` raises the first error. The error lists all failed node
 
 `groups` and `hostvars` come from the Ansible inventory in the site file
 (`ansible.inventory`). ktest matches the inventory hosts to the nodes by name.
-`t.nodes.group(name)` sorts the nodes by name. If the group has no node, the
-test fails.
+
+`t.nodes.group(name)` sorts the nodes by name.
+If the group has no node, the group is empty.
+Then `[0]` raises `IndexError`, and the test stops.
 
 ### The cluster
 
@@ -358,11 +393,13 @@ t.wait.pods_settled(node)    # all pods on the node are Running and Ready (or fi
 t.wait.until(lambda: node.has_file("/run/flannel/subnet.env"), timeout="10m", what="Flannel ready")
 ```
 
-If the time ends, a wait raises `WaitTimeout`, and the test ends with an
-error. With `check=False`, the wait returns a false result, and the test
-decides what to do. To record a wait as a check, give its result to `t.check`:
-`t.check("node Ready", t.wait.node_ready(node))`. The evidence is the time and
-the last state of the wait.
+If the time ends, a wait raises `WaitTimeout`.
+Then the test stops: its status is `stopped` (exit code 3).
+With `check=False`, the wait returns a false result, and the test decides what to do.
+
+To record a wait as a check, give its result to `t.check`:
+`t.check("node Ready", t.wait.node_ready(node))`.
+The evidence is the time and the last state of the wait.
 
 `t.wait.until` returns the first true value that the function returns.
 
@@ -492,9 +529,9 @@ s = shields.Shields(t)
 t.check(s.expect_all_protected(namespace="a"))
 ```
 
-The [ktest-api README](https://github.com/asdf57/ktest-api/blob/main/docs/clients.md)
-tells how to write a client. Put a client that only one family of tests uses in
-the `lib/` directory of that family.
+[docs/clients.md](https://github.com/asdf57/ktest-api/blob/main/docs/clients.md)
+of ktest-api tells how to write a client.
+Put a client that only one family of tests uses in the `lib/` directory of that family.
 
 ### Ansible plays
 
@@ -597,7 +634,7 @@ If there is no data, the summary is empty:
 - `records` is 0 and `window` is `None`.
 - The numbers are 0, and the dicts and the lists are empty.
 - `longest_hold` and the `kube_proxy` fields that need metrics are `None`.
-- `raw` is `{}`.
+- `raw` is `{}` if the sampler wrote no file.
 
 `LockSummary` (`xtables_lock`):
 
@@ -679,8 +716,10 @@ task = t.background("churn", lambda stopping: churn(t, 5, stopping))
 task.stop()    # optional: the end of the test also stops it
 ```
 
-Use `stopping.wait(seconds)`, not `time.sleep`. If the task raises an exception,
-the test ends with an error.
+Use `stopping.wait(seconds)`, not `time.sleep`.
+
+If the task raises an exception, the run records the error, and the test continues.
+At the end, the status is `failed` (exit code 1).
 
 To do something at a time in the next boot of a node, call `t.after_new_boot`
 before the reboot:
@@ -734,41 +773,45 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 ## Use the platform from Python
 
 [ktest-api](https://github.com/asdf57/ktest-api) gives the same platform objects
-as `t` in a program without a test file. Its README tells how to use a session,
-and its `demos/` directory has examples.
+as `t` in a program without a test file.
+Its README tells how to use a `Platform`.
+Its `demos/` directory has examples.
 
-To use a ktest site file in such a program, read it with ktest and give the
-`Site` to ktest-api. The `cmd/` commands do this:
+To use a ktest site file in such a program, read it with ktest.
+Then give its values to `ktest_api.Platform`. The `cmd/` commands do this:
 
 ```python
 import ktest_api
-from ktest.engine.site import load
+from ktest.engine.site import load, platform_keywords
 
-site, _ = load("site.yaml")          # the Site, and the ktest settings
-with ktest_api.Platform(site=site) as api:
+site = load("site.yaml")             # raises SiteError if the file is not valid
+with ktest_api.Platform(**platform_keywords(site)) as api:
     ...
 ```
 
 ## Commands
 
-Each Python file in `cmd/` is a `ktest` command. `cmd/drain_and_reboot.py` gives
-`ktest drain-and-reboot`. `ktest --help` shows these commands in the section
-"Custom". ktest uses [click](https://click.palletsprojects.com) for
-the arguments and options. `@command` adds `--site`, opens a ktest-api `Platform`
-from the site file and gives it to the function. When the function ends, the
-platform closes. It undoes nothing: the command cleans up its own changes.
+Each Python file in `cmd/` is a `ktest` command.
+`cmd/drain_and_reboot.py` gives `ktest drain-and-reboot`.
+`ktest --help` shows these commands in the section "Custom".
+ktest uses [click](https://click.palletsprojects.com) for the arguments and options.
+
+`@command` adds `--site`. It opens a ktest-api `Platform` from the site file and gives it to the function.
+When the function ends, the platform closes.
+It undoes nothing: the command cleans up its own changes.
+An error gives the line `ktest: <error>` and exit code 2.
 
 ```python
 # cmd/uptime.py: `ktest uptime [NODE...]`
 import click
-from ktest_api import Node, NodeGroup, Platform
+from ktest_api import NodeGroup, NotFound, Platform
 from ktest.cli import command
 
 @command
 @click.argument("nodes", nargs=-1)
 def uptime(api: Platform, nodes: tuple[str, ...]) -> None:
     """Show the time since the last boot of each node (default: all nodes)."""
-    group = NodeGroup(api.node(n) for n in nodes) if nodes else NodeGroup(api.nodes)
+    found = [api.node(n) for n in nodes]          # api.node() returns None for an unknown name
     ...
 ```
 
@@ -782,26 +825,33 @@ Each run writes a run directory:
 ```
 runs/<UTC time>-<test>-<id>/     (runs/latest is the newest run)
   log.txt            the log, with Ansible output
-  verdicts.json      the status, completed, each check
+  verdicts.json      the status, completed, each check, the errors
   metrics.json       the values from t.metric
+  junit.xml          the verdicts for CI
   timeline.jsonl     each step, check and change, with a time
-  collect/           cluster state and collector output
+  collect/cluster/   the nodes, the pods and the events of the cluster (JSON)
+  collect/<node>/    the output of t.collect
   series/            sampler records
   artifacts/         files from t.artifact
   run.json  params.json  site.yaml
 ```
+
+`log.txt` has the log of the test and of ktest-api (the logger `ktest_api`).
+ktest sets the logger `httpx` to WARNING. Thus the log does not show each HTTP request.
 
 Exit codes:
 
 | Code | Status | Meaning |
 |---|---|---|
 | 0 | `passed` | each check passed |
-| 1 | `failed` | a check failed |
+| 1 | `failed` | a check failed, or a background task raised an exception |
 | 2 | `error` | the test did not start: the test file, the params or the site has an error |
 | 3 | `stopped` | the test stopped before its end (an exception or a signal). Its cleanup may not have run |
 
-`verdicts.json` has `completed`: true if the test function reached its end. A
-sweep stops after a run with exit code 3.
+`verdicts.json` has `completed`: true if the test function reached its end.
+
+A sweep exits with the highest exit code of its runs.
+A sweep stops after a run with exit code 3.
 
 To run tests many times and compare the metrics:
 
@@ -815,16 +865,29 @@ uv run ktest compare runs/sweep-<id>                        # median, min and ma
 
 ```sh
 make venv     # the virtual environment in .venv (then: source .venv/bin/activate)
-make test     # ty, pylint, ruff format --check, the agent checks if Go is installed (gofmt, go vet, go test), Python tests with coverage (with runs against fake nodes)
+make test     # all checks (see below)
 make fmt      # formats the Python code with ruff format
 make agent    # builds the node agent for amd64 and arm64 into .cache/
+make wheel    # the release wheel in dist/, with the agents
 ```
 
-ktest gets ktest-api from its git branch `main`. `uv.lock` pins a commit. To
-use the newest `main`, run
-`UV_NO_GITHUB_FAST_PATH=1 uv lock --upgrade-package ktest-api --refresh-package ktest-api`
-(without the variable, uv can get an old commit from GitHub). To change
-ktest-api and ktest together, use a checkout of ktest-api:
+`make test` runs these checks:
+
+- ty, pylint and `ruff format --check`
+- gofmt, go vet and go test of the agent, if Go is installed
+- the Python tests with coverage, also real `ktest run` commands against fake nodes
+
+ktest gets ktest-api from its git branch `main`, over SSH. `uv.lock` pins a commit.
+
+To use the newest `main`, run this command:
+
+```sh
+UV_NO_GITHUB_FAST_PATH=1 uv lock --upgrade-package ktest-api --refresh-package ktest-api
+```
+
+Without the variable, uv can get an old commit from GitHub.
+
+To change ktest-api and ktest together, use a checkout of ktest-api:
 `uv add --editable ../ktest-api`. Do not commit that change.
 
 ## License
