@@ -30,8 +30,13 @@ wheel: agent
 	uv build --wheel
 	rm -rf $(BUNDLE)
 
+# The Go checks of the agent (gofmt, go vet, go test) run only if Go is installed.
 test: typecheck lint
-	cd agent && go vet ./... && go test ./...
+	if command -v go >/dev/null; then \
+		cd agent && test -z "$$(gofmt -l . | tee /dev/stderr)" && go vet ./... && go test ./...; \
+	else \
+		echo "go is not installed: the Go checks of the agent do not run"; \
+	fi
 	$(PYTHON) -m coverage erase
 	$(PYTHON) -m coverage run -m pytest -q -n auto
 	$(PYTHON) -m coverage combine -q

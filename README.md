@@ -705,7 +705,7 @@ uv run ktest compare runs/sweep-<id>                        # median, min and ma
 
 ```sh
 make venv     # the virtual environment in .venv (then: source .venv/bin/activate)
-make test     # ty, pylint, ruff format --check, Go agent tests, Python tests with coverage (with runs against fake nodes)
+make test     # ty, pylint, ruff format --check, the agent checks if Go is installed (gofmt, go vet, go test), Python tests with coverage (with runs against fake nodes)
 make fmt      # formats the Python code with ruff format
 make agent    # builds the node agent for amd64 and arm64 into .cache/
 ```
