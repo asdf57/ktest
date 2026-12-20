@@ -21,40 +21,54 @@ clusters, and a test can run an Ansible play.
 ```
 this machine, one process                                                     nodes
 test.py     ──calls──► ktest (uv run ktest)        ktest-api
-  (Test, the SDK)      run, results, checks, ──► Engine: site, SSH,       ──SSH──► commands,
+  (Test, the SDK)      run, results, checks, ──► Platform: SSH,           ──SSH──► commands,
                        observation                kube REST, ansible                  ktest-agent
                                                         │                             (samplers, Go)
                                                         └──REST──► kube API
 ```
 
 - **ktest-api** (a separate repository, `github.com/asdf57/ktest-api`): the platform, a plain
-  client library. `ktest_api.Platform(inventory=..., kubeconfig=..., ...)` gives `nodes` (SSH),
-  `k8s` (a small REST client of the API server), `wait` and `ansible`. It is a mechanism with no
-  opinions: no undo journal, no guards, no labels, no hooks. A change returns a `Handle` with the
-  old state. It knows nothing about tests. It logs to the `ktest_api` logger. SSH uses the OpenSSH
-  client of the system. Thus `~/.ssh/config`, agents, certificates and jump hosts apply. ktest uses
-  only its public API: no `ktest_api._*` or `ktest_api.engine.*` imports.
+  client library.
+  - `ktest_api.Platform(inventory=..., kubeconfig=..., ...)` gives `nodes` (SSH), `k8s` (a small
+    REST client of the API server), `wait` and `ansible`.
+  - It is a mechanism with no opinions: no undo journal, no labels, no callbacks.
+  - It has no guards unless the caller gives `Limits`. ktest gives no `Limits`.
+  - A change returns a `Handle` with the old state. It knows nothing about tests.
+  - It logs to the `ktest_api` logger.
+  - SSH uses the OpenSSH client of the system. Thus `~/.ssh/config`, agents, certificates and jump
+    hosts apply.
+  - ktest uses only its public API: no `ktest_api._*` imports.
 - **ktest engine** (`sdk/python/ktest/engine/`): the CLI, the site file, the run lifecycle (`Run`
-  in `engine/core.py`) and the results. A command opens one `Platform` from the site file, and
-  each run of the command uses it. `Run.attached` makes the run current (`ktest/_run.py`). A log
-  handler sends the log of `ktest_api` and of the test to the terminal and `log.txt`.
+  in `engine/core.py`) and the results.
+  - A command opens one `Platform` from the site file, and each run of the command uses it.
+  - `Run.attached` makes the run current (`ktest/_run.py`).
+  - A log handler sends the log of `ktest_api` and of the test to the terminal and `log.txt`.
+  - The engine sets the logger `httpx` to WARNING. Thus the log does not show each HTTP request.
 - **ktest SDK** (`sdk/python/ktest/`): `Test` holds the objects of the platform (`nodes`, `k8s`,
   `wait`, `ansible`, `node()`) and the functions of a test (checks, metrics, artifacts,
   collectors, steps, `shell`, background tasks, observations). The test calls go to the current
   run. Durations are in seconds: the SDK converts "10m" before the call.
-- **Errors:** ktest-api raises `ktest_api.Error`. A signal raises `Cancelled` (ktest's own,
-  `ktest/_run.py`) in the test code. It derives from `BaseException`.
-- **One process:** the test and the platform run in the same Python process. The signals stop the
-  test in steps (section 3). Each command and each wait has a timeout. Thus a node or a command
-  cannot stop the run.
-- **CLI** (`engine/cli.py`, click): the built-in commands, and one command for each file in
-  `cmd/`. ktest imports a file in `cmd/` only when it needs that command. Thus an error in one file
-  does not stop the other commands. A command in `cmd/` gets a ktest-api session (`ktest/cli.py`).
-  The wheel copies `cmd/` and `scenarios/` into `ktest/_bundle` (hatchling `force-include`).
-  `shipped()` gives the directory in the checkout or in the installed package. If a test path
-  is not in the current directory, ktest finds it in `shipped("scenarios")`.
-- **Dependency:** `pyproject.toml` names ktest-api with a git URL (the branch `main`), not a PyPI
-  name. `uv.lock` pins a commit. `uv lock --upgrade-package ktest-api --refresh-package ktest-api` takes the newest `main`.
+- **Errors:** ktest-api raises subclasses of `ktest_api.Error`. The
+  [ktest-api README](https://github.com/asdf57/ktest-api#results-not-found-and-errors) gives the
+  error model. A signal raises `Cancelled` (ktest's own, `ktest/_run.py`) in the test code. It
+  derives from `BaseException`.
+- **One process:** the test and the platform run in the same Python process.
+  - A group of parallel runs in a sweep starts one process for each run (`ktest _run-one`).
+  - The signals stop the test in steps (section 3).
+  - Each command and each wait has a timeout. Thus a node or a command cannot stop the run.
+- **CLI** (`engine/cli.py`, click): the built-in commands, and one command for each file in `cmd/`.
+  - ktest imports a file in `cmd/` only when it needs that command. Thus an error in one file does
+    not stop the other commands.
+  - A command in `cmd/` gets a `ktest_api.Platform` (`ktest/cli.py`).
+  - The wheel copies `cmd/` and `scenarios/` into `ktest/_bundle` (hatchling `force-include`).
+  - `shipped()` gives the directory in the checkout or in the installed package.
+  - If a test path is not in the current directory, ktest finds it in `shipped("scenarios")`.
+- **Dependency:** `pyproject.toml` names ktest-api with a git URL over SSH
+  (`git+ssh://git@github.com/asdf57/ktest-api.git@main`), not a PyPI name.
+  - Thus an installation needs an SSH key for GitHub.
+  - `uv.lock` pins a commit.
+  - `UV_NO_GITHUB_FAST_PATH=1 uv lock --upgrade-package ktest-api --refresh-package ktest-api` takes
+    the newest `main`.
 - **ktest-agent** (`agent/`, Go): one static binary. ktest copies it to a node over SSH. It
   runs the samplers that need intervals of less than one second (section 6).
 
@@ -62,7 +76,7 @@ test.py     ──calls──► ktest (uv run ktest)        ktest-api
 
 1. `ktest run x.py` loads the site file. It imports the test file, reads the params, and
    converts the `--set` values to the types of the params.
-2. The engine opens `runs/<id>/`. The output of the test (print) goes to `log.txt`.
+2. The engine opens `runs/<UTC time>-<test>-<id>/`. The output of the test (print) goes to `log.txt`.
 3. The test runs: its clean step at the start, its body, and its cleanup step at the end.
 4. The collectors run.
 5. The engine writes the verdicts. `verdicts.json` has `completed`: true if the test function
@@ -73,7 +87,7 @@ Exit codes and statuses:
 | Code | Status | Meaning |
 |---|---|---|
 | 0 | `passed` | each check passed |
-| 1 | `failed` | a check failed, or a background task had an error |
+| 1 | `failed` | a check failed, or a background task raised an exception |
 | 2 | `error` | the test did not start (the test file, the params or the site has an error) |
 | 3 | `stopped` | the test stopped before its end (an exception or a signal): its cleanup may not have run |
 
@@ -86,10 +100,14 @@ Signals (SIGINT, SIGTERM):
    collectors.
 3. The third signal: ktest exits at once, with 128 + the signal number.
 
-With more than one test or with `--repeat`, `ktest run` makes a sweep. It runs the tests
-`--repeat` times in alternating order. Thus a slow change in the system has the same effect on each
-test. A sweep stops after a run with exit code 3, or after a signal. `ktest compare` prints each
-metric for each test over the runs of a sweep.
+With more than one test or with `--repeat`, `ktest run` makes a sweep.
+
+- It runs the tests `--repeat` times in alternating order. Thus a slow change in the system has the
+  same effect on each test.
+- The tests with `parallel=True` run together, at most `--jobs` at the same time.
+- A sweep stops after a run with exit code 3, or after a signal.
+- A sweep exits with the highest exit code of its runs.
+- `ktest compare` prints each metric for each test over the runs of a sweep.
 
 ## 4. Site file
 
@@ -104,12 +122,17 @@ results: { dir: ./runs }
 ```
 
 ktest reads the site file (`ktest/engine/site.py`) and opens a `ktest_api.Platform` with its
-values (`platform_keywords`). The nodes are the hosts of the inventory. A call with `sudo=True`
-uses `sudo -n`, unless the SSH user is root. Paths are relative to the site file. An unknown key is
-an error. The site file configures ktest itself. It has no settings
-for tests: a test gets its values from constants in its code or from params (`--set`). `ktest init`
-writes a site file from its flags, the API, or an Ansible inventory. `ktest doctor` checks SSH,
-sudo, clocks and tools on each node.
+values (`platform_keywords`).
+
+- The nodes are the hosts of the inventory. The inventory is required.
+- A call with `sudo=True` uses `sudo -n`, unless the SSH user is root.
+- Paths are relative to the site file.
+- An unknown key is an error. A key that is given twice is an error.
+- The site file configures ktest itself. It has no settings for tests: a test gets its values from
+  constants in its code or from params (`--set`).
+- `ktest init` writes a site file from its flags. `--kubeconfig` and `--from-ansible-inventory` are
+  required.
+- `ktest doctor` checks the API, and SSH, sudo, clocks and tools on each node.
 
 ## 5. Tests and safety
 
@@ -171,7 +194,8 @@ runs/<UTC time>-<test>-<id>/
   junit.xml
   timeline.jsonl     each event, in UTC, with the source and the node
   log.txt            the engine log, with Ansible output
-  collect/<node>/    the collector output (journals, cluster pods, nodes, events)
+  collect/cluster/   the nodes, the pods and the events of the cluster (JSON)
+  collect/<node>/    the output of the collectors of the test (t.collect)
   series/<node>/     the sampler records: o<id>/<boot id>/ for each observation and boot
   artifacts/         the files from t.artifact
 ```
