@@ -51,9 +51,8 @@ class Trial:
         """The names of the other nodes that are not Ready."""
         down = []
         for other in self.t.nodes.others(self.node):
-            conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
-            ready = [c for c in conditions if c.get("type") == "Ready"]
-            if not ready or ready[0].get("status") != "True":
+            status = other.status()
+            if status is None or not status.ready:
                 down.append(other.name)
         return down
 
@@ -118,11 +117,11 @@ class Trial:
                 return False
         except Exception:
             return False
-        status = (self.t.k8s.get("v1", "Node", self.node.name) or {}).get("status", {})
-        ready = [c.get("status") for c in status.get("conditions", []) if c.get("type") == "Ready"]
+        status = self.node.status()
         pods = self.t.k8s.pods(node=self.node)
-        booted = str(status.get("nodeInfo", {}).get("bootID", ""))
-        return booted == boot_id and ready == ["True"] and bool(pods) and all(p.running for p in pods)
+        if status is None or status.boot_id != boot_id or not status.ready:
+            return False
+        return bool(pods) and all(p.running for p in pods)
 
     def programmed(self) -> bool:
         """Return True if kube-proxy has a KUBE-SVC chain for each Service endpoint (plus or minus 20,

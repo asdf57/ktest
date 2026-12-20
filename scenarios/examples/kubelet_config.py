@@ -20,8 +20,8 @@ PARAMS = {"node": param(str, doc="the node to change")}
 
 def max_pods(node: Node) -> int:
     """The pod capacity of the node in the API, or 0 if the node does not show it (yet)."""
-    found = (node.k8s_object() or {}).get("status", {}).get("capacity", {}).get("pods")
-    return int(found) if found is not None else 0
+    status = node.status()
+    return int(status.capacity.get("pods", 0)) if status is not None else 0
 
 
 def with_max_pods(config: str, count: int) -> str:

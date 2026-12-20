@@ -27,9 +27,8 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     """The names of the other nodes that are not Ready."""
     down = []
     for other in t.nodes.others(node):
-        conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
-        ready = [c for c in conditions if c.get("type") == "Ready"]
-        if not ready or ready[0].get("status") != "True":
+        status = other.status()
+        if status is None or not status.ready:
             down.append(other.name)
     return down
 
