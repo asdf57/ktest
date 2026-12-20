@@ -294,6 +294,7 @@ class Run:
         for name in LOGGERS:  # the log of ktest-api and of the test goes to the terminal and log.txt
             logging.getLogger(name).addHandler(self._handler)
             logging.getLogger(name).setLevel(logging.INFO)
+        logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs each request at INFO
         self.r = Results(self.dir)
         self._lock = threading.Lock()
         self._signals = 0  # the signals that arrived during execute
