@@ -50,7 +50,7 @@ class SiteFileTest(unittest.TestCase):
     def test_ssh_settings_become_platform_keywords(self) -> None:
         s = self.load("kubeconfig: k\nkube_context: ro\nssh: {user: u, proxy_jump: bastion, connect_timeout: 5}\n")
         kw = platform_keywords(s)
-        self.assertEqual((kw["user"], kw["context"], kw["ssh_key"]), ("u", "ro", None))
+        self.assertEqual((kw["user"], kw["context"], kw["ssh_key"], kw["share_connections"]), ("u", "ro", None, True))
         self.assertEqual(
             kw["ssh_options"],
             ["ProxyJump=bastion", "ConnectTimeout=5", "StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null"],
