@@ -74,7 +74,7 @@ SITE
 all:
   children:
     coords: { hosts: { $name-control-plane: ${host[$name-control-plane]} } }
-    infra: { hosts: { $name-control-plane: ${host[$name-control-plane]} } }
+    infra: { hosts: { $name-worker: ${host[$name-worker]} } }  # cordon.py cordons it: its pods run there
     workers: { hosts: { $name-worker: ${host[$name-worker]} } }
 INVENTORY
   # Shields, the product that ktest_api.shields wraps. This machine does not need kubectl:
