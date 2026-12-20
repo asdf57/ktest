@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -165,5 +167,32 @@ func TestConnectorWritesTheRecordOfAnEarlierExec(t *testing.T) {
 	}
 	if len(live) != 0 {
 		t.Fatalf("live %v after the exit", live)
+	}
+}
+
+func TestSampleStopsAtTheUntilTime(t *testing.T) {
+	out := t.TempDir()
+	until := time.Now().Unix() + 1
+	done := make(chan int, 1)
+	go func() {
+		done <- sample([]string{"--out", out, "--samplers", "procs", "--until", strconv.FormatInt(until, 10)})
+	}()
+	select {
+	case rc := <-done:
+		if rc != 0 {
+			t.Fatalf("exit status %d", rc)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent did not stop at the --until time")
+	}
+	if time.Now().Unix() < until {
+		t.Fatal("the agent stopped before the --until time")
+	}
+	data, err := os.ReadFile(filepath.Join(out, "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"stopped"`) {
+		t.Fatalf("meta.json has no stop time: %s", data)
 	}
 }

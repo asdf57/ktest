@@ -10,8 +10,9 @@ An observation is a systemd unit on each node. The unit starts the samplers now,
 next boot, before containerd and kubelet. Thus a reboot from any source (the test, an Ansible play,
 a crash) continues the observation. The samplers write one directory for each boot ID, on disk:
 /var/lib/ktest/<test name>/o<id>/<boot id>/. obs.stop() pulls the directories, and each boot gives
-one segment. Then it disables the unit and removes the files. The unit does not start after its
-deadline (max_duration). The first observation of a test removes the leftovers of an earlier run.
+one segment. Then it disables the unit and removes the files. The deadline is max_duration after the
+start, by the clock of the node. The samplers stop at the deadline in each boot, and the unit does not
+start them after it. The first observation of a test removes the leftovers of an earlier run.
 """
 
 import json
@@ -158,7 +159,6 @@ Before=containerd.service kubelet.service
 
 [Service]
 ExecStart=/bin/sh {script}
-RuntimeMaxSec={int(obs.max_age)}
 
 [Install]
 WantedBy=sysinit.target
@@ -167,10 +167,10 @@ WantedBy=sysinit.target
 deadline=$(( $(date +%s) + {int(obs.max_age)} ))
 mkdir -p {data}
 cat > {script} <<EOF
-# The unit starts the samplers in each boot until the deadline.
+# The unit starts the samplers in each boot. The samplers stop at the deadline.
 [ "\\$(date +%s)" -lt $deadline ] || exit 0
 exec {path} sample --out={data}/\\$(cat /proc/sys/kernel/random/boot_id) --samplers={samplers} \\
-  --max-file-mb={MAX_FILE_MB}
+  --max-file-mb={MAX_FILE_MB} --until=$deadline
 EOF
 cat > /etc/systemd/system/{unit}
 systemctl daemon-reload

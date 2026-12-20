@@ -146,8 +146,9 @@ calls: `node.run` and `node.pull`. All commands to a node share one OpenSSH mast
    the test. It copies the agent to `/var/lib/ktest/<test name>/` on the node (on disk).
 2. It installs and starts a systemd unit for the observation. The unit starts the samplers now,
    and early in each next boot, before containerd and kubelet.
-3. The start script of the unit does not start the samplers after the deadline (`max_duration`).
-   In each boot, systemd stops the samplers `max_duration` after their start.
+3. The deadline is `max_duration` after the start, by the clock of the node. The start script
+   gives the deadline to the agent (`--until`), and the samplers stop at the deadline in each
+   boot. The script does not start the samplers after the deadline.
 4. The samplers write one directory for each boot ID. Each file has a maximum size (256 MiB).
 5. At the end of the block, the observer disables the unit, pulls the directories, and removes the
    files. Each boot is a segment.

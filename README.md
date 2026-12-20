@@ -631,9 +631,9 @@ It gives an empty dict if there is none.
 #### Limits and results
 
 - Each sampler file has a maximum size of 256 MiB for each boot. The agent drops the later records.
-- The deadline of the unit is `max_duration` (default `"6h"`) after the start of the block.
-- The unit does not start after the deadline.
-- In each boot, systemd stops the samplers `max_duration` after their start in that boot.
+- The deadline is `max_duration` (default `"6h"`) after the start of the block, by the clock of the node.
+- In each boot, the samplers stop at the deadline.
+- The unit does not start the samplers after the deadline.
 - `obs.segments[node.name]` has one segment for each boot of the node, in the order of the boots.
 - A segment has `seq`, `boot_id`, `started`, `stopped` and `summaries`.
 - `from_boot` of a segment is true if the boot unit started the samplers in that boot.
