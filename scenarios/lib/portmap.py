@@ -213,7 +213,9 @@ def install_portmap(t: Test, node: Node, version: Version) -> None:
     if node.run("uname -m").stdout.strip() != "x86_64":
         raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
     conf_dir = shlex.quote(CNI_CONF_DIR)
-    first = node.run(f"ls {conf_dir}/*.conf {conf_dir}/*.conflist 2>/dev/null | sort | head -n 1").stdout.strip()
+    first = node.run(
+        f"ls {conf_dir}/*.conf {conf_dir}/*.conflist 2>/dev/null | sort | head -n 1", sudo=True
+    ).stdout.strip()
     wanted = json.loads(node.file(first) or "{}").get("cniVersion", "")
     if wanted not in version.cni_versions:
         raise RuntimeError(
@@ -371,7 +373,7 @@ def wait_programmed(t: Test, node: Node) -> None:
     )
     for name, value in sizes[-1].items():
         t.metric(name.replace(" ", "_").replace("-", "_").lower() + "_before", value, node=node)
-    version = node.run("iptables --version").stdout.strip()
+    version = node.run("iptables --version", sudo=True).stdout.strip()  # /usr/sbin is not in the PATH of the SSH user
     t.log(f"{node.name}: {version}; NAT table: {sizes[-1]}")
     if "legacy" not in version:
         t.log(
