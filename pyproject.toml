@@ -8,7 +8,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "click>=8.5.1",
-    "ktest-api @ git+https://github.com/asdf57/ktest-api@main",
+    "ktest-api @ git+ssh://git@github.com/asdf57/ktest-api.git@main",
     "pyyaml>=6",
 ]
 

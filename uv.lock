@@ -938,7 +938,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
-    { name = "ktest-api", git = "https://github.com/asdf57/ktest-api?rev=main" },
+    { name = "ktest-api", git = "ssh://git@github.com/asdf57/ktest-api.git?rev=main" },
     { name = "pyyaml", specifier = ">=6" },
 ]
 
@@ -957,7 +957,7 @@ dev = [
 [[package]]
 name = "ktest-api"
 version = "0.1.0"
-source = { git = "https://github.com/asdf57/ktest-api?rev=main#fc24107c7d9de0dbd2acffaac344e1ad9b6ed879" }
+source = { git = "ssh://git@github.com/asdf57/ktest-api.git?rev=main#fc24107c7d9de0dbd2acffaac344e1ad9b6ed879" }
 dependencies = [
     { name = "ansible-core", version = "2.21.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "ansible-core", version = "2.22.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
