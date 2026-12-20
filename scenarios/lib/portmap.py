@@ -216,7 +216,8 @@ def install_portmap(t: Test, node: Node, version: Version) -> None:
     first = node.run(
         f"ls {conf_dir}/*.conf {conf_dir}/*.conflist 2>/dev/null | sort | head -n 1", sudo=True
     ).stdout.strip()
-    wanted = json.loads(node.file(first) or "{}").get("cniVersion", "")
+    conf = node.file(first, sudo=True)
+    wanted = json.loads(conf.text if conf else "{}").get("cniVersion", "")
     if wanted not in version.cni_versions:
         raise RuntimeError(
             f"{first} has cniVersion {wanted!r}; portmap {version.tag} supports {', '.join(version.cni_versions)}"

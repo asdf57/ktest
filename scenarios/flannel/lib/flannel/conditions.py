@@ -34,7 +34,8 @@ class Lab:
         return cls(node=t.node("beelink"))
 
     def flannel_ready(self) -> bool:
-        return bool(self.node.file(SUBNET_ENV))
+        subnet = self.node.file(SUBNET_ENV, sudo=True)
+        return subnet is not None and bool(subnet.text)
 
 
 @dataclass(frozen=True)

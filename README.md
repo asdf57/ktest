@@ -278,7 +278,7 @@ root. A method that needs root for its own work (`node.journal.entries()`, `node
 uses sudo, and its docstring tells this.
 
 ```python
-node.file("/run/flannel/subnet.env")        # the content, or None if the file does not exist
+node.file("/run/flannel/subnet.env")        # a FileContent (.text, .truncated), or None if it does not exist
 node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.netns.interfaces()                     # name, kind, vlan_id, mtu, up, addresses
 node.netns.interface("eth0")                # one interface, or None (also t.pod_netns(pod).interface)

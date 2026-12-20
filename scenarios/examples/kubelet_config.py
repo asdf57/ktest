@@ -48,11 +48,11 @@ def kubelet_config(t: Test, node: str) -> None:
     before = max_pods(t, target)
 
     with t.step("change the kubelet config", node=target):
-        original = target.file(CONFIG)
+        original = target.file(CONFIG, sudo=True)
         if not t.check("the kubelet config exists", original is not None, node=target):
             return
         assert original is not None
-        changed = target.replace_file(CONFIG, with_max_pods(original, MAX_PODS).encode())
+        changed = target.replace_file(CONFIG, with_max_pods(original.text, MAX_PODS).encode())
         target.run("systemctl restart kubelet", sudo=True)
         t.wait.node_ready(target, timeout="3m")
         t.check(

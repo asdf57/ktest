@@ -26,8 +26,10 @@ products). ktest is one consumer of it. ktest-api has no opinions:
 - No automatic cleanup. A change returns a `Handle` with the old state. Nothing undoes a change
   unless the caller calls `handle.undo()`.
 - No added data: no labels, annotations or names of a consumer on the objects of the caller.
-- No policy: no guards, no confirmations, no health checks, no retries. A consumer writes its
-  policy as code before its call.
+- No guards unless the caller turns them on with `Limits`. The caller selects the values. ktest-api
+  enforces them. ktest-api never adds a guard by itself.
+- No policy: no confirmations, no health checks, no retries. A consumer writes its policy as code
+  before its call.
 - No callbacks: ktest-api calls no code of the consumer. It logs with the standard `logging`
   module (the logger "ktest_api").
 - No sudo unless the caller asks (`sudo=True`). A method that needs root for its own work uses sudo,
