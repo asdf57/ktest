@@ -907,7 +907,7 @@ dev = [
 [[package]]
 name = "ktest-api"
 version = "0.1.0"
-source = { git = "https://github.com/asdf57/ktest-api?rev=main#d38f2a084a1a9e09170d2cc88124145dfb385d55" }
+source = { git = "https://github.com/asdf57/ktest-api?rev=main#4d54098fe4200db04bdc04d6e8579618b2978fab" }
 dependencies = [
     { name = "ansible-core", version = "2.21.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "ansible-core", version = "2.22.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
