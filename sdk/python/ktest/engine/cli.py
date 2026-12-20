@@ -817,6 +817,8 @@ NODE_TOOLS = [
     "nft",
     "tc",
     "ip",
+    "ping",
+    "tcpdump",
     "bridge",
     "conntrack",
     "journalctl",
