@@ -1,9 +1,10 @@
 //go:build linux
 
-// Command ktest-agent runs the samplers of ktest on a node. The engine copies it
-// to /run/ktest/<run>/ (a tmpfs: a reboot removes it). The engine runs it as a
-// transient systemd unit. A single read of the node state is an SSH command, not
-// agent code.
+// Command ktest-agent runs the samplers of ktest on a node. The observer of ktest
+// (sdk/python/ktest/observe) copies it to /var/lib/ktest/<test name>/ on the disk
+// of the node. A systemd unit starts it now and early in each next boot. Each boot
+// writes one directory. The observer stops the unit at the end of the observation.
+// A single read of the node state is an SSH command, not agent code.
 package main
 
 import (
@@ -18,7 +19,7 @@ import (
 	"syscall"
 )
 
-const usage = `usage: ktest-agent sample --out DIR --samplers a,b [--max-file-mb 256]   (runs until SIGTERM)
+const usage = `usage: ktest-agent sample --out DIR --samplers a,b [--max-file-mb 256]   (runs until SIGTERM or SIGINT)
 `
 
 func list(s string) []string {

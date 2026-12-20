@@ -42,7 +42,7 @@ func parseStat(data []byte) (procStat, bool) {
 	return procStat{comm: string(data[open+1 : closing]), ppid: ppid, start: ticks / clockTicks}, true
 }
 
-// cmdline returns argv joined by spaces. It cuts the result to max bytes.
+// cmdline returns the argv of the process. It reads at most max bytes of the command line.
 func cmdline(pid int, max int) []string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	if err != nil || len(data) == 0 {
@@ -54,7 +54,7 @@ func cmdline(pid int, max int) []string {
 	return strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
 }
 
-// environValue returns the values of the requested variables from /proc/<pid>/environ.
+// environValues returns the values of the requested variables from /proc/<pid>/environ.
 func environValues(pid int, keys ...string) map[string]string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
 	if err != nil {
@@ -75,6 +75,7 @@ func environValues(pid int, keys ...string) map[string]string {
 	return out
 }
 
+// comm returns the comm of the process, or "" if the process ended.
 func comm(pid int) string {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
 	if err != nil {

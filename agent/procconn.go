@@ -14,9 +14,11 @@ import (
 )
 
 // The kernel proc connector (linux/cn_proc.h) gives the exec and exit events of
-// each process, with kernel timestamps. It needs root in the initial user and PID
-// namespaces. In other namespaces, the subscription fails, and cni_exec polls
-// /proc.
+// each process, with kernel timestamps. The connector exists only in the initial
+// network namespace. In another network namespace (for example a kind node), the
+// subscription fails, and cni_exec polls /proc. The connector needs root in the
+// initial user and PID namespaces. In other user or PID namespaces, the kernel
+// ignores the subscription and sends no events.
 const (
 	cnIdxProc         = 1
 	cnValProc         = 1
@@ -37,6 +39,7 @@ func openProcConnector() (*procConnector, error) {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
 	// A burst of CNI calls makes many events. A full buffer loses events, and the agent counts them as lost.
+	// If the kernel refuses the larger buffer, the default size stays.
 	unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, 16<<20)
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: cnIdxProc}); err != nil {
 		unix.Close(fd)
