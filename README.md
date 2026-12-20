@@ -511,13 +511,12 @@ play, run a play in the cleanup step, for example with `vars={"mode": "uninstall
 A sampler records node data at short intervals, for example the holder of the
 iptables lock or the start of each CNI plugin. The samplers are part of
 `ktest-agent`, a small program that ktest copies to the node and runs there.
-Use them for data that SSH commands cannot get:
+
+Use a sampler for data that SSH commands cannot get:
 
 - data from early in a boot, before SSH is available
-- short processes: the agent gets each process start from the kernel, and
-  misses none
-- data while the node is under load: the agent writes on the node, so a slow
-  SSH connection loses no data
+- short processes: the agent gets each process start from the kernel, and misses none
+- data while the node is under load: the agent writes on the node, so a slow SSH connection loses no data
 
 For other node data, use `node.run`, `node.file` or `node.journal`.
 
@@ -530,27 +529,115 @@ lock = obs.summary("xtables_lock", node)
 t.check("no queue on the iptables lock", lock.get("max_waiters", 0.0) <= 5, evidence=lock)
 ```
 
-The samplers run in each boot until the `with` block ends. A reboot does not need
-to tell the observer. At the start of the block, the observer installs a systemd unit
-and copies the agent to `/var/lib/ktest/<test name>/` on the node (on disk). The
-unit starts the samplers now and early in each next boot. The samplers write one
-directory for each boot. At the end of the block, the observer disables the unit,
-gets the data and removes the files. It also removes the leftovers of an earlier run
-of the test. Then `obs.summary(sampler, node)` gives the summary of the latest boot
-of the node:
+#### How it works
 
-| Sampler | Records | Summary fields |
-|---|---|---|
-| `xtables_lock` | holders and waiters of `/run/xtables.lock`, each 100 ms | `held_seconds`, `held_by_comm`, `waiting_seconds`, `max_waiters`, `max_waiters_by_comm`, `longest_hold` |
-| `cni_exec` | each CNI plugin and iptables/nft process: start, end, command line, parent | `processes`, `by_program` and `by_cni_command` (count, total, p50, p90, max seconds), `by_parent`, `max_concurrent`, `max_concurrent_by_program`, `longest`, `lost_events` |
-| `procs` | the number of the same processes, by program and by parent, each 100 ms | `max_count`, `max_orphaned` (parent is PID 1), `oldest`, `max_by_parent`, `last`, `peaks` (the maximum of each 5 s) |
-| `pressure` | PSI for cpu, memory and io, and the load average, each 1 s | `max` |
-| `kube_proxy` | the kube-proxy metrics on `:10249`, each 5 s | `syncs`, `sync_seconds`, `max_mean_sync_seconds`, `restore_failures`, `first_reachable`, `unreachable_samples` |
+At the start of the `with` block, the observer does these steps on each node:
 
-Each summary also has `records` and `window` (the first and last time, in
-seconds since the boot). `obs.segments[node.name]` has one segment for each
-boot, with the summaries of that boot and `path`, the file of the raw records
-(JSON lines), relative to the run directory.
+1. It removes the units and the files of an earlier run of the test.
+2. It copies the agent to `/var/lib/ktest/<test name>/` (on disk, not on a tmpfs).
+3. It installs a systemd unit for the observation and enables it.
+4. The unit starts the samplers now.
+
+During the block:
+
+1. The unit starts the samplers again early in each next boot, before containerd and kubelet.
+2. The samplers write one directory for each boot ID.
+
+A reboot from any source (the test, an Ansible play, a crash) continues the observation.
+A reboot does not need to tell the observer.
+
+At the end of the block, the observer does these steps on each node:
+
+1. It disables the unit and removes it.
+2. It pulls the directories into the run directory.
+3. It removes the files from the node.
+4. It reads the summary of each sampler. Each boot is a segment.
+
+#### Samplers
+
+| Sampler | Records | Interval | Needs |
+|---|---|---|---|
+| `xtables_lock` | the holders and the waiters of `/run/xtables.lock`, from `/proc/locks` | 100 ms | the lock file (until it exists, the records have `absent`) |
+| `cni_exec` | each CNI plugin and iptables/nft process: start, end, command line, parent | each process | the kernel proc connector; else a `/proc` scan each 50 ms (as in kind) |
+| `procs` | the number of the same processes, by program and by parent | 100 ms | `/proc` |
+| `pressure` | PSI for cpu, memory and io, and the load average | 1 s | PSI in the kernel (`/proc/pressure`) |
+| `kube_proxy` | the kube-proxy metrics on `127.0.0.1:10249` | 5 s | kube-proxy on the node |
+
+The samplers run as root.
+The `xtables_lock`, `procs` and `kube_proxy` samplers write a record when the data changes.
+They also write a record at least once a second (`kube_proxy`: once a minute).
+
+The proc connector exists only in the initial network namespace.
+In other namespaces, `cni_exec` scans `/proc`.
+A scan can miss a process that is shorter than 50 ms.
+Its times are multiples of 50 ms.
+
+#### Summary fields
+
+`obs.summary(sampler, node)` gives the summary of the latest boot of the node.
+It gives an empty dict if there is none.
+
+`xtables_lock`:
+
+- `records`: the number of records
+- `window`: the first and the last time, in seconds since the boot
+- `held_seconds`: the time that a process held the lock
+- `held_by_comm`: the hold time by the comm of the holder
+- `waiting_seconds`: the time that one or more processes waited for the lock
+- `max_waiters`: the highest number of waiters
+- `max_waiters_by_comm`: the highest number of waiters by comm
+- `longest_hold`: the longest hold: `comm`, `cmd`, `seconds` and `at` (its start)
+
+`cni_exec`:
+
+- `method`: `proc_connector` or `poll` (the `/proc` scan)
+- `processes`: the number of traced processes
+- `by_program`: the durations by program: `count`, `total`, `p50`, `p90`, `max` (seconds)
+- `by_cni_command`: the same durations by "program CNI_COMMAND", for example "portmap ADD"
+- `by_parent`: the process count by "program<-parent", for example "iptables<-portmap"
+- `max_concurrent`: the highest number of traced processes at the same time
+- `max_concurrent_by_program`: the same number by program
+- `longest`: the records of the five longest processes
+- `lost_events`: the number of receive overflows of the proc connector
+
+`procs`:
+
+- `records`, `window`: as for `xtables_lock`
+- `max_count`: the highest process count by program
+- `max_orphaned`: the highest count of processes whose parent is PID 1, by program
+- `oldest`: the highest age of a process by program, in seconds
+- `max_by_parent`: the highest process count by "program<-parent"
+- `last`: the process count by program in the last record: the processes that stay at the end
+- `peaks`: the highest count by program in each span of 5 s: `t` and `count`
+- `t` of a peak: the start of the span, in seconds after the first record
+
+`pressure`:
+
+- `records`, `window`: as for `xtables_lock`
+- `max`: the highest value of each PSI `avg10` field (for example `cpu_some_avg10`) and of `load1`
+
+`kube_proxy`:
+
+- `records`: the number of records
+- `unreachable_samples`: the records with no metrics (no answer, or an answer that is not 200 OK)
+- `first_reachable`: the time of the first record with metrics, in seconds since the boot
+- `syncs`: the number of syncs of the proxy rules during the observation
+- `sync_seconds`: the total time of these syncs
+- `max_mean_sync_seconds`: the highest mean sync time between two records
+- `restore_failures`: the number of failed `iptables-restore` calls during the observation
+- `last`: the last record with metrics
+
+#### Limits and results
+
+- Each sampler file has a maximum size of 256 MiB for each boot. The agent drops the later records.
+- The deadline of the unit is `max_duration` (default `"6h"`) after the start of the block.
+- The unit does not start after the deadline.
+- In each boot, systemd stops the samplers `max_duration` after their start in that boot.
+- `obs.segments[node.name]` has one segment for each boot of the node, in the order of the boots.
+- A segment has `seq`, `boot_id`, `started`, `stopped` and `summaries`.
+- `from_boot` of a segment is true if the boot unit started the samplers in that boot.
+- `errors` of a segment has the error of each failed sampler and each full file.
+- `path` of a segment is the directory of the raw records (JSON lines), relative to the run directory.
 
 ### Background tasks
 

@@ -134,15 +134,8 @@ sudo, clocks and tools on each node.
 ## 6. Node samplers
 
 `with t.observe(node, "xtables_lock", "cni_exec", "pressure", "kube_proxy") as obs:` runs agent
-samplers on the node during the block:
-
-| Sampler | Records |
-|---|---|
-| `xtables_lock` | holders and waiters of `/run/xtables.lock` from `/proc/locks`, each 100 ms |
-| `cni_exec` | each CNI plugin and iptables/nft process: start, end, argv. The source is the proc connector. If the kernel refuses the connector (as in kind), the source is `/proc`. |
-| `procs` | the number of the same processes as `cni_exec` (by program and by parent), the orphaned ones (parent 1) and the age of the oldest, each 100 ms. The summary has the peaks of each 5 s. Thus it shows a pile-up and its trend. |
-| `pressure` | PSI for cpu, memory and io, and the load average, each 1 s |
-| `kube_proxy` | the kube-proxy metrics (`:10249`), each 5 s |
+samplers on the node during the block. The samplers, their records and the summary fields are in
+the README ("Node samplers").
 
 Observation is an extension in `ktest/observe/`, not a part of the engine. It uses only public
 calls: `node.run` and `node.pull`. All commands to a node share one OpenSSH master connection.
@@ -152,10 +145,11 @@ calls: `node.run` and `node.pull`. All commands to a node share one OpenSSH mast
 1. At the start of the block, the observer removes the units and the files of an earlier run of
    the test. It copies the agent to `/var/lib/ktest/<test name>/` on the node (on disk).
 2. It installs and starts a systemd unit for the observation. The unit starts the samplers now,
-   and early in each next boot, before containerd and kubelet. A start script stops the unit after
-   the deadline (`max_duration`).
-3. The samplers write one directory for each boot ID. Each file has a maximum size (256 MiB).
-4. At the end of the block, the observer disables the unit, pulls the directories, and removes the
+   and early in each next boot, before containerd and kubelet.
+3. The start script of the unit does not start the samplers after the deadline (`max_duration`).
+   In each boot, systemd stops the samplers `max_duration` after their start.
+4. The samplers write one directory for each boot ID. Each file has a maximum size (256 MiB).
+5. At the end of the block, the observer disables the unit, pulls the directories, and removes the
    files. Each boot is a segment.
 
 Thus a reboot from any source (the test, an Ansible play, a crash) continues the observation. No
