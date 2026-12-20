@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -101,12 +102,31 @@ func parseMetrics(r io.Reader) map[string]float64 {
 		if len(fields) == 0 {
 			continue
 		}
+		// JSON has no NaN and no Inf. The writer cannot write a record with them.
 		v, err := strconv.ParseFloat(fields[0], 64)
-		if err == nil {
+		if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			out[key] += v
 		}
 	}
 	return out
+}
+
+// readKubeProxy returns one record of the kube-proxy metrics at url. The record
+// has "error" if kube-proxy does not answer, or if its answer is not 200 OK.
+func readKubeProxy(client *http.Client, url string) map[string]any {
+	resp, err := client.Get(url)
+	if err != nil {
+		return map[string]any{"error": "unreachable"}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return map[string]any{"error": resp.Status}
+	}
+	rec := map[string]any{}
+	for k, v := range parseMetrics(resp.Body) {
+		rec[k] = v
+	}
+	return rec
 }
 
 // sampleKubeProxy reads the kube-proxy metrics each 5 s. It records them when
@@ -117,16 +137,7 @@ func sampleKubeProxy(ctx context.Context, w *Writer) error {
 	prev := ""
 	last := time.Time{}
 	every(ctx, 5*time.Second, func() {
-		rec := map[string]any{}
-		resp, err := client.Get(metricsURL)
-		if err != nil {
-			rec["error"] = "unreachable"
-		} else {
-			for k, v := range parseMetrics(resp.Body) {
-				rec[k] = v
-			}
-			resp.Body.Close()
-		}
+		rec := readKubeProxy(client, metricsURL)
 		key := fmt.Sprint(rec)
 		if key == prev && time.Since(last) < time.Minute {
 			return

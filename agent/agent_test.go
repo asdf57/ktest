@@ -3,11 +3,18 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseLocks(t *testing.T) {
@@ -42,10 +49,14 @@ kubeproxy_sync_proxy_rules_duration_seconds_sum 12.5
 kubeproxy_sync_proxy_rules_duration_seconds_count 7
 kubeproxy_sync_full_proxy_rules_duration_seconds_count{ip_family="IPv4"} 3
 kubeproxy_sync_full_proxy_rules_duration_seconds_count{ip_family="IPv6"} 2
+kubeproxy_sync_proxy_rules_last_timestamp_seconds NaN
 `
 	m := parseMetrics(strings.NewReader(text))
 	if m["syncs"] != 7 || m["sync_seconds"] != 12.5 || m["full_syncs"] != 5 {
 		t.Fatalf("got %v", m)
+	}
+	if _, ok := m["last_sync_timestamp"]; ok {
+		t.Fatalf("NaN is not a value: got %v", m)
 	}
 }
 
@@ -83,6 +94,89 @@ func TestCountProcs(t *testing.T) {
 	}
 	if c.ByParent["iptables<-portmap"] != 1 || c.ByParent["portmap<-multus"] != 1 || c.ByParent["portmap<-systemd"] != 1 {
 		t.Fatalf("by parent: %v", c.ByParent)
+	}
+}
+
+func TestReadKubeProxyRecordsAnErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics" {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprintln(w, "kubeproxy_sync_proxy_rules_duration_seconds_count 3")
+	}))
+	defer srv.Close()
+	if rec := readKubeProxy(srv.Client(), srv.URL+"/metrics"); rec["syncs"] != 3.0 || rec["error"] != nil {
+		t.Fatalf("got %v", rec)
+	}
+	if rec := readKubeProxy(srv.Client(), srv.URL+"/other"); rec["error"] != "500 Internal Server Error" {
+		t.Fatalf("got %v", rec)
+	}
+	srv.Close()
+	if rec := readKubeProxy(srv.Client(), srv.URL+"/metrics"); rec["error"] != "unreachable" {
+		t.Fatalf("got %v", rec)
+	}
+}
+
+func TestWriterDropsAllRecordsAfterTheFirstDrop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	w, err := newWriter(path, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(map[string]any{"t": 1.0, "long": "0123456789012345678901234567890"})
+	w.Write(map[string]any{"t": 1.0})
+	w.close()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != 0 || !w.isFull() {
+		t.Fatalf("file %q, full %v: want no records after the first drop", data, w.isFull())
+	}
+}
+
+func TestWriterKeepsTheFirstWriteError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.jsonl")
+	w, err := newWriter(path, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.close()
+	w.Write(map[string]any{"i": 1})
+	if w.writeErr() == nil {
+		t.Fatal("want the error of the write to a closed file")
+	}
+}
+
+func TestTraceWithConnectorStopsWithoutEvents(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fds[1])
+	if err := unix.SetsockoptTimeval(fds[0], unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Usec: 50000}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWriter(filepath.Join(t.TempDir(), "x.jsonl"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- traceWithConnector(ctx, &procConnector{fd: fds[0]}, w) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("traceWithConnector did not stop")
+	}
+	if _, err := unix.FcntlInt(uintptr(fds[0]), unix.F_GETFD, 0); err == nil {
+		t.Fatal("the connector socket is open after the stop")
 	}
 }
 

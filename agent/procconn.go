@@ -41,6 +41,11 @@ func openProcConnector() (*procConnector, error) {
 	// A burst of CNI calls makes many events. A full buffer loses events, and the agent counts them as lost.
 	// If the kernel refuses the larger buffer, the default size stays.
 	unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, 16<<20)
+	// A receive returns after this timeout without an event. Thus the agent sees the stop in time.
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 1}); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("netlink receive timeout: %w", err)
+	}
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: cnIdxProc}); err != nil {
 		unix.Close(fd)
 		return nil, fmt.Errorf("netlink bind: %w", err)
@@ -67,11 +72,15 @@ type procEvent struct {
 	ts   uint64
 }
 
-// read waits for the next batch of events. It returns lost=true after a receive overflow.
+// read waits for the next batch of events, at most the receive timeout. It
+// returns no events after the timeout, and lost=true after a receive overflow.
 func (p *procConnector) read(buf []byte) ([]procEvent, bool, error) {
 	n, _, err := unix.Recvfrom(p.fd, buf, 0)
 	if errors.Is(err, unix.ENOBUFS) {
 		return nil, true, nil
+	}
+	if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
+		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
@@ -114,22 +123,16 @@ func monotonicToBoot() float64 {
 	return float64(boot.Sec-mono.Sec) + float64(boot.Nsec-mono.Nsec)/1e9
 }
 
-// traceWithConnector records traced processes from exec/exit events until ctx is done.
+// traceWithConnector records traced processes from exec/exit events until ctx is
+// done. Then it closes the connector.
 func traceWithConnector(ctx context.Context, pc *procConnector, w *Writer) error {
+	defer pc.close()
 	offset := monotonicToBoot()
 	live := map[int]*tracked{}
 	lost := 0
-	go func() {
-		<-ctx.Done()
-		unix.Shutdown(pc.fd, unix.SHUT_RDWR)
-		pc.close()
-	}()
 	buf := make([]byte, 1<<16)
-	for {
+	for ctx.Err() == nil {
 		events, overflow, err := pc.read(buf)
-		if ctx.Err() != nil {
-			break
-		}
 		if err != nil {
 			return err
 		}

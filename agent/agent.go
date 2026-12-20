@@ -51,14 +51,16 @@ var samplers = map[string]sampler{
 }
 
 // Writer appends JSON lines to one file. Each record gets "t" (the seconds since
-// the boot) and "ts" (unix seconds). When the file has max bytes, the writer
-// drops the next records and sets full.
+// the boot) and "ts" (unix seconds). When the next record does not fit in max
+// bytes, the writer sets full and drops that record and all later records. When
+// a write fails, the writer keeps the error and drops all later records.
 type Writer struct {
 	mu      sync.Mutex
 	f       *os.File
 	max     int64
 	written int64
 	full    bool
+	err     error
 }
 
 func newWriter(path string, max int64) (*Writer, error) {
@@ -81,17 +83,24 @@ func (w *Writer) Write(rec map[string]any) {
 	}
 	rec["ts"] = round3(float64(time.Now().UnixNano()) / 1e9)
 	data, err := json.Marshal(rec)
-	if err != nil {
-		return
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.full || w.err != nil {
+		return
+	}
+	if err != nil {
+		w.err = err
+		return
+	}
 	if w.written+int64(len(data))+1 > w.max {
 		w.full = true
 		return
 	}
-	n, _ := w.f.Write(append(data, '\n'))
+	n, err := w.f.Write(append(data, '\n'))
 	w.written += int64(n)
+	if err != nil {
+		w.err = err
+	}
 }
 
 // isFull reports whether the writer dropped records because the file has max bytes.
@@ -101,6 +110,13 @@ func (w *Writer) isFull() bool {
 	return w.full
 }
 
+// writeErr returns the first error of a write, or nil.
+func (w *Writer) writeErr() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
+}
+
 func (w *Writer) close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -108,8 +124,8 @@ func (w *Writer) close() error {
 }
 
 // Sample runs the named samplers until ctx is done. Each sampler writes
-// <out>/<name>.jsonl, at most maxBytes. A sampler that fails writes
-// <out>/<name>.error. The other samplers continue.
+// <out>/<name>.jsonl, at most maxBytes. When a sampler or a write fails, the
+// agent writes <out>/<name>.error. The other samplers continue.
 func Sample(ctx context.Context, out string, names []string, maxBytes int64) error {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return err
@@ -141,8 +157,15 @@ func Sample(ctx context.Context, out string, names []string, maxBytes int64) err
 		go func() {
 			defer wg.Done()
 			defer w.close()
-			if err := samplers[name](ctx, w); err != nil && ctx.Err() == nil {
-				os.WriteFile(filepath.Join(out, name+".error"), []byte(err.Error()+"\n"), 0o600)
+			err := samplers[name](ctx, w)
+			if ctx.Err() != nil {
+				err = nil // the stop of the samplers can interrupt a read
+			}
+			if err == nil {
+				err = w.writeErr()
+			}
+			if err != nil {
+				writeError(filepath.Join(out, name+".error"), name, err)
 			}
 		}()
 	}
@@ -172,6 +195,14 @@ func every(ctx context.Context, interval time.Duration, fn func()) {
 		case <-ticker.C:
 			fn()
 		}
+	}
+}
+
+// writeError writes the error of a sampler to path, and to stderr (the journal of the unit).
+func writeError(path, name string, err error) {
+	fmt.Fprintf(os.Stderr, "ktest-agent: %s: %v\n", name, err)
+	if werr := os.WriteFile(path, []byte(err.Error()+"\n"), 0o600); werr != nil {
+		fmt.Fprintf(os.Stderr, "ktest-agent: %s: %v\n", name, werr)
 	}
 }
 
