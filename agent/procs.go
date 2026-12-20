@@ -85,13 +85,7 @@ func sampleProcs(ctx context.Context, w *Writer) error {
 			cni = cniPrograms()
 			refreshed = time.Now()
 		}
-		stats := map[int]procStat{}
-		for _, pid := range pids() {
-			if st, ok := readStat(pid); ok {
-				stats[pid] = st
-			}
-		}
-		c := countProcs(stats, Uptime(), traced)
+		c := countProcs(readStats(), Uptime(), traced)
 		if written.IsZero() || !c.equal(last) || time.Since(written) >= time.Second {
 			w.Write(map[string]any{"count": c.Count, "orphaned": c.Orphaned, "oldest": c.Oldest, "by_parent": c.ByParent})
 			last = c

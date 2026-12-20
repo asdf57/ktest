@@ -104,3 +104,14 @@ func pids() []int {
 	}
 	return out
 }
+
+// readStats reads /proc/<pid>/stat of each process. A process that ends during the scan is not in the result.
+func readStats() map[int]procStat {
+	stats := map[int]procStat{}
+	for _, pid := range pids() {
+		if st, ok := readStat(pid); ok {
+			stats[pid] = st
+		}
+	}
+	return stats
+}

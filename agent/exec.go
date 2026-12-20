@@ -22,8 +22,9 @@ type tracked struct {
 // and CNI_COMMAND/CNI_CONTAINERID for CNI plugins. The first record names the
 // method. "proc_connector" uses the exec and exit events of the kernel, and its
 // times are exact. If the kernel refuses the connector, the method is "poll"
-// (/proc scans). A poll can miss a process that is shorter than the scan
-// interval, and its times are multiples of the interval.
+// (/proc scans). A scan finds each traced process that runs its program at the
+// time of the scan. Thus a poll can miss a process that runs for less than the
+// scan interval. The start is the fork time, and the end is a multiple of the interval.
 func sampleExec(ctx context.Context, w *Writer) error {
 	pc, err := openProcConnector()
 	if err == nil {
@@ -34,59 +35,90 @@ func sampleExec(ctx context.Context, w *Writer) error {
 	return pollExec(ctx, w)
 }
 
+// procKey names one process. The start time makes a reused pid a new process.
+type procKey struct {
+	pid   int
+	start float64
+}
+
+// poller has the state of the /proc scans of cni_exec.
+type poller struct {
+	seen map[procKey]string   // the comm of each examined process that the agent does not trace
+	live map[procKey]*tracked // the traced processes that run
+}
+
 func pollExec(ctx context.Context, w *Writer) error {
-	seen := map[int]bool{} // the pids that a scan examined
-	live := map[int]*tracked{}
-	every(ctx, execEvery, func() {
-		now := Uptime()
-		current := map[int]bool{}
-		for _, pid := range pids() {
-			current[pid] = true
-			if _, ok := seen[pid]; ok {
-				continue
-			}
-			st, ok := readStat(pid)
-			if !ok {
-				continue
-			}
-			seen[pid] = true
-			argv := cmdline(pid, 600)
-			if len(argv) == 0 {
-				continue // a kernel thread, or the process ended
-			}
-			if !traced(argv[0], st.comm, cniBinDir, tracedPrefixes) {
-				continue
-			}
-			rec := map[string]any{
-				"pid":        pid,
-				"comm":       st.comm,
-				"program":    filepath.Base(argv[0]),
-				"args":       strings.Join(argv[1:], " "),
-				"parent":     comm(st.ppid),
-				"parent_pid": st.ppid,
-				"seen_after": round3(now - st.start),
-			}
-			if strings.HasPrefix(argv[0], cniBinDir) {
-				addCNIEnv(rec, pid)
-			}
-			live[pid] = &tracked{start: st.start, record: rec}
-		}
-		for pid := range seen {
-			if current[pid] {
-				continue
-			}
-			delete(seen, pid)
-			if t, ok := live[pid]; ok {
-				finishTracked(w, t, now, false)
-				delete(live, pid)
-			}
-		}
-	})
+	p := &poller{seen: map[procKey]string{}, live: map[procKey]*tracked{}}
+	every(ctx, execEvery, func() { p.scan(w, readStats(), Uptime()) })
 	now := Uptime()
-	for _, t := range live {
+	for _, t := range p.live {
 		finishTracked(w, t, now, true)
 	}
 	return nil
+}
+
+// scan examines the processes of one /proc scan. Between fork and exec, a process
+// has the comm and the command line of its parent. Thus scan examines a process
+// again when its comm changes, and the record of the new program replaces the
+// earlier record. A traced process that is not in the scan ended.
+func (p *poller) scan(w *Writer, stats map[int]procStat, now float64) {
+	current := map[procKey]bool{}
+	for pid, st := range stats {
+		key := procKey{pid, st.start}
+		current[key] = true
+		if t, ok := p.live[key]; ok && t.record["comm"] == st.comm {
+			continue
+		}
+		if c, ok := p.seen[key]; ok && c == st.comm {
+			continue
+		}
+		delete(p.live, key)
+		delete(p.seen, key)
+		rec, known := examine(pid, st, now)
+		if rec != nil {
+			p.live[key] = &tracked{start: st.start, record: rec}
+		} else if known {
+			p.seen[key] = st.comm
+		}
+	}
+	for key := range p.seen {
+		if !current[key] {
+			delete(p.seen, key)
+		}
+	}
+	for key, t := range p.live {
+		if !current[key] {
+			finishTracked(w, t, now, false)
+			delete(p.live, key)
+		}
+	}
+}
+
+// examine returns the record of a process that cni_exec traces, or nil for
+// another process. known is false if the command line is empty: an exec that is
+// not complete, or a process that ended. A kernel thread (a child of kthreadd,
+// pid 2) is known.
+func examine(pid int, st procStat, now float64) (rec map[string]any, known bool) {
+	argv := cmdline(pid, 600)
+	if len(argv) == 0 {
+		return nil, pid == 2 || st.ppid == 2
+	}
+	if !traced(argv[0], st.comm, cniBinDir, tracedPrefixes) {
+		return nil, true
+	}
+	rec = map[string]any{
+		"pid":        pid,
+		"comm":       st.comm,
+		"program":    filepath.Base(argv[0]),
+		"args":       strings.Join(argv[1:], " "),
+		"parent":     comm(st.ppid),
+		"parent_pid": st.ppid,
+		"seen_after": round3(now - st.start),
+	}
+	if strings.HasPrefix(argv[0], cniBinDir) {
+		addCNIEnv(rec, pid)
+	}
+	return rec, true
 }
 
 func traced(argv0, comm, cniDir string, prefixes []string) bool {

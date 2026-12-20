@@ -515,7 +515,7 @@ iptables lock or the start of each CNI plugin. The samplers are part of
 Use a sampler for data that SSH commands cannot get:
 
 - data from early in a boot, before SSH is available
-- short processes: the agent gets each process start from the kernel, and misses none
+- short processes: with the kernel proc connector, the agent gets each process start from the kernel
 - data while the node is under load: the agent writes on the node, so a slow SSH connection loses no data
 
 For other node data, use `node.run`, `node.file` or `node.journal`.
@@ -569,8 +569,9 @@ They also write a record at least once a second (`kube_proxy`: once a minute).
 
 The proc connector exists only in the initial network namespace.
 In other namespaces, `cni_exec` scans `/proc`.
-A scan can miss a process that is shorter than 50 ms.
-Its times are multiples of 50 ms.
+A scan finds each process that runs its program at the time of a scan.
+Thus a scan can miss a process that runs for less than 50 ms.
+The start of a record is the fork time of the process, and its end is a multiple of 50 ms.
 
 #### Summary fields
 
