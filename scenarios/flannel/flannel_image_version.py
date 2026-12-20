@@ -30,7 +30,7 @@ def image_version(t: Test, image: str, path: str, expected: str) -> None:
 
         with t.step(f"get {path} from {image}"):
             t.log(f"{image} ({img.platform}): {img.digest}")
-            img.extract(path, binary)  # raises RegistryError if the image does not have the file
+            img.extract(path, binary)  # raises NotFound if the image does not have the file
 
         with t.step(f"run {path} and read its version"):
             res = t.shell(shlex.quote(binary), timeout=30, check=False)
