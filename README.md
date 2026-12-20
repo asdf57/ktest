@@ -307,7 +307,7 @@ ktest gives no `Limits` to ktest-api. Thus no file, size or kind limit applies.
 
 An action raises a subclass of `ktest_api.Error` when it cannot do its work.
 A question returns `None` or `False` for "not there".
-The [ktest-api README](https://github.com/asdf57/ktest-api#results-not-found-and-errors)
+The [ktest-api docs/errors.md](https://github.com/asdf57/ktest-api/blob/main/docs/errors.md)
 describes the results and the exceptions.
 
 ```python
@@ -525,7 +525,7 @@ object. ktest-api has some (`ktest_api.osb`, `ktest_api.shields`):
 ```python
 from ktest_api import shields
 
-s = shields.Shields(t)
+s = shields.Shields(t.k8s)
 t.check(s.expect_all_protected(namespace="a"))
 ```
 

@@ -49,7 +49,7 @@ test.py     ──calls──► ktest (uv run ktest)        ktest-api
   collectors, steps, `shell`, background tasks, observations). The test calls go to the current
   run. Durations are in seconds: the SDK converts "10m" before the call.
 - **Errors:** ktest-api raises subclasses of `ktest_api.Error`. The
-  [ktest-api README](https://github.com/asdf57/ktest-api#results-not-found-and-errors) gives the
+  [ktest-api docs/errors.md](https://github.com/asdf57/ktest-api/blob/main/docs/errors.md) gives the
   error model. A signal raises `Cancelled` (ktest's own, `ktest/_run.py`) in the test code. It
   derives from `BaseException`.
 - **One process:** the test and the platform run in the same Python process.
