@@ -148,3 +148,22 @@ func TestPollTreatsAReusedPidAsANewProcess(t *testing.T) {
 		t.Fatalf("live %v: want only the new process", p.live)
 	}
 }
+
+func TestConnectorWritesTheRecordOfAnEarlierExec(t *testing.T) {
+	prog := tracedSleep(t)
+	w, path := testWriter(t)
+	cmd := startProcess(t, prog, "30")
+	pid := cmd.Process.Pid
+	waitForExec(t, pid, "iptables-sleep")
+	live := map[int]*tracked{}
+	handleEvent(w, live, procEvent{exec: true, pid: pid, tgid: pid}, 1)
+	handleEvent(w, live, procEvent{exec: true, pid: pid, tgid: pid}, 2)
+	handleEvent(w, live, procEvent{exec: false, pid: pid, tgid: pid}, 3)
+	recs := readRecords(t, path)
+	if len(recs) != 2 || recs[0]["start"] != 1.0 || recs[0]["end"] != 2.0 || recs[1]["start"] != 2.0 || recs[1]["end"] != 3.0 {
+		t.Fatalf("records %v: want one record from 1 to 2 and one from 2 to 3", recs)
+	}
+	if len(live) != 0 {
+		t.Fatalf("live %v after the exit", live)
+	}
+}

@@ -142,25 +142,7 @@ func traceWithConnector(ctx context.Context, pc *procConnector, w *Writer) error
 			continue
 		}
 		for _, e := range events {
-			t := round6(float64(e.ts)/1e9 + offset)
-			if e.exec {
-				if e.pid != e.tgid {
-					continue
-				}
-				rec := identify(e.pid, cniBinDir, tracedPrefixes)
-				if rec == nil {
-					continue
-				}
-				live[e.pid] = &tracked{start: t, record: rec}
-				continue
-			}
-			if e.pid != e.tgid {
-				continue
-			}
-			if tr, ok := live[e.pid]; ok {
-				finishTracked(w, tr, t, false)
-				delete(live, e.pid)
-			}
+			handleEvent(w, live, e, round6(float64(e.ts)/1e9+offset))
 		}
 	}
 	now := Uptime()
@@ -168,6 +150,25 @@ func traceWithConnector(ctx context.Context, pc *procConnector, w *Writer) error
 		finishTracked(w, tr, now, true)
 	}
 	return nil
+}
+
+// handleEvent updates the traced processes for one event at time t (seconds since the boot). An exec
+// or an exit ends the record of the earlier program of the process. An exec of a traced program
+// starts a new record. The agent ignores the events of threads.
+func handleEvent(w *Writer, live map[int]*tracked, e procEvent, t float64) {
+	if e.pid != e.tgid {
+		return
+	}
+	if tr, ok := live[e.pid]; ok {
+		finishTracked(w, tr, t, false)
+		delete(live, e.pid)
+	}
+	if !e.exec {
+		return
+	}
+	if rec := identify(e.pid, cniBinDir, tracedPrefixes); rec != nil {
+		live[e.pid] = &tracked{start: t, record: rec}
+	}
 }
 
 // identify reads a process that started now. It returns nil if the agent does not
