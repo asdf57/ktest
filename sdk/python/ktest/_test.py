@@ -14,10 +14,10 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence, Sized
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, Union
 
 import ktest_api
-from ktest_api import CommandFailed, Duration, Expectation, JSONInput, JSONValue, Json, Node, Platform
+from ktest_api import CommandFailed, Duration, Expectation, Node, Platform
 from ktest_api import Result, WaitResult, seconds
 
 from . import _run
@@ -43,7 +43,7 @@ Severity: TypeAlias = Literal["fail", "warn"]
 log = logging.getLogger("ktest")
 
 
-def _as_json(value: Evidence) -> JSONValue:
+def _as_json(value: Evidence) -> Any:
     """Evidence as JSON. A dataclass becomes an object of its fields, without the fields that its repr
     leaves out (for example the platform of a node). Another value becomes a string."""
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -139,16 +139,16 @@ class Test:
     """The object that a test receives as `t`: the objects of the platform (nodes, k8s, wait,
     ansible), and the functions of a test."""
 
-    def __init__(self, info: Json, platform: Platform, site_dir: str = "") -> None:
+    def __init__(self, info: dict[str, Any], platform: Platform, site_dir: str = "") -> None:
         self.nodes = platform.nodes
         self.k8s = platform.k8s
         self.wait = platform.wait
         self.ansible = platform.ansible
         self._site_dir = site_dir or os.getcwd()
-        self.name: str = info.str("scenario")  # the test name: use it for fixed resource names
-        self.run_id: str = info.str("run_id")  # for the run directory, not for resource names
-        self.run_dir: str = info.str("run_dir")
-        self.params: Json = info.obj("params")
+        self.name: str = str(info["scenario"])  # the test name: use it for fixed resource names
+        self.run_id: str = str(info["run_id"])  # for the run directory, not for resource names
+        self.run_dir: str = str(info["run_dir"])
+        self.params: dict[str, Any] = dict(info.get("params") or {})
         self._background: list[Background] = []
         self._observer: Observer | None = None
 
@@ -185,7 +185,7 @@ class Test:
         """Write a line to the log of the run: the terminal and log.txt."""
         log.info(str(message))
 
-    def _event(self, name: str, node: Node | str | None = None, **attrs: JSONInput) -> None:
+    def _event(self, name: str, node: Node | str | None = None, **attrs: Any) -> None:
         _run.run().event(name, _name(node), {k: _as_json(v) for k, v in attrs.items()} or None)
 
     def check(

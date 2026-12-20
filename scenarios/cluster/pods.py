@@ -5,9 +5,9 @@ pods, and wait until they are gone. Record the time of each part. The test remov
 its start and at its end.
 """
 
+from typing import Any
 import time
 
-from ktest_api import JSON
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
@@ -15,7 +15,7 @@ NAMESPACE = "ktest-pods"
 PARAMS = {"count": param(int, 10, doc="the number of pods")}
 
 
-def pause_pod(namespace: str, name: str) -> JSON:
+def pause_pod(namespace: str, name: str) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Pod",

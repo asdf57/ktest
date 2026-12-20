@@ -65,8 +65,9 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from ktest_api import JSON, Json, Node
+from ktest_api import Node
 from ktest import Test, param
 
 CNI_BIN_DIR = "/opt/cni/bin"
@@ -263,9 +264,11 @@ def add_services(t: Test, node: Node) -> None:
     if not add:
         return
     # Pause pods on the other nodes, also on control-plane nodes. The Services select them by pod name.
-    not_on: JSON = {"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "NotIn", "values": [node.name]}]}
-    affinity: JSON = {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [not_on]}}
-    spec: JSON = {
+    not_on: dict[str, Any] = {
+        "matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "NotIn", "values": [node.name]}]
+    }
+    affinity: dict[str, Any] = {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [not_on]}}
+    spec: dict[str, Any] = {
         "affinity": {"nodeAffinity": affinity},
         "tolerations": [
             {"key": key, "operator": "Exists", "effect": "NoSchedule"}
@@ -282,9 +285,9 @@ def add_services(t: Test, node: Node) -> None:
         t.k8s.apply([service(i) for i in range(first, min(first + 1000, add))])
 
 
-def pause_set(kind: str, name: str, replicas: int, spec: JSON) -> JSON:
+def pause_set(kind: str, name: str, replicas: int, spec: dict[str, Any]) -> dict[str, Any]:
     """A Deployment or StatefulSet of pause pods with the label app=<name>."""
-    pod: JSON = {
+    pod: dict[str, Any] = {
         **spec,
         "terminationGracePeriodSeconds": 1,
         # Without this setting, the Services in the namespace add too many environment variables (E2BIG).
@@ -298,7 +301,7 @@ def pause_set(kind: str, name: str, replicas: int, spec: JSON) -> JSON:
             }
         ],
     }
-    body: JSON = {
+    body: dict[str, Any] = {
         "replicas": replicas,
         "selector": {"matchLabels": {"app": name}},
         "template": {"metadata": {"labels": {"app": name}}, "spec": pod},
@@ -308,7 +311,7 @@ def pause_set(kind: str, name: str, replicas: int, spec: JSON) -> JSON:
     return {"apiVersion": "apps/v1", "kind": kind, "metadata": {"name": name, "namespace": NAMESPACE}, "spec": body}
 
 
-def service(i: int) -> JSON:
+def service(i: int) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Service",
@@ -323,7 +326,7 @@ def service(i: int) -> JSON:
 def start_pods(t: Test, node: Node) -> int:
     """Start the work pods on the target node: PODS, or fewer if the node has no room for PODS pods.
     Return the number."""
-    allocatable = int((node.k8s_object() or Json()).str("status", "allocatable", "pods"))
+    allocatable = int((node.k8s_object() or {})["status"]["allocatable"]["pods"])
     room = allocatable - len(t.k8s.pods(node=node)) - 2
     pods = min(PODS, room)
     if pods < MIN_PODS:
@@ -368,11 +371,18 @@ def wait_programmed(t: Test, node: Node) -> None:
         )
 
 
+def has_address(endpoints: dict[str, Any]) -> bool:
+    """True if the Endpoints object has a ready address in its first subset."""
+    subsets = endpoints.get("subsets") or [{}]
+    addresses = subsets[0].get("addresses") or [{}]
+    return bool(addresses[0].get("ip"))
+
+
 def programmed(t: Test, node: Node, sizes: list[dict[str, int]]) -> bool:
     """Append the rule counts to `sizes`. Return True if the KUBE-SVC chains cover the endpoints and
     the NAT table did not change in the last three counts."""
     listed = t.k8s.list("v1", "Endpoints", all_namespaces=True)
-    endpoints = sum(1 for e in listed if e.str("subsets", 0, "addresses", 0, "ip", default=""))
+    endpoints = sum(1 for e in listed if has_address(e))
     sizes.append(rules(node))
     last = [s["nat lines"] for s in sizes[-3:]]
     return sizes[-1]["KUBE-SVC chains"] >= endpoints - 20 and len(last) == 3 and len(set(last)) == 1
@@ -477,8 +487,9 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     """The names of the other nodes that are not Ready."""
     down = []
     for other in t.nodes.others(node):
-        ready = [c for c in (other.k8s_object() or Json()).objs("status", "conditions") if c.str("type") == "Ready"]
-        if not ready or ready[0].str("status") != "True":
+        conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
+        ready = [c for c in conditions if c["type"] == "Ready"]
+        if not ready or ready[0]["status"] != "True":
             down.append(other.name)
     return down
 
@@ -526,47 +537,42 @@ def is_quiet(node: Node, since: list[float]) -> bool:
     return time.monotonic() - since[0] >= QUIET
 
 
-def check_pileup(t: Test, node: Node, procs: Json, execs: Json, lock: Json) -> None:
+def check_pileup(t: Test, node: Node, procs: dict[str, Any], execs: dict[str, Any], lock: dict[str, Any]) -> None:
     """Check that no portmap or iptables processes pile up, and that each portmap call ends. The procs
     sampler counts the processes each 0.1 s. The cni_exec sampler records each process exactly."""
-    at_once = execs.obj("max_concurrent_by_program").int("portmap", default=0)
-    longest = execs.obj("by_program", "portmap").float("max", default=0.0)
-    by_parent = execs.obj("by_parent")
-    commands = sum(by_parent.int(k) for k in by_parent if k.endswith("<-portmap"))
-    counts = procs.obj("max_count")
-    iptables = sum(counts.int(k) for k in counts if k.startswith(("iptables", "ip6tables")))
-    orphaned = procs.obj("max_orphaned").int("portmap", default=0)
-    left = procs.obj("last").int("portmap", default=0)
+    at_once = execs.get("max_concurrent_by_program", {}).get("portmap", 0)
+    longest = execs.get("by_program", {}).get("portmap", {}).get("max", 0.0)
+    by_parent = execs.get("by_parent", {})
+    commands = sum(n for k, n in by_parent.items() if k.endswith("<-portmap"))
+    counts = procs.get("max_count", {})
+    iptables = sum(n for k, n in counts.items() if k.startswith(("iptables", "ip6tables")))
+    orphaned = procs.get("max_orphaned", {}).get("portmap", 0)
+    left = procs.get("last", {}).get("portmap", 0)
+    max_waiters = lock.get("max_waiters", 0.0)
 
     t.log("the maximum number of processes in each 5 s: iptables / ip6tables / portmap")
-    for peak in procs.objs("peaks"):
-        c = peak.obj("count")
-        t.log(
-            f"  +{peak.float('t'):4.0f}s  {c.int('iptables', default=0)} / {c.int('ip6tables', default=0)}"
-            f" / {c.int('portmap', default=0)}"
-        )
-    t.log(f"CNI calls: {json.dumps(execs.obj('by_cni_command'))}")
+    for peak in procs.get("peaks", []):
+        c = peak["count"]
+        t.log(f"  +{peak['t']:4.0f}s  {c.get('iptables', 0)} / {c.get('ip6tables', 0)} / {c.get('portmap', 0)}")
+    t.log(f"CNI calls: {json.dumps(execs.get('by_cni_command', {}))}")
     t.log(f"processes by parent: {json.dumps(by_parent)}")
-    t.log(
-        f"xtables lock: held by {json.dumps(lock.obj('held_by_comm'))};"
-        f" maximum waiters {lock.float('max_waiters', default=0.0):.0f}"
-    )
+    t.log(f"xtables lock: held by {json.dumps(lock.get('held_by_comm', {}))}; maximum waiters {max_waiters:.0f}")
     t.metric("portmap_at_once", at_once, node=node)
     t.metric("iptables_commands_by_portmap", commands, node=node)
-    t.metric("xtables_lock_max_waiters", lock.float("max_waiters", default=0.0), node=node)
+    t.metric("xtables_lock_max_waiters", max_waiters, node=node)
     t.metric("portmap_longest_call", longest, unit="s", node=node)
 
     t.check(
         f"no more than {MAX_PORTMAP_AT_ONCE} portmap processes at the same time",
         at_once <= MAX_PORTMAP_AT_ONCE,
         node=node,
-        evidence={"at the same time": at_once, "calls": execs.obj("by_cni_command")},
+        evidence={"at the same time": at_once, "calls": execs.get("by_cni_command", {})},
     )
     t.check(
         f"each portmap call ends within {MAX_PORTMAP_CALL:.0f}s",
         longest <= MAX_PORTMAP_CALL,
         node=node,
-        evidence={"longest": longest, "slowest": execs.list("longest", default=[])},
+        evidence={"longest": longest, "slowest": execs.get("longest", [])},
     )
     t.check(
         f"no more than {MAX_IPTABLES_AT_ONCE} iptables and ip6tables processes at the same time",
@@ -580,7 +586,7 @@ def check_pileup(t: Test, node: Node, procs: Json, execs: Json, lock: Json) -> N
         node=node,
         evidence={"maximum at the same time": orphaned},
     )
-    t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.obj("last"))
+    t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.get("last", {}))
 
 
 def check_errors(t: Test, node: Node, since: datetime.datetime | None, before: dict[str, int]) -> None:

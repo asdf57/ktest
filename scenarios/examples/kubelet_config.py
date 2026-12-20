@@ -20,7 +20,7 @@ PARAMS = {"node": param(str, doc="the node to change")}
 
 def max_pods(node: Node) -> int:
     obj = node.k8s_object()
-    return int(obj.str("status", "capacity", "pods", default="0")) if obj else 0
+    return int(obj["status"]["capacity"]["pods"]) if obj else 0
 
 
 def with_max_pods(config: str, count: int) -> str:

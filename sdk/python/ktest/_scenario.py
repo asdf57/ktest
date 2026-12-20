@@ -3,9 +3,8 @@
 import builtins
 import inspect
 from collections.abc import Callable, Mapping
-from typing import Final, TypeAlias, TypeVar, overload
+from typing import Any, Final, TypeAlias, TypeVar, overload
 
-from ktest_api import JSON
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -46,8 +45,8 @@ class Param:
             self.choices = list(choices)
         self.doc = doc
 
-    def describe(self) -> JSON:
-        out: JSON = {"type": self.type, "has_default": self.default is not MISSING, "doc": self.doc}
+    def describe(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"type": self.type, "has_default": self.default is not MISSING, "doc": self.doc}
         if not isinstance(self.default, _Missing):
             out["default"] = self.default
         if self.choices:
@@ -93,7 +92,7 @@ class Scenario:
             if key not in accepted:
                 raise TypeError(f"scenario {name}: param {key!r} is not an argument of the scenario function")
 
-    def describe(self) -> JSON:
+    def describe(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "doc": self.doc,

@@ -6,7 +6,8 @@ pause pod on each node that has the Flannel interface flannel.1, and check the M
 The test removes its namespace at its start and at its end.
 """
 
-from ktest_api import JSON, NodeGroup
+from typing import Any
+from ktest_api import NodeGroup
 from ktest import Test, scenario
 
 MTU = 1450  # the pod MTU of Flannel VXLAN on a network with an MTU of 1500
@@ -14,7 +15,7 @@ PAUSE = "registry.k8s.io/pause:3.10"
 NAMESPACE = "ktest-flannel-mtu"
 
 
-def pause_pod(name: str, node: str) -> JSON:
+def pause_pod(name: str, node: str) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Pod",

@@ -6,7 +6,6 @@ import os
 import sys
 import traceback
 
-from ktest_api import Json
 
 from . import _scenario
 from ._run import Cancelled
@@ -45,7 +44,7 @@ def run(scenario: _scenario.Scenario) -> bool:
     """Run the test. Returns True if the test function reached its end, False if it raised an
     exception or was cancelled. Errors go to the run (run.error), not to the caller."""
     r = current()
-    t = Test(Json(r.info()), r.platform, os.path.dirname(r.site.path))
+    t = Test(r.info(), r.platform, os.path.dirname(r.site.path))
     try:
         scenario.fn(t, **t.params)
     except Cancelled:

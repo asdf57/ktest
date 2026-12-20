@@ -1,10 +1,10 @@
 """One trial: set the conditions of the case, wait until the node settles, reboot the node, watch
 the recovery, and check the result."""
 
+from typing import Any
 import threading
 import time
 
-from ktest_api import Json
 from ktest import Observation, Test
 
 from .cases import Case
@@ -51,9 +51,9 @@ class Trial:
         """The names of the other nodes that are not Ready."""
         down = []
         for other in self.t.nodes.others(self.node):
-            conditions = (other.k8s_object() or Json()).objs("status", "conditions")
-            ready = [c for c in conditions if c.str("type") == "Ready"]
-            if not ready or ready[0].str("status") != "True":
+            conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
+            ready = [c for c in conditions if c["type"] == "Ready"]
+            if not ready or ready[0]["status"] != "True":
                 down.append(other.name)
         return down
 
@@ -118,24 +118,16 @@ class Trial:
                 return False
         except Exception:
             return False
-        status = (self.t.k8s.get("v1", "Node", self.node.name) or Json()).obj("status")
-        ready = [c.str("status", default="") for c in status.objs("conditions") if c.str("type", default="") == "Ready"]
+        status = (self.t.k8s.get("v1", "Node", self.node.name) or {}).get("status", {})
+        ready = [c.get("status") for c in status.get("conditions", []) if c.get("type") == "Ready"]
         pods = self.t.k8s.pods(node=self.node)
-        return (
-            status.str("nodeInfo", "bootID", default="") == boot_id
-            and ready == ["True"]
-            and bool(pods)
-            and all(p.running for p in pods)
-        )
+        booted = str(status.get("nodeInfo", {}).get("bootID", ""))
+        return booted == boot_id and ready == ["True"] and bool(pods) and all(p.running for p in pods)
 
     def programmed(self) -> bool:
         """Return True if kube-proxy has a KUBE-SVC chain for each Service endpoint (plus or minus 20,
         because of the churn)."""
-        expected = sum(
-            1
-            for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True)
-            if e.str("subsets", 0, "addresses", 0, "ip", default="")
-        )
+        expected = sum(1 for e in self.t.k8s.list("v1", "Endpoints", all_namespaces=True) if has_address(e))
         chains = self.node.run(
             "iptables-save -t nat | grep -c '^:KUBE-SVC-'", timeout=120, check=False, sudo=True
         ).stdout.strip()
@@ -198,8 +190,8 @@ class Trial:
             t.metric("flannel_ready_after_boot", float(ready.stdout), unit="s", node=node)
         lock = obs.summary("xtables_lock", node)
         if lock:
-            t.metric("xtables_lock_held_seconds", lock.float("held_seconds", default=0.0), unit="s", node=node)
-            t.metric("xtables_lock_max_waiters", lock.float("max_waiters", default=0.0), node=node)
+            t.metric("xtables_lock_held_seconds", lock.get("held_seconds", 0.0), unit="s", node=node)
+            t.metric("xtables_lock_max_waiters", lock.get("max_waiters", 0.0), node=node)
 
     def _start_background(self) -> None:
         """Start the tasks that run during the reboot. Each task runs in its own thread until the trial
@@ -245,8 +237,7 @@ def churn(t: Test, every: float, stopping: threading.Event) -> None:
     """Restart the next backend Deployment (rolling) each `every` seconds. Thus the node must program
     the Service endpoints again and again."""
     names = [
-        d.str("metadata", "name")
-        for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")
+        d["metadata"]["name"] for d in t.k8s.list("apps/v1", "Deployment", namespace=NS, label_selector="role=backend")
     ]
     turn = 0
     while names and not stopping.is_set():
@@ -256,3 +247,10 @@ def churn(t: Test, every: float, stopping: threading.Event) -> None:
             t.log(f"churn: {e}")
         turn += 1
         stopping.wait(every)
+
+
+def has_address(endpoints: dict[str, Any]) -> bool:
+    """True if the Endpoints object has a ready address in its first subset."""
+    subsets = endpoints.get("subsets") or [{}]
+    addresses = subsets[0].get("addresses") or [{}]
+    return bool(addresses[0].get("ip"))

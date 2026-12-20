@@ -12,9 +12,8 @@ import subprocess
 import sys
 import threading
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
-from ktest_api import Json
 
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
@@ -51,12 +50,12 @@ class Run:
     output: str
     dir: pathlib.Path
 
-    def verdicts(self) -> Json:
-        return Json(json.loads((self.dir / "verdicts.json").read_text()))
+    def verdicts(self) -> dict[str, Any]:
+        return json.loads((self.dir / "verdicts.json").read_text())
 
     def checks(self) -> dict[str, str]:
         """The verdict of each check, by check name."""
-        return {c.str("name"): c.str("verdict") for c in self.verdicts().objs("checks")}
+        return {c["name"]: c["verdict"] for c in self.verdicts()["checks"]}
 
     def timeline(self) -> list[str]:
         return [str(json.loads(line)["name"]) for line in (self.dir / "timeline.jsonl").read_text().splitlines()]

@@ -6,9 +6,10 @@ containerd journal. The test does not disrupt the node. Thus it is a good first 
 The test deletes its Deployments at its start and at its end.
 """
 
+from typing import Any
 import dataclasses
 
-from ktest_api import JSON, Node
+from ktest_api import Node
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"
@@ -18,8 +19,8 @@ PARAMS = {
 }
 
 
-def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> JSON:
-    container: JSON = {"name": "pause", "image": PAUSE}
+def deployment(name: str, node: str, replicas: int, host_port: bool = False) -> dict[str, Any]:
+    container: dict[str, Any] = {"name": "pause", "image": PAUSE}
     if host_port:
         container["ports"] = [{"containerPort": 8080, "hostPort": 28080}]
     return {
@@ -90,11 +91,11 @@ def run(t: Test, pods: int, target: Node) -> None:
     )
     t.check(
         "the agent traced the CNI plugin runs",
-        execs.int("processes", default=0) > 0,
+        execs.get("processes", 0) > 0,
         node=target,
         evidence=execs.get("by_program"),
     )
-    t.check("the agent sampled the xtables lock", lock.int("records", default=0) > 0, node=target, evidence=lock)
+    t.check("the agent sampled the xtables lock", lock.get("records", 0) > 0, node=target, evidence=lock)
     t.check(
         "the agent read the kube-proxy metrics",
         proxy.get("syncs") is not None,
@@ -102,8 +103,8 @@ def run(t: Test, pods: int, target: Node) -> None:
         node=target,
         evidence=proxy,
     )
-    t.metric("max_concurrent_cni_processes", execs.int("max_concurrent", default=0), node=target)
-    t.metric("xtables_lock_held_seconds", lock.float("held_seconds", default=0), unit="s", node=target)
+    t.metric("max_concurrent_cni_processes", execs.get("max_concurrent", 0), node=target)
+    t.metric("xtables_lock_held_seconds", lock.get("held_seconds", 0.0), unit="s", node=target)
 
     timeline = target.systemd.boot_timeline(
         units=["containerd.service", "kubelet.service"], files=["/etc/cni/net.d"], processes=["kubelet"]

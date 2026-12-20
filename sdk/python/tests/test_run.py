@@ -42,7 +42,7 @@ class RunTest(unittest.TestCase):
             body(TOUCH_MARKER, "try:", '    raise RuntimeError("boom")', "finally:", f"    {RM_MARKER}")
         )
         self.assertEqual(run.code, 3, run.output)
-        self.assertEqual(run.verdicts().str("status"), "stopped")
+        self.assertEqual(run.verdicts()["status"], "stopped")
         self.assertFalse(run.verdicts().get("completed"))
         self.assertIn("boom", run.output)
         self.assertIn("STOPPED: the test stopped before its end", run.output)
@@ -62,7 +62,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 1, run.output)
         for line in ("version == 'v2'", "version = 'v1'", 'evidence: {"rc": 0}'):
             self.assertIn(line, run.output)
-        compared = run.verdicts().objs("checks")[0].obj("compared")
+        compared = run.verdicts()["checks"][0]["compared"]
         self.assertEqual(compared, {"expression": "version == 'v2'", "values": {"version": "'v1'"}})
 
     def test_collect_saves_command_output_in_the_run_dir(self) -> None:

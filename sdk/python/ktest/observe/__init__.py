@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import ktest_api
-from ktest_api import Json, Node
+from ktest_api import Node
 
 from . import agent
 from .summary import summarize
@@ -45,7 +45,7 @@ class Segment:
     started: float  # seconds since the boot
     stopped: float
     path: str  # the raw records, relative to the run directory
-    summaries: dict[str, Json]
+    summaries: dict[str, dict[str, Any]]
     errors: dict[str, str]
 
 
@@ -75,12 +75,12 @@ class Observation:
             self.stopped = True
             self.observer.stop(self)
 
-    def summary(self, sampler: str, node: "Node | str") -> Json:
-        """The summary of a sampler for the latest boot of the node. An empty Json if there is none."""
+    def summary(self, sampler: str, node: "Node | str") -> dict[str, Any]:
+        """The summary of a sampler for the latest boot of the node. An empty dict if there is none."""
         segments = self.segments.get(node.name if isinstance(node, Node) else node) or []
         if not segments:
-            return Json()
-        return segments[-1].summaries.get(sampler) or Json()
+            return {}
+        return segments[-1].summaries.get(sampler) or {}
 
 
 class Observer:
@@ -249,6 +249,6 @@ def _read(segment: Segment, directory: str, samplers: list[str]) -> None:
             pass
         try:
             with open(os.path.join(directory, s + ".jsonl"), "rb") as f:
-                segment.summaries[s] = Json(summarize(s, f.read()))
+                segment.summaries[s] = summarize(s, f.read())
         except OSError:
             continue

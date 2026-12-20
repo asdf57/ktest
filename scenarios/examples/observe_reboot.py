@@ -13,7 +13,7 @@ as the start. The second reboot runs it without node.reboot(), so ktest-api does
 Empty: systemctl reboot through SSH.
 """
 
-from ktest_api import Json, Node
+from ktest_api import Node
 from ktest import Test, param, scenario
 
 PARAMS = {
@@ -27,9 +27,9 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
     """The names of the other nodes that are not Ready."""
     down = []
     for other in t.nodes.others(node):
-        obj = other.k8s_object() or Json()
-        ready = [c for c in obj.objs("status", "conditions") if c.str("type") == "Ready"]
-        if not ready or ready[0].str("status") != "True":
+        conditions = (other.k8s_object() or {}).get("status", {}).get("conditions", [])
+        ready = [c for c in conditions if c["type"] == "Ready"]
+        if not ready or ready[0]["status"] != "True":
             down.append(other.name)
     return down
 
@@ -87,13 +87,13 @@ def observe_reboot(t: Test, node: str, reboot_command: str) -> None:
     for seg in segments[1:]:
         t.check(f"boot {seg.seq} is sampled from early in the boot", seg.from_boot, severity="warn", node=target)
     for seg in segments:
-        pressure = seg.summaries.get("pressure") or Json()
-        lock = seg.summaries.get("xtables_lock") or Json()
-        t.check(f"boot {seg.seq} has pressure records", pressure.int("records", default=0) > 0, node=target)
-        t.metric("xtables_lock_held_seconds", lock.float("held_seconds", default=0.0), unit="s", node=target)
+        records = seg.summaries.get("pressure", {}).get("records", 0)
+        held = seg.summaries.get("xtables_lock", {}).get("held_seconds", 0.0)
+        t.check(f"boot {seg.seq} has pressure records", records > 0, node=target)
+        t.metric("xtables_lock_held_seconds", held, unit="s", node=target)
         t.log(
             f"boot {seg.seq} ({seg.boot_id[:8]}): {seg.stopped - seg.started:.0f}s sampled, "
-            f"{pressure.int('records', default=0)} pressure records, errors={sorted(seg.errors)}"
+            f"{records} pressure records, errors={sorted(seg.errors)}"
         )
 
     # The reboots change no configuration. The cleanup waits until the node and its pods are back.

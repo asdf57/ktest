@@ -4,7 +4,7 @@ Each node answers over SSH, and sudo works. The API accepts an object and return
 removes its namespace at its start and at its end.
 """
 
-from ktest_api import Json, Node
+from ktest_api import Node
 from ktest import Test, scenario
 
 NAMESPACE = "ktest-smoke"
@@ -37,11 +37,9 @@ def smoke(t: Test) -> None:
                     "data": {"hello": "world"},
                 }
             )
-            configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=NAMESPACE) or Json()
-            t.check(
-                "the ConfigMap has its data", configmap.str("data", "hello", default="") == "world", evidence=configmap
-            )
-            labels = configmap.obj("metadata", "labels")
+            configmap = t.k8s.get("v1", "ConfigMap", "ktest-smoke", namespace=NAMESPACE) or {}
+            t.check("the ConfigMap has its data", configmap.get("data", {}).get("hello") == "world", evidence=configmap)
+            labels = configmap.get("metadata", {}).get("labels", {})
             t.check("ktest adds no labels", not labels, evidence=labels)
     finally:
         with t.step("cleanup"):

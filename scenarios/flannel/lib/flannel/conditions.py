@@ -1,13 +1,14 @@
 """The conditions of a trial, and apply(). apply() sets the conditions on the lab node with the
 experiment plays of the lab."""
 
+from typing import Any
 import os
 import re
 import shlex
 from dataclasses import dataclass
 from enum import Enum
 
-from ktest_api import JSON, Json, Node
+from ktest_api import Node
 from ktest import Test
 
 from .load import NS, hostport_daemonset, work_load
@@ -209,7 +210,12 @@ ALWAYS_OFF = [
 
 
 def toggle(
-    t: Test, play: str, node: Node | None, on: bool, vars: JSON | None = None, env: dict[str, str] | None = None
+    t: Test,
+    play: str,
+    node: Node | None,
+    on: bool,
+    vars: dict[str, Any] | None = None,
+    env: dict[str, str] | None = None,
 ) -> None:
     """Run an experiment play: mode=install with its vars, or mode=uninstall. Use node=None for the
     localhost plays. The trial does not undo it, because each trial sets all experiments."""
@@ -324,9 +330,9 @@ def _startup_script(t: Test, lab: Lab, script: str) -> None:
 
 
 def _daemonset_ready(t: Test) -> bool:
-    status = (t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) or Json()).obj("status")
-    desired = status.int("desiredNumberScheduled", default=-1)
-    return desired == status.int("numberReady", default=-2) == status.int("updatedNumberScheduled", default=-3)
+    status = (t.k8s.get("apps/v1", "DaemonSet", "hostport-ds", namespace=NS) or {}).get("status", {})
+    desired = status.get("desiredNumberScheduled", -1)
+    return bool(desired == status.get("numberReady", -2) == status.get("updatedNumberScheduled", -3))
 
 
 TAG = "homelab-boot-chaos"

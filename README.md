@@ -10,7 +10,7 @@ ktest needs three things: a kubeconfig, SSH access to the nodes, and
 
 ktest uses [ktest-api](https://github.com/asdf57/ktest-api), the library
 for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots). A test imports `Test`, `scenario` and `param` from `ktest`, and the
-platform types (`Json`, `Node`, `reboot`...) from `ktest_api`.
+platform types (`Node`, `Pod`, `NodeGroup`...) from `ktest_api`.
 
 [DESIGN.md](DESIGN.md) is for changes to ktest itself.
 
@@ -287,8 +287,8 @@ changed.undo()                              # puts the original back
 node.restore_file("/opt/cni/bin/portmap")   # the same, also in a later run; nothing to do if no original is kept
 cordoned = node.cordon()                    # no new pods on the node; returns a Handle
 cordoned.undo()                             # the same as node.uncordon()
-sandboxes = node.run("crictl pods -o json").json().objs("items")
-sandboxes[0].str("metadata", "name")
+sandboxes = node.run("crictl pods -o json").json()["items"]   # raw data is a plain dict
+sandboxes[0]["metadata"]["name"]
 ```
 
 `node.journal.entries()` reads the journal entries of one boot. journalctl applies the
@@ -302,9 +302,10 @@ node.journal.entries(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")  
 node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
 ```
 
-JSON values are `Json` objects. Read them with `.str`, `.int`, `.float`,
-`.bool`, `.obj`, `.objs`, `.strs`, `.list` and `.has`. Each method takes a path.
-If the path is wrong, the method raises `JSONError`. The error gives the path.
+The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
+others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,
+`result.json()`, the `.raw` field of a class and the summaries of the observer. Read it with
+`[]` and `.get()`.
 
 A clean step must also work if the change did not occur:
 `! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
@@ -523,7 +524,7 @@ with t.observe(node, "xtables_lock", "cni_exec", "procs") as obs:
     t.ansible.play("plays/update.yml", limit=node)   # also a reboot from a play or a crash
     t.wait.pods_settled(node)
 lock = obs.summary("xtables_lock", node)
-t.check("no queue on the iptables lock", lock.float("max_waiters", default=0.0) <= 5, evidence=lock)
+t.check("no queue on the iptables lock", lock.get("max_waiters", 0.0) <= 5, evidence=lock)
 ```
 
 The samplers run in each boot until the `with` block ends. A reboot does not need

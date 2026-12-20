@@ -1,7 +1,7 @@
 import unittest
 from collections.abc import Callable
 
-from ktest_api import Json, seconds
+from ktest_api import seconds
 from ktest import param
 from ktest._scenario import Param, Scenario, Value
 from ktest.engine.core import ParamError, resolve_params
@@ -27,17 +27,15 @@ class DurationTest(unittest.TestCase):
 
 class ParamTest(unittest.TestCase):
     def test_types_come_from_the_defaults(self) -> None:
-        params = Json(
-            Scenario(
-                lambda t, loops, flag, wait, name: None,
-                "s",
-                {"loops": 0, "flag": True, "wait": param("duration", "30m"), "name": param(str)},
-            ).describe()
-        ).obj("params")
+        params = Scenario(
+            lambda t, loops, flag, wait, name: None,
+            "s",
+            {"loops": 0, "flag": True, "wait": param("duration", "30m"), "name": param(str)},
+        ).describe()["params"]
         self.assertEqual(
-            [params.str(p, "type") for p in ("loops", "flag", "wait", "name")], ["int", "bool", "duration", "str"]
+            [params[p]["type"] for p in ("loops", "flag", "wait", "name")], ["int", "bool", "duration", "str"]
         )
-        self.assertFalse(params.bool("name", "has_default"))
+        self.assertFalse(params["name"]["has_default"])
 
     def test_a_param_must_be_an_argument(self) -> None:
         with self.assertRaises(TypeError):

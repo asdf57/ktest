@@ -55,7 +55,7 @@ def cordon_node(t: Test, node: Node) -> None:
             "the pod stays Pending on the cordoned node",
             pending.phase == "Pending" and not pending.node,
             node=node,
-            evidence=pending.raw.obj("status"),
+            evidence=pending.raw.get("status"),
         )
 
     with t.step("uncordon the node", node=node):
