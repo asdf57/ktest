@@ -493,7 +493,7 @@ s = shields.Shields(t)
 t.check(s.expect_all_protected(namespace="a"))
 ```
 
-The [ktest-api README](https://github.com/asdf57/ktest-api#clients-for-other-systems)
+The [ktest-api README](https://github.com/asdf57/ktest-api/blob/main/docs/clients.md)
 tells how to write a client. Put a client that only one family of tests uses in
 the `lib/` directory of that family.
 
