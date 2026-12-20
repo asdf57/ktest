@@ -148,6 +148,8 @@ Exceptions:
 - Run `make test` after each change. It runs the three tools, the unit tests
   with coverage, and real `ktest run` commands against fake nodes. ktest-api has
   the same `make test`.
+- Write the unit tests for pytest. pytest runs them in parallel (pytest-xdist), so a
+  unit test must not depend on another unit test or on the order.
 - Give each ktest command a test in `sdk/python/tests/test_commands.py`. The test runs the
   command as a user does: a process against the fake cluster. A unit test of the parts is not
   sufficient. `test_each_command_has_a_test` fails if a command has no test.

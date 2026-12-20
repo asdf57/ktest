@@ -199,7 +199,8 @@ runs/<UTC time>-<test>-<id>/
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
 - All Python code passes ty (types), pylint (lint) and ruff format (format). `make test` runs all three,
-  and `make fmt` formats the code. Each unit test has type annotations. `make test` also runs real `ktest run`
+  and `make fmt` formats the code. Each unit test has type annotations. pytest runs the unit tests in
+  parallel (`-n auto`, pytest-xdist). `make test` also runs real `ktest run`
   commands against fake nodes (`sdk/python/tests/test_run.py`). It measures the coverage
   (coverage.py), also in these subprocesses. It fails below `fail_under` in `pyproject.toml`.
   Raise that value when you add tests. ktest-api has the same `make test`.

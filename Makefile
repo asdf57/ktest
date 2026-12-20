@@ -33,7 +33,7 @@ wheel: agent
 test: typecheck lint
 	cd agent && go vet ./... && go test ./...
 	$(PYTHON) -m coverage erase
-	$(PYTHON) -m coverage run -m unittest discover -s sdk/python/tests
+	$(PYTHON) -m coverage run -m pytest -q -n auto
 	$(PYTHON) -m coverage combine -q
 	$(PYTHON) -m coverage report
 

@@ -46,6 +46,8 @@ dev = [
     "ty==0.0.104",
     "types-pyyaml",
     "ruff>=0.15",
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [tool.ruff]
@@ -117,6 +119,11 @@ truthiness-test-of-none-union = "ignore"
 source = ["sdk/python/ktest"]
 patch = ["subprocess"]
 
+disable_warnings = ["no-data-collected"]  # the main pytest process runs no test: the workers do
+
+[tool.pytest.ini_options]
+testpaths = ["sdk/python/tests"]
+
 [tool.coverage.report]
 skip_empty = true
-fail_under = 60  # the coverage now; raise it when you add tests
+fail_under = 77  # the coverage now; raise it when you add tests
