@@ -323,12 +323,16 @@ def service(i: int) -> dict[str, Any]:
     }
 
 
+def allocatable_pods(node: Node) -> str | None:
+    """The allocatable pods of the node in the API, or None if the kubelet has not reported them yet."""
+    found = (node.k8s_object() or {}).get("status", {}).get("allocatable", {}).get("pods")
+    return str(found) if found is not None else None
+
+
 def start_pods(t: Test, node: Node) -> int:
     """Start the work pods on the target node: PODS, or fewer if the node has no room for PODS pods.
     Return the number."""
-    found = (node.k8s_object() or {}).get("status", {}).get("allocatable", {}).get("pods")
-    if found is None:
-        raise RuntimeError(f"{node.name} reports no allocatable pods: the kubelet has not sent the node status yet")
+    found = t.wait.until(lambda: allocatable_pods(node), timeout="2m", what=f"{node.name} reports its allocatable pods")
     allocatable = int(found)
     room = allocatable - len(t.k8s.pods(node=node)) - 2
     pods = min(PODS, room)
