@@ -335,6 +335,8 @@ node.journal.entries(identifiers=["kernel"], grep=r"(?i)link is (up|down)", sinc
 node.journal.entries(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
 node.journal.entries(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")        # the local time of the node
 node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
+node.journal.entries(units=["kubelet.service"], limit=100)  # journalctl sends only the newest 100 matches
+node.journal.entries(grep="RunPodSandbox", keep=1).first    # the result holds one entry; matched counts all
 ```
 
 The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
