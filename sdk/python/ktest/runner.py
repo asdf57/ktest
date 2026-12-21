@@ -17,7 +17,9 @@ class LoadError(Exception):
 
 
 def load(path: str) -> _scenario.Scenario:
-    """Import the test file and return its Scenario. The file must have exactly one @scenario."""
+    """Import the test file and return its Scenario. The file must have exactly one @scenario.
+
+    Raises LoadError if Python cannot import the file, or if the file has not exactly one @scenario."""
     path = os.path.abspath(path)
     _add_path(os.path.dirname(path))
     # Shared code is in a lib/ directory next to the test or in a parent directory.

@@ -208,7 +208,8 @@ class Test:
         If the check fails, the log shows the expression of ok, the value of each name in it, and the
         evidence. For example, t.check("x", a == b) shows a and b.
 
-        Raises TypeError if ok is None and name is not an Expectation."""
+        Raises TypeError if ok is None and name is not an Expectation. Raises ktest_api.Error if
+        severity is not "fail" or "warn"."""
         if isinstance(name, Expectation):
             name, ok, node, evidence = name.name, name.ok, name.node, name.evidence
         if ok is None:
@@ -224,26 +225,36 @@ class Test:
         return bool(ok)
 
     def metric(self, name: str, value: float, unit: str = "", node: Node | str | None = None) -> None:
-        """Record a number to compare between runs (metrics.json, timeline)."""
+        """Record a number to compare between runs (metrics.json, timeline).
+
+        Raises ktest_api.Error if the name is empty."""
         _run.run().metric(name, float(value), unit or None, _name(node))
 
     def artifact(self, name: str, content: Evidence) -> str:
         """Write text, JSON data or a dataclass (as JSON) to artifacts/<name> in the run directory.
-        Returns the path of the file."""
+        Returns the path of the file.
+
+        Raises ktest_api.Error if the name is not a relative path in the run directory, or if the
+        write fails."""
         data = _as_json(content)
         text = data if isinstance(data, str) else json.dumps(data, indent=2)
         return _run.run().write_artifact(name, text)
 
     def collect(self, node: Node | str, name: str, cmd: str, sudo: bool = True) -> None:
         """At the end of the run, run cmd on the node and write its output to collect/<node>/<name> in
-        the run directory. The collectors run after the test function returns."""
+        the run directory. The collectors run after the test function ends: after a pass and after a
+        failure. The command runs under sudo. sudo=False runs it as the SSH user.
+
+        Raises ktest_api.NotFound if no node has the name. Raises ktest_api.Error if the name is not
+        a relative path."""
         _run.run().register_collector(_name(node) or "", name, cmd, sudo)
 
     def after_new_boot(
         self, name: str, node: "Node | str", action: Callable[[], object], delay: Duration = 0
     ) -> Background:
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
-        Call it before the reboot. If the test ends first, the task stops and does not run the action."""
+        Call it before the reboot. If the test ends first, the task stops and does not run the action.
+        If the node has no new boot in 30 minutes, the task records an error, and the test fails."""
         status = self.k8s.node(node)
         old_boot = status.boot_id if status is not None else ""
         return self.background(name, lambda stopping: self._after_boot(node, old_boot, action, delay, stopping))

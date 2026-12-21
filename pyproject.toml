@@ -23,8 +23,9 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 # An installed package has no checkout. Thus the wheel contains cmd/ and scenarios/ (ktest/_bundle).
-# `make wheel` also adds the agents. A wheel without them builds the agent when a node needs it (Go
-# is necessary).
+# `make wheel` also adds the agents.
+# A wheel without them has no agent: t.observe then fails.
+# Only a checkout builds the agent with Go.
 # ktest-api comes from git (the branch main), not from PyPI.
 [tool.hatch.metadata]
 allow-direct-references = true

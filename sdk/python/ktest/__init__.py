@@ -1,7 +1,10 @@
-"""ktest tests a running Kubernetes cluster. A test is a Python file with one @scenario function. The
-function gets `t`, a Test. Test is a ktest_api.Platform (t.node, t.k8s, t.wait, t.ansible) with the
-functions of a test: checks, metrics, artifacts, steps, background tasks and observations. Import the
-platform types (Node, Pod, NodeGroup...) from ktest_api.
+"""ktest tests a running Kubernetes cluster.
+
+A test is a Python file with one @scenario function. The function gets `t`, a Test.
+Test holds the platform objects: t.nodes, t.node(), t.k8s, t.wait, t.ansible and t.pod_netns.
+Test also has the functions of a test: checks, metrics, artifacts, steps, background tasks and
+observations.
+Import the platform types (Node, Pod, NodeGroup...) from ktest_api.
 """
 
 from ._scenario import MISSING, Param, Scenario, param, scenario

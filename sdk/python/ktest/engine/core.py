@@ -266,8 +266,8 @@ def _new_run_dir(results: str, run_id: str) -> str:
 
 
 class Run:
-    """One run of a test, or a session. Its files go to `directory` (default: a new run
-    directory, runs/<id>, with runs/latest)."""
+    """One run of a test. Its files go to `directory` (default: a new run directory, runs/<id>,
+    with runs/latest)."""
 
     def __init__(
         self,

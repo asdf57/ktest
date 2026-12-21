@@ -6,13 +6,18 @@ The modules:
   agent.py      the ktest-agent binary, and its copy on a node
   summary.py    the summary of the records of each sampler, and its typed class
 
-An observation is a systemd unit on each node. The unit starts the samplers now, and early in each
-next boot, before containerd and kubelet. Thus a reboot from any source (the test, an Ansible play,
-a crash) continues the observation. The samplers write one directory for each boot ID, on disk:
-/var/lib/ktest/<test name>/o<id>/<boot id>/. obs.stop() pulls the directories, and each boot gives
-one segment. Then it disables the unit and removes the files. The deadline is max_duration after the
-start, by the clock of the node. The samplers stop at the deadline in each boot, and the unit does not
-start them after it. The first observation of a test removes the leftovers of an earlier run.
+An observation is a systemd unit on each node:
+
+1. Start: the first observation of a test removes the leftovers of an earlier run. Then the unit
+   starts the samplers.
+2. Each boot: the unit starts the samplers early in the boot, before containerd and kubelet. Thus a
+   reboot from any source (the test, an Ansible play, a crash) continues the observation.
+3. The samplers write one directory for each boot ID, on disk:
+   /var/lib/ktest/<test name>/o<id>/<boot id>/.
+4. Deadline: max_duration after the start, by the clock of the node. The samplers stop at the
+   deadline in each boot. The unit does not start them after it.
+5. Stop: obs.stop() disables the unit, pulls the directories, and removes the files. Each boot
+   gives one segment.
 """
 
 import json

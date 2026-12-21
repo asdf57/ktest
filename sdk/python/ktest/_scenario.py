@@ -59,6 +59,17 @@ def param(
     choices: list[Value] | None = None,
     doc: str = "",
 ) -> Param:
+    """A param of a test. `--set name=value` gives its value.
+
+    type: int, float, bool, str or "duration" (a text such as "10m", or a number of seconds).
+    default: the value without --set. A param without a default is required.
+    choices: the permitted values.
+    doc: the help text. `ktest describe` shows it.
+
+    A bool accepts true, yes, on, 1, false, no, off and 0. A plain default is also a param:
+    {"loops": 0} is param(int, 0).
+
+    Raises TypeError if the type is not one of these types."""
     return Param(type, default, choices, doc)
 
 

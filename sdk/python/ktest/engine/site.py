@@ -169,8 +169,10 @@ def load(path: str) -> Site:
 
 
 def platform_keywords(s: Site) -> dict[str, Any]:
-    """The keywords of ktest_api.Platform for the site. Without strict_host_keys, ssh does not check
-    the host keys. It records them in known_hosts if it is given."""
+    """The keywords of ktest_api.Platform for the site.
+
+    Without strict_host_keys, ssh does not check the host keys. It records them in known_hosts if it
+    is given. Without ssh.identity, ktest-api uses $KTEST_SSH_KEY if it is set, else the SSH config."""
     options = list(s.ssh.options)
     if s.ssh.certificate:
         options.append("CertificateFile=" + s.ssh.certificate)
@@ -208,7 +210,7 @@ class InitOptions:
 def render(opts: InitOptions) -> str:
     """The site file that `ktest init` writes."""
     out = [
-        "# The ktest site file: how ktest connects to the nodes of this cluster. See DESIGN.md section 4.",
+        '# The ktest site file: how ktest connects to the nodes of this cluster. See README.md, "The site file".',
         f"kubeconfig: {opts.kubeconfig}",
         "",
         "ssh:",

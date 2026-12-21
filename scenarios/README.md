@@ -14,7 +14,8 @@ test, see the [main README](../README.md).
 ## cluster
 
 The tests in `cluster/` need no params. A param of these tests has a default.
-Each test selects its nodes from the inventory groups (`coords`, `infra`, `workers`).
+Each test uses all nodes.
+`cordon.py` uses the first node of the `infra` group. `--set nodes=` changes it.
 Thus `ktest run scenarios/cluster` needs no `--set`. A unit test makes sure of this.
 
 `smoke.py`, `pods.py` and `daemonset.py` have `parallel=True`: each uses its own namespace.
@@ -39,12 +40,15 @@ Thus `ktest run scenarios/cluster` needs no `--set`. A unit test makes sure of t
 v0.8.6 fails and v0.8.7 passes. The tests need no params. Each test selects the
 first node of the `workers` group.
 
-The tests install a portmap version on the node. They add Services until the
-cluster has 25,000, and they start up to 100 pods on the node. The reboot tests
-reboot the node. Thus these tests take several minutes each, and they change
-the cluster while they run. Each test cleans up at its start and at its end: it
-restores the original portmap, sets the CNI label again, and deletes the namespace
-`ktest-portmap`.
+What the tests do:
+
+- They install a portmap version on the node.
+- They add Services until the cluster has 25,000.
+- They start up to 100 pods on the node.
+- The reboot tests reboot the node.
+- Each test takes several minutes, and it changes the cluster while it runs.
+- Each test cleans up at its start and at its end. It restores the original portmap, sets the CNI
+  label again, and deletes the namespace `ktest-portmap`.
 
 The reboot tests take two optional params:
 
@@ -114,6 +118,8 @@ The code of the trials is in `flannel/lib/flannel/`:
 
 - `cases.py` lists the cases.
 - `conditions.py` sets the conditions with the experiment plays of the lab.
+- `load.py` has the load objects of the lab on the node (the namespace `reboot-load`).
+- `reboot.py` runs one trial: the conditions, the reboot, the watch and the checks.
 - `__init__.py` describes the startup script.
 - `conditions.Lab` has the lab node and the lab paths.
 

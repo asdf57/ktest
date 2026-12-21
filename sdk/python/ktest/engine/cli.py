@@ -1,5 +1,5 @@
-"""`ktest` on the command line: the built-in commands (run, plan, ls, compare, describe, doctor, init)
-and one command for each Python file in the cmd/ directory of ktest."""
+"""`ktest` on the command line: the built-in commands (run, plan, ls, ls-inv, compare, describe,
+doctor, init) and one command for each Python file in the cmd/ directory of ktest."""
 
 import ast
 import functools
@@ -93,7 +93,7 @@ def _load_cmd(name: str) -> click.Command:
 
 @click.group(cls=Commands, context_settings={"help_option_names": ["-h", "--help"]})
 def main() -> None:
-    """ktest: tests for Kubernetes nodes."""
+    """ktest: tests for a running Kubernetes cluster."""
 
 
 def _finish(fn: Callable[[], int | None]) -> None:
@@ -135,8 +135,8 @@ def run_cmd(
     full: bool,
     site: str,
 ) -> None:
-    """Run tests. A path is a test file or a directory. A directory gives each test file in it and in
-    its subdirectories (not lib/), sorted by name.
+    """Run tests. A path is a test file or a directory. A directory gives each file with a @scenario
+    function in it and in its subdirectories, sorted by name.
 
     One test file gives one run. A directory, more than one file, or --repeat gives a sweep. ktest
     runs the tests in alternating order (a b a b) and records the runs in runs/sweep-<id>. At the
@@ -229,7 +229,7 @@ def scenario_path(path: str) -> str:
 def ls_cmd(path: str, full: bool) -> None:
     """List the tests of ktest (or the tests in PATH): the name, the file and the first line of the
     docstring. Each directory has its own line, and its tests are indented below it. `ktest run`
-    accepts the name of a test, or the directory and the file name joined."""
+    accepts the name of a test, or the path that `ktest ls` shows."""
     _finish(lambda: _show_list(path, full))
 
 
@@ -383,7 +383,11 @@ def doctor_cmd(site: str) -> None:
 
 @main.command("init")
 @site_option
-@click.option("--kubeconfig", default=lambda: os.environ.get("KUBECONFIG", ""), help="The kubeconfig (required).")
+@click.option(
+    "--kubeconfig",
+    default=lambda: os.environ.get("KUBECONFIG", ""),
+    help="The kubeconfig (required). Default: $KUBECONFIG.",
+)
 @click.option("--ssh-user", "user", default="", help="The SSH user.")
 @click.option("--identity", default="", help="The SSH private key.")
 @click.option("--certificate", default="", help="The SSH certificate.")

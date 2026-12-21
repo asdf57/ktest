@@ -47,7 +47,8 @@ test.py     ──calls──► ktest (uv run ktest)        ktest-api
 - **ktest SDK** (`sdk/python/ktest/`): `Test` holds the objects of the platform (`nodes`, `k8s`,
   `wait`, `ansible`, `node()`) and the functions of a test (checks, metrics, artifacts,
   collectors, steps, `shell`, background tasks, observations). The test calls go to the current
-  run. Durations are in seconds: the SDK converts "10m" before the call.
+  run.
+  - A duration is a number of seconds or a text such as "10m". ktest-api accepts both.
 - **Errors:** ktest-api raises subclasses of `ktest_api.Error`. The
   [ktest-api docs/errors.md](https://github.com/asdf57/ktest-api/blob/main/docs/errors.md) gives the
   error model. A signal raises `Cancelled` (ktest's own, `ktest/_run.py`) in the test code. It
@@ -100,7 +101,7 @@ Signals (SIGINT, SIGTERM):
    collectors.
 3. The third signal: ktest exits at once, with 128 + the signal number.
 
-With more than one test or with `--repeat`, `ktest run` makes a sweep.
+A directory, more than one file, `--repeat` or `--resume` makes a sweep.
 
 - It runs the tests `--repeat` times in alternating order. Thus a slow change in the system has the
   same effect on each test.
@@ -125,13 +126,14 @@ ktest reads the site file (`ktest/engine/site.py`) and opens a `ktest_api.Platfo
 values (`platform_keywords`).
 
 - The nodes are the hosts of the inventory. The inventory is required.
+- Without `ssh.identity`, ktest-api uses `$KTEST_SSH_KEY` if it is set, else the SSH config.
 - A call with `sudo=True` uses `sudo -n`, unless the SSH user is root.
 - Paths are relative to the site file.
 - An unknown key is an error. A key that is given twice is an error.
 - The site file configures ktest itself. It has no settings for tests: a test gets its values from
   constants in its code or from params (`--set`).
-- `ktest init` writes a site file from its flags. `--kubeconfig` and `--from-ansible-inventory` are
-  required.
+- `ktest init` writes a site file from its flags. `--kubeconfig` (or `$KUBECONFIG`) and
+  `--from-ansible-inventory` are required.
 - `ktest doctor` checks the API, and SSH, sudo, clocks and tools on each node.
 
 ## 5. Tests and safety
@@ -210,21 +212,27 @@ runs/<UTC time>-<test>-<id>/
 - Put the methods of a product or a system in a client: a plain class whose constructor takes its
   settings and whose methods take the node (`ktest_api.osb`, `ktest_api.shields`). Put a client or
   a reboot start function that only one family of tests uses next to those tests.
-- Put the quick sanity tests with no params in `scenarios/cluster/`. They select their nodes from
-  inventory groups (`t.nodes.group("workers")[0]`). Thus `ktest run scenarios/cluster` needs no
-  `--set`. Put slow or disruptive test families in their own directory (`scenarios/portmap/`).
+- Put the quick sanity tests with no params in `scenarios/cluster/`.
+  - They use all nodes, or the nodes of an inventory group (cordon: the first `infra` node).
+  - Thus `ktest run scenarios/cluster` needs no `--set`.
+- Put slow or disruptive test families in their own directory (`scenarios/portmap/`).
 - The site file configures ktest only. Put the values of a test in its code as constants, or make
   them params.
-- Give wrappers only for core API operations (`t.k8s.namespace`, `t.k8s.label`). The general
-  call (`t.k8s.apply` with a full manifest) always works.
+- Give wrappers only for core API operations (`t.k8s.create_namespace()`, `t.k8s.set_labels()`,
+  `t.k8s.scale()`). The general call (`t.k8s.apply` with a full manifest) always works.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
-- All Python code passes ty (types), ruff check and pylint (lint), and ruff format (format). pylint does only
-  the checks that ruff and ty do not have. `make test` runs all four tools, and `make fmt` formats the
-  code. Each unit test has type annotations. pytest runs the unit tests in parallel (`-n auto`,
-  pytest-xdist). `make test` also runs real `ktest run` commands against fake nodes
-  (`sdk/python/tests/test_run.py`). It measures the coverage (coverage.py), also in these subprocesses. It fails below `fail_under` in `pyproject.toml`.
-  Raise that value when you add tests. ktest-api has the same `make test`.
+- Checks (`make test`):
+  - All Python code passes ty (types), ruff check and pylint (lint), and ruff format (format).
+  - pylint does only the checks that ruff and ty do not have.
+  - `make fmt` formats the code.
+  - Each unit test has type annotations.
+  - pytest runs the unit tests in parallel (`-n auto`, pytest-xdist).
+  - `make test` also runs real `ktest` commands against fake nodes (`sdk/python/tests/test_run.py`,
+    `sdk/python/tests/test_commands.py`).
+  - coverage.py measures the coverage, also in these subprocesses.
+  - The check fails below `fail_under` in `pyproject.toml`. Raise that value when you add tests.
+  - ktest-api has the same `make test`.
 - `make kind` makes a temporary cluster.
 - CI (`ci/pipeline.yml`, Concourse) runs `make test` and `make wheel` for each push to `main`. The
   job `ktest-api-main` runs `make test` with the newest ktest-api `main` when ktest-api changes.

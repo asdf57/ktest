@@ -5,8 +5,12 @@ networking, node state. A test is a short Python file. A test cleans up its own
 resources: at its start and at its end. ktest does not change the site behind the
 test.
 
-ktest needs three things: a kubeconfig, SSH access to the nodes, and
-[uv](https://docs.astral.sh/uv/).
+ktest needs these things:
+
+- a kubeconfig
+- SSH access to the nodes
+- [uv](https://docs.astral.sh/uv/)
+- `ansible-inventory` (ansible-core): ktest reads the nodes from the Ansible inventory with it
 
 ktest uses [ktest-api](https://github.com/asdf57/ktest-api), the library
 for the nodes and the cluster (`Node`, `Pod`, `t.k8s`, waits, reboots).
@@ -23,7 +27,7 @@ git clone <this repo> && cd ktest
 uv run ktest init --kubeconfig ~/.kube/config --from-ansible-inventory hosts.yaml \
     --ssh-user root --identity ~/.ssh/id_ed25519
 uv run ktest doctor                     # checks the API and each node (SSH, sudo, clock, tools)
-uv run ktest ls-inv                     # each node: Kubernetes name, inventory name, SSH address, groups
+uv run ktest ls-inv                     # each node: Kubernetes name, inventory name, SSH address, in the cluster, groups
 uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 ```
 
@@ -36,13 +40,51 @@ uv run ktest run scenarios/cluster      # the Kubernetes sanity tests
 - `--set nodes=` accepts the name or the IP address.
 
 `uv run` installs Python 3.12+, ktest-api, PyYAML and click into `.venv`.
+In a checkout, `uv run` also installs the dev group, with ansible-core.
 ktest-api comes from GitHub over SSH (`git+ssh://git@github.com/asdf57/ktest-api.git`).
 Thus the first `uv run` needs an SSH key for GitHub.
 
 The node agent is a Go binary.
-If Go is installed, ktest builds the agent when a node first needs it.
+In a checkout, ktest builds the agent when a node first needs it, if Go is installed.
 If Go is not installed, run `make agent` on a different machine.
 Then copy `.cache/ktest-agent-linux-*` into `.cache/`.
+
+### The site file
+
+The site file configures ktest only: the cluster, SSH, the inventory and the results.
+It has no settings for tests.
+
+```yaml
+kubeconfig: ~/.kube/config            # or $KUBECONFIG
+kube_context: readonly                # optional: a context of the kubeconfig
+ssh:
+  user: keiichi                       # replaces ansible_user
+  identity: ~/.ssh/id_ed25519
+ansible:
+  inventory: /homelab/inventory/inventory.yaml   # required: the nodes
+  project_dir: /homelab                          # the base directory of ansible.play paths
+results:
+  dir: ./runs
+```
+
+The keys:
+
+- `kubeconfig`: the kubeconfig. Default: `$KUBECONFIG`. Required.
+- `kube_context`: a context of the kubeconfig. Default: its current-context.
+- `ssh.user`: the SSH user. It replaces `ansible_user` of the inventory.
+- `ssh.identity`: the SSH private key. Without it, ktest-api uses `$KTEST_SSH_KEY` if it is set, else the SSH config.
+- `ssh.certificate`: the SSH certificate.
+- `ssh.proxy_jump`: the SSH jump host.
+- `ssh.known_hosts`: the known_hosts file.
+- `ssh.strict_host_keys`: `true` checks the host keys against known_hosts. Default: no check.
+- `ssh.connect_timeout`: the SSH connect timeout, in seconds.
+- `ssh.options`: more `ssh -o` options, a list.
+- `ansible.inventory`: the Ansible inventory. Its hosts are the nodes. Required.
+- `ansible.project_dir`: the base directory of the paths of `t.ansible.play`.
+- `results.dir`: the directory of the run directories. Default: `runs`.
+
+Paths are relative to the site file.
+An unknown key is an error. A key that is given twice is an error.
 
 ### Container installation
 
@@ -57,6 +99,12 @@ export PATH="$HOME/.local/bin:$PATH"
 
 The installation needs an SSH key for GitHub, also with an `https://` URL for ktest.
 The reason: ktest gets ktest-api over SSH.
+
+This installation does not install ansible-core.
+Install ansible-core on the machine, for `ansible-inventory`.
+
+This package has no node agent. Thus `t.observe` fails.
+For the node samplers, install a release wheel (`make wheel`).
 
 The installed package contains `cmd/` and `scenarios/`, so the commands and the
 tests work in any directory. `ktest ls` lists the tests. If a path to
@@ -135,6 +183,11 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
 - **Docstring:** the question that the test answers. `ktest describe` shows it.
 - **`@scenario`:** marks the function that ktest runs. `params` are values that
   you set with `--set name=value`. A param without a default is required.
+- **`param(type, default, choices=, doc=)`:** a typed param.
+  - The types are `int`, `float`, `bool`, `str` and `"duration"` (for example `"10m"`).
+  - A bool accepts `true`, `yes`, `on`, `1`, `false`, `no`, `off` and `0`.
+  - `choices` gives the permitted values.
+  - A plain default is also a param: `{"loops": 0}` is `param(int, 0)`.
 - **`t`:** gives access to nodes, the cluster, waits, checks, and results.
 - **`t.step`:** names a phase. The log and the timeline show the phase of a failure.
 - **`t.check(name, ok)`:** an assertion. The test passes if no check fails.
@@ -305,7 +358,7 @@ The docstring tells this.
 `node.file(path)` reads as the SSH user. `node.file(path, sudo=True)` reads under sudo.
 It returns a `FileContent`, or `None` if the file does not exist.
 
-ktest gives no `Limits` to ktest-api. Thus no file or kind limit applies.
+ktest gives no `Limits` to ktest-api. Thus no limit applies: no read-only mode, and no kind, path or time limit.
 
 An action raises a subclass of `ktest_api.Error` when it cannot do its work.
 A question returns `None` or `False` for "not there".
@@ -351,10 +404,13 @@ Each size parameter has one name:
 `truncated` is True when `limit` or `max_bytes` cut the result.
 `tail` selects the newest data and never sets it.
 
-The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
-others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,
-`result.json()` and the `.raw` field of a class. Read it with `.get()`, not with `[]` chains.
-`.raw` is None unless you pass raw=True; then it holds what the source sent.
+Typed classes and raw data:
+
+- The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and others.
+  Use their fields first.
+- Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`, `result.json()` and the `.raw` field of a class.
+- Read raw data with `.get()`, not with `[]` chains.
+- `.raw` is None unless you pass `raw=True`. Then it holds what the source sent.
 
 A clean step must also work if the change did not occur:
 `! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
@@ -371,7 +427,7 @@ port = target.inventory.hostvars.get("api_port")
 exception, `t.nodes.run` raises the first error. The error lists all failed nodes.
 
 `groups` and `hostvars` come from the Ansible inventory in the site file
-(`ansible.inventory`). ktest matches the inventory hosts to the nodes by name.
+(`ansible.inventory`). ktest matches the inventory hosts to the nodes by the Kubernetes name or the address.
 
 `t.nodes.group(name)` sorts the nodes by name.
 If the group has no node, the group is empty.
@@ -418,9 +474,10 @@ The evidence is the time and the last state of the wait.
 
 `t.wait.until` returns the first true value that the function returns.
 
-A wait that takes longer than 60 s logs a "still waiting" line each 60 s. A wait
-in a background task does not log this line. Give `t.wait.until` a `status` function to add the
-current state to the line. ktest calls it only when it writes the line:
+A wait that takes longer than 60 s logs a "still waiting" line each 60 s.
+A wait with `stopping=` does not log this line.
+Give `t.wait.until` a `status` function to add the current state to the line.
+ktest calls it only when it writes the line:
 
 ```python
 work = lambda: t.k8s.pods("demo", label_selector="app=work")
@@ -487,6 +544,7 @@ t.artifact("summary.json", {"pods": len(pods)})                      # writes a 
 ```
 
 Collectors also run when a test fails.
+A collector command runs under sudo. `sudo=False` runs it as the SSH user.
 
 ### Reboots
 
@@ -526,10 +584,10 @@ t.shell(f"./bmc-cycle.sh {node.address}")                          # no node.reb
 node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reboot(): ktest-api does not see a reboot
 ```
 
-The last two lines reboot the node without `node.reboot()`. The test then waits
-for the new boot itself: `t.wait.new_boot(node, old_boot_id)`. The log names the
-function of `via` (a lambda shows as `<lambda>`). Put the start of a reboot in
-the test, not in the site file.
+- The last two lines reboot the node without `node.reboot()`. Then the test waits for the new
+  boot itself: `t.wait.new_boot(node, old_boot_id)`.
+- The log names the function of `via`. A lambda shows as `<lambda>`.
+- Put the start of a reboot in the test, not in the site file.
 
 ### Clients for other systems
 
@@ -746,6 +804,7 @@ node.reboot()
 
 The task waits until the API reports a new boot ID, then waits `delay`
 seconds, then runs the function.
+If the node has no new boot in 30 minutes, the task records an error, and the test fails.
 
 ### Network namespaces
 
@@ -757,8 +816,14 @@ the namespace of the pod, with the tools of its node.
 a, b = t.pod_netns(pod_a), t.pod_netns(pod_b)
 t.check(a.probe(b).count(5).run().expect_reachable())
 t.check(a.probe(b).run().expect_mtu(1450))
-t.check(node.netns.tc("eth0").expect_filter("ingress", "flower", offloaded=True))
+state = node.netns.tc("eth0")               # None if the device does not exist
+if state is None:
+    raise NotFound(f"{node.name}: no device eth0")
+t.check(state.expect_filter("ingress", "flower", offloaded=True))
 ```
+
+A question such as `tc()` returns `None` for "not there".
+`scenarios/examples/tc_rules.py` puts this check in its helper `tc_state()`.
 
 An `expect_*` method returns an `Expectation`: a name, a result, the node and
 the evidence. It records nothing. `t.check(expectation)` records it.
@@ -872,7 +937,7 @@ To run tests many times and compare the metrics:
 
 ```sh
 uv run ktest run scenarios/a.py scenarios/b.py --repeat 5   # order: a b a b ...
-uv run ktest run ... --resume runs/sweep-<id>               # continue the sweep; runs with errors run again
+uv run ktest run ... --resume runs/sweep-<id>               # continue the sweep; each run that did not pass or fail runs again
 uv run ktest compare runs/sweep-<id>                        # median, min and max of each metric
 ```
 
