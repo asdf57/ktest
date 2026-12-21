@@ -611,11 +611,19 @@ def check_pileup(t: Test, node: Node, procs: ProcsSummary, execs: CniExecSummary
     t.check("no portmap process is left at the end", left == 0, node=node, evidence=procs.last)
 
 
+def journal_count(node: Node, unit: str, text: str, since: datetime.datetime | None) -> int:
+    """The number of entries of the unit in the current boot that match the text."""
+    found = node.journal.entries(units=[unit], match=text, since=since)
+    if found is None:
+        raise RuntimeError(f"{node.name}: the journal has no entry of the current boot")
+    return len(found.entries)
+
+
 def check_errors(t: Test, node: Node, since: datetime.datetime | None, before: dict[str, int]) -> None:
     """Count the CNI errors of kubelet and containerd in the journal. Check that the DEL commands
     removed all CNI-DN and CNI-SN chains."""
     errors = {
-        f"{unit}: {text}": len(node.journal.entries(units=[unit], match=text, since=since).entries)
+        f"{unit}: {text}": journal_count(node, unit, text, since)
         for unit, text in (
             ("kubelet.service", "DeadlineExceeded"),
             ("kubelet.service", "failed to destroy network"),

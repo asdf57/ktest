@@ -126,6 +126,8 @@ def run(t: Test, pods: int, target: Node) -> None:
         match=r"RunPodSandbox",
         group=r"RunPodSandbox for &PodSandboxMetadata\{Name:([a-z-]+)",
     )
+    if sandboxes is None:
+        raise RuntimeError(f"{target.name}: the journal has no entry of the current boot")
     t.check(
         "the containerd journal shows the sandboxes",
         len(sandboxes.entries) > 0,
