@@ -23,9 +23,9 @@ def clean(t: Test, targets: NodeGroup) -> None:
     t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
 
 
-def pinned_pods(t: Test, node: Node) -> list[Pod]:
-    """The pod of the test that can run only on the node."""
-    return t.k8s.pods(NAMESPACE, selector=f"ktest/node={node.name}")
+def pinned_pods(t: Test, node: Node, raw: bool = False) -> list[Pod]:
+    """The pod of the test that can run only on the node. raw=True: .raw holds the API object."""
+    return t.k8s.pods(NAMESPACE, selector=f"ktest/node={node.name}", raw=raw)
 
 
 def cordon_node(t: Test, node: Node) -> None:
@@ -49,12 +49,12 @@ def cordon_node(t: Test, node: Node) -> None:
             }
         )
         time.sleep(10)  # the scheduler tries in this time
-        pending = pinned_pods(t, node)[0]
+        pending = pinned_pods(t, node, raw=True)[0]
         t.check(
             "the pod stays Pending on the cordoned node",
             pending.phase == "Pending" and not pending.node,
             node=node,
-            evidence=pending.raw.get("status"),
+            evidence=(pending.raw or {}).get("status"),
         )
 
     with t.step("uncordon the node", node=node):

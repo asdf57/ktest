@@ -316,14 +316,14 @@ node.has_file("/etc/cni/net.d/10-flannel.conflist")
 node.netns.interfaces()                     # name, kind, vlan_id, mtu, up, addresses
 node.netns.interface("eth0")                # one interface, or None (also t.pod_netns(pod).interface)
 t.k8s.pods(node=node)                       # the pods on this node
-t.k8s.node(node)                            # the Node object of the API: a typed K8sNode, with .raw
+t.k8s.node(node)                            # the Node object of the API: a typed K8sNode
 node.processes(r"^(portmap|ip6?tables)$")  # pid, ppid, age, comm of the matching processes
 changed = node.replace_file("/opt/cni/bin/portmap", data, mode="0755")  # atomic rename; keeps the original
 changed.undo()                              # puts the original back
 node.restore_file("/opt/cni/bin/portmap", ignore_not_found=True)  # the same, also in a later run
 cordoned = t.k8s.cordon(node)               # no new pods on the node; returns a Handle
 cordoned.undo()                             # the same as t.k8s.uncordon(node)
-node.cri.sandboxes()[0].raw.get("metadata", {}).get("name")   # .raw is a plain dict: read it with .get()
+node.cri.sandboxes(raw=True)[0].raw.get("metadata", {}).get("name")  # .raw only with raw=True
 ```
 
 `node.journal.entries()` reads the journal entries of one boot. journalctl applies the
@@ -346,6 +346,7 @@ A result that a limit can cut has `truncated`: a Kubernetes list (`Items`), `t.k
 The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
 others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,
 `result.json()` and the `.raw` field of a class. Read it with `.get()`, not with `[]` chains.
+`.raw` is None unless you pass raw=True; then it holds what the source sent.
 
 A clean step must also work if the change did not occur:
 `! ip link show eth0.100 >/dev/null 2>&1 || ip link del eth0.100`.
