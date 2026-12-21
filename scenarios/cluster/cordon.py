@@ -25,7 +25,7 @@ def clean(t: Test, targets: NodeGroup) -> None:
 
 def pinned_pods(t: Test, node: Node, raw: bool = False) -> list[Pod]:
     """The pod of the test that can run only on the node. raw=True: .raw holds the API object."""
-    return t.k8s.pods(NAMESPACE, selector=f"ktest/node={node.name}", raw=raw)
+    return t.k8s.pods(NAMESPACE, label_selector=f"ktest/node={node.name}", raw=raw)
 
 
 def cordon_node(t: Test, node: Node) -> None:

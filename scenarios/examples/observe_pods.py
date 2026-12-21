@@ -120,7 +120,7 @@ def run(t: Test, pods: int, target: Node) -> None:
     t.check("no systemd unit failed", not timeline.failed, severity="warn", node=target, evidence=timeline.failed)
     sandboxes = target.journal.entries(
         units=["containerd.service"],
-        grep=r"RunPodSandbox",
+        match=r"RunPodSandbox",
         group=r"RunPodSandbox for &PodSandboxMetadata\{Name:([a-z-]+)",
     )
     t.check(

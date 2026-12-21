@@ -225,7 +225,7 @@ class Trial:
             what="kube-proxy starts",
         )
         time.sleep(3)
-        for pod in self.t.k8s.pods("kube-system", selector="k8s-app=kube-proxy", node=self.node):
+        for pod in self.t.k8s.pods("kube-system", label_selector="k8s-app=kube-proxy", node=self.node):
             self.t.k8s.delete("v1", "Pod", pod.name, namespace="kube-system", ignore_not_found=True)
 
     def _delete_work_pods(self) -> None:
@@ -237,7 +237,7 @@ class Trial:
 def churn(t: Test, every: float, stopping: threading.Event) -> None:
     """Restart the next backend Deployment (rolling) each `every` seconds. Thus the node must program
     the Service endpoints again and again."""
-    names = [d.name for d in t.k8s.workloads("Deployment", namespace=NS, selector="role=backend")]
+    names = [d.name for d in t.k8s.workloads("Deployment", namespace=NS, label_selector="role=backend")]
     turn = 0
     while names and not stopping.is_set():
         try:

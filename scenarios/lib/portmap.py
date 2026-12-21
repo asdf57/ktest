@@ -281,7 +281,7 @@ def add_services(t: Test, node: Node) -> None:
     }
     t.k8s.apply(pause_set("StatefulSet", "backend", BACKENDS, spec))
     t.wait.until(
-        lambda: len(t.k8s.running_pods(NAMESPACE, selector="app=backend")) == BACKENDS,
+        lambda: len(t.k8s.running_pods(NAMESPACE, label_selector="app=backend")) == BACKENDS,
         timeout="10m",
         what=f"{BACKENDS} backend pods run",
     )
@@ -359,7 +359,7 @@ def start_pods(t: Test, node: Node) -> int:
 
 
 def running(t: Test, node: Node) -> int:
-    return len(t.k8s.running_pods(NAMESPACE, selector="app=work", node=node))
+    return len(t.k8s.running_pods(NAMESPACE, label_selector="app=work", node=node))
 
 
 def wait_programmed(t: Test, node: Node) -> None:
@@ -421,7 +421,7 @@ def stop_pods(t: Test, node: Node, pods: int) -> None:
         started = time.monotonic()
         t.k8s.scale("Deployment", "work", NAMESPACE, 0)
         gone: dict[str, float] = {}  # the seconds until each pod is gone
-        present = {p.name for p in t.k8s.pods(NAMESPACE, selector="app=work")}
+        present = {p.name for p in t.k8s.pods(NAMESPACE, label_selector="app=work")}
         t.wait.until(
             lambda: all_gone(t, started, present, gone),
             timeout="10m",
@@ -449,7 +449,7 @@ def stop_pods(t: Test, node: Node, pods: int) -> None:
 
 def all_gone(t: Test, started: float, present: set[str], gone: dict[str, float]) -> bool:
     """Record in `gone` the pods that left `present` since the last call. Return True if no pod is left."""
-    now = {p.name for p in t.k8s.pods(NAMESPACE, selector="app=work")}
+    now = {p.name for p in t.k8s.pods(NAMESPACE, label_selector="app=work")}
     for name in present - now:
         gone[name] = round(time.monotonic() - started, 1)
     present.intersection_update(now)
@@ -606,7 +606,7 @@ def check_errors(t: Test, node: Node, since: datetime.datetime | None, before: d
     """Count the CNI errors of kubelet and containerd in the journal. Check that the DEL commands
     removed all CNI-DN and CNI-SN chains."""
     errors = {
-        f"{unit}: {text}": len(node.journal.entries(units=[unit], grep=text, since=since).entries)
+        f"{unit}: {text}": len(node.journal.entries(units=[unit], match=text, since=since).entries)
         for unit, text in (
             ("kubelet.service", "DeadlineExceeded"),
             ("kubelet.service", "failed to destroy network"),

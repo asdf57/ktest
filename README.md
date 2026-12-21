@@ -333,12 +333,12 @@ filters on the node. Thus only the matching entries come back:
 
 ```python
 node.journal.entries(units=["kubelet.service"], priority="0..3", since=0, until=60)  # times: seconds since boot
-node.journal.entries(identifiers=["kernel"], grep=r"(?i)link is (up|down)", since="-10m")
+node.journal.entries(identifiers=["kernel"], match=r"(?i)link is (up|down)", since="-10m")
 node.journal.entries(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
 node.journal.entries(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")        # the local time of the node
 node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
 node.journal.entries(units=["kubelet.service"], tail=100)  # journalctl sends only the newest 100 matches
-len(node.journal.entries(grep="RunPodSandbox").entries)    # the count of the matches
+len(node.journal.entries(match="RunPodSandbox").entries)    # the count of the matches
 t.k8s.pods("kube-system", limit=50).truncated              # True if the API has more pods
 ```
 
@@ -384,7 +384,7 @@ namespace = t.k8s.create_namespace("ktest-demo")                     # returns a
 t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "ktest-demo"}})
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="ktest-demo")  # None if it does not exist
 pods = t.k8s.pods(node=node)
-running = t.k8s.running_pods("default", selector="app=web")   # the same filters as pods()
+running = t.k8s.running_pods("default", label_selector="app=web")   # the same filters as pods()
 label = t.k8s.set_labels("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; label.undo() sets the old values
 t.k8s.set_annotations("v1", "Node", node.name, {"demo/note": "x"})
 t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}})  # a merge patch; .undo() applies the inverse
@@ -423,7 +423,7 @@ in a background task does not log this line. Give `t.wait.until` a `status` func
 current state to the line. ktest calls it only when it writes the line:
 
 ```python
-work = lambda: t.k8s.pods("demo", selector="app=work")
+work = lambda: t.k8s.pods("demo", label_selector="app=work")
 t.k8s.scale("Deployment", "work", "demo", 0)
 t.wait.until(lambda: not work(), timeout="10m", interval=2, what="the work pods are gone",
              status=lambda: f"{len(work())} left")
