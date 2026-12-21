@@ -34,8 +34,9 @@ products). ktest is one consumer of it. ktest-api has no opinions:
   It calls only the function that the caller gives for that call, for example `node.reboot(via=...)`
   and `wait.until(fn)`.
 - ktest-api logs with the standard `logging` module (the logger "ktest_api").
-- No sudo unless the caller asks (`sudo=True`). A method that needs root for its own work uses sudo,
-  and its docstring tells this.
+- No sudo unless the caller asks (`sudo=True`). A question uses sudo by default only when a normal
+  SSH user cannot read the data. A method that needs root for its own work uses sudo. Its docstring
+  tells this.
 - ktest-api installs no signal handler. Ctrl-C is a normal `KeyboardInterrupt`.
 - The design is in `DESIGN.md` of ktest-api.
 
