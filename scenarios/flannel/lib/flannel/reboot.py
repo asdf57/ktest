@@ -1,9 +1,9 @@
 """One trial: set the conditions of the case, wait until the node settles, reboot the node, watch
 the recovery, and check the result."""
 
-from typing import Any
 import threading
 import time
+from typing import Any
 
 import ktest_api
 

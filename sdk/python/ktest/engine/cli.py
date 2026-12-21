@@ -2,8 +2,8 @@
 and one command for each Python file in the cmd/ directory of ktest."""
 
 import ast
-import importlib.util
 import functools
+import importlib.util
 import json
 import os
 import shutil
@@ -16,9 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TextIO, override
 
-import ktest_api
 import click
-
+import ktest_api
 from ktest_api import Node, Platform
 
 from .._paths import sdk_path, shipped

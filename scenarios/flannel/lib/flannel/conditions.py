@@ -1,14 +1,15 @@
 """The conditions of a trial, and apply(). apply() sets the conditions on the lab node with the
 experiment plays of the lab."""
 
-from typing import Any
 import os
 import re
 import shlex
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 from ktest_api import Node
+
 from ktest import Test
 
 from .load import NS, hostport_daemonset, work_load

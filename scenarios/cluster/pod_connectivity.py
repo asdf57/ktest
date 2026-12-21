@@ -11,7 +11,9 @@ the network namespace of the pod, with the tools of its node. Then check in both
 """
 
 from typing import Any
+
 from ktest_api import Expectation, Node, NodeGroup, Pod, ProbeResult
+
 from ktest import Test, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"

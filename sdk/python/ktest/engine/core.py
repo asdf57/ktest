@@ -21,9 +21,8 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any, TextIO, override
 
-import ktest_api
 import click
-
+import ktest_api
 from ktest_api import Node, Platform, seconds
 
 from .. import _run, runner

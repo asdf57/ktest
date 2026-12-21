@@ -7,7 +7,9 @@ The test removes its namespace at its start and at its end.
 """
 
 from typing import Any
+
 from ktest_api import NodeGroup
+
 from ktest import Test, scenario
 
 MTU = 1450  # the pod MTU of Flannel VXLAN on a network with an MTU of 1500

@@ -2,6 +2,7 @@ import unittest
 from collections.abc import Callable
 
 from ktest_api import seconds
+
 from ktest import param
 from ktest._scenario import Param, Scenario, Value
 from ktest.engine.core import ParamError, resolve_params

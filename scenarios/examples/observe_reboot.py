@@ -14,6 +14,7 @@ Empty: systemctl reboot through SSH.
 """
 
 from ktest_api import Node
+
 from ktest import Test, param, scenario
 
 PARAMS = {

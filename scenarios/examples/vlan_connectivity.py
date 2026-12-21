@@ -17,6 +17,7 @@ Then check:
 import dataclasses
 
 from ktest_api import Node, NodeGroup
+
 from ktest import Test, param, scenario
 
 SAME_VLAN = 100

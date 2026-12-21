@@ -68,6 +68,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ktest_api import Node
+
 from ktest import CniExecSummary, LockSummary, ProcsSummary, Test, param
 
 CNI_BIN_DIR = "/opt/cni/bin"

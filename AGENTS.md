@@ -151,8 +151,9 @@ Exceptions:
 - All Python code must pass ty (types), ruff check and pylint (lint), and ruff format
   (format). Do not use other tools for these jobs (yapf, black, flake8).
 - Use pylint only for the checks that ruff and ty do not have. Examples: cyclic-import,
-  wrong-import-order, attribute-defined-outside-init, super-init-not-called,
+  attribute-defined-outside-init, super-init-not-called,
   redefined-outer-name. The full list is in `pyproject.toml`.
+- ruff check sorts the imports (I001). Fix the order with `ruff check --fix --select I001`.
 - Run `make test` after each change. It runs these tools, the unit tests
   with coverage, and real `ktest run` commands against fake nodes. ktest-api has
   the same `make test`.

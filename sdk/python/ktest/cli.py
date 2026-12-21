@@ -23,7 +23,6 @@ from collections.abc import Callable
 from typing import Any, NoReturn
 
 import click
-
 from ktest_api import Platform
 
 from .engine.site import load, platform_keywords

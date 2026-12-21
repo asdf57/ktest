@@ -11,6 +11,7 @@ import shlex
 import tempfile
 
 from ktest_api.registry import Image
+
 from ktest import Test, param, scenario
 
 FLANNEL_VERSION = "CNI Plugin flannel version v1.9.1 (linux/amd64) commit b380f201"

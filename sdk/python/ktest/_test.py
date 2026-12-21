@@ -17,8 +17,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Se
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, Union
 
 import ktest_api
-from ktest_api import CommandFailed, Duration, Expectation, Node, Platform
-from ktest_api import Result, WaitResult, seconds
+from ktest_api import CommandFailed, Duration, Expectation, Node, Platform, Result, WaitResult, seconds
 
 from . import _run
 from ._explain import explain

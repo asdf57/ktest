@@ -6,10 +6,11 @@ containerd journal. The test does not disrupt the node. Thus it is a good first 
 The test deletes its Deployments at its start and at its end.
 """
 
-from typing import Any
 import dataclasses
+from typing import Any
 
 from ktest_api import Node
+
 from ktest import Test, param, scenario
 
 PAUSE = "registry.k8s.io/pause:3.10"

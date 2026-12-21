@@ -9,6 +9,7 @@ at the end: the original config file, the good sysctl value, and a Ready node.
 import re
 
 from ktest_api import Node
+
 from ktest import Test, param, scenario
 
 CONFIG = "/var/lib/kubelet/config.yaml"

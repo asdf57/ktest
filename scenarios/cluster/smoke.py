@@ -5,6 +5,7 @@ removes its namespace at its start and at its end.
 """
 
 from ktest_api import Node
+
 from ktest import Test, scenario
 
 NAMESPACE = "ktest-smoke"

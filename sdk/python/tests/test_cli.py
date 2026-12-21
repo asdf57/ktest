@@ -5,7 +5,6 @@ import os
 import unittest
 
 import click
-
 from click.testing import CliRunner
 
 from ktest._scenario import MISSING

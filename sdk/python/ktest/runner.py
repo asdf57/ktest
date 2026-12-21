@@ -6,7 +6,6 @@ import os
 import sys
 import traceback
 
-
 from . import _scenario
 from ._run import Cancelled
 from ._run import run as current

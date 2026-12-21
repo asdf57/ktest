@@ -14,7 +14,6 @@ import threading
 from dataclasses import dataclass
 from typing import Any, override
 
-
 FAKE_SSH = pathlib.Path(__file__).with_name("ssh")
 
 RESOURCES = {

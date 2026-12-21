@@ -12,7 +12,6 @@ import unittest
 from typing import override
 
 import click
-
 from fake.cluster import Cluster
 
 from ktest.engine.cli import main

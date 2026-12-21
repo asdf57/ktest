@@ -1,8 +1,8 @@
 """The schedule of a sweep: the groups, `ktest plan`, and real parallel runs against the fake nodes."""
 
 import os
-import re
 import pathlib
+import re
 import signal
 import subprocess
 import sys

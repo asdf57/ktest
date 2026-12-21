@@ -7,6 +7,7 @@ from typing import Any, assert_type
 from unittest import mock
 
 import ktest_api
+
 from ktest import CniExecSummary, KubeProxySummary, LockSummary, PressureSummary, ProcsSummary, Summaries
 from ktest.observe import Observation, Observer, Segment, _read
 

@@ -5,8 +5,8 @@ pods, and wait until they are gone. Record the time of each part. The test remov
 its start and at its end.
 """
 
-from typing import Any
 import time
+from typing import Any
 
 from ktest import Test, param, scenario
 

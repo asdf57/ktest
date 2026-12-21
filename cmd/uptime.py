@@ -1,8 +1,8 @@
 """`ktest uptime [NODE...]`: the time since the last boot of each node. Read-only."""
 
 import click
-
 from ktest_api import NodeGroup, NotFound, Platform
+
 from ktest.cli import command
 
 
