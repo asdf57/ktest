@@ -102,6 +102,23 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.code, 0, run.output)
         self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
 
+    def test_after_new_boot_waits_for_a_reboot_when_the_node_is_not_in_the_api(self) -> None:
+        run = self.cluster.run(
+            body(
+                "import os, pathlib, time",
+                'marker = pathlib.Path(os.environ["KTEST_FAKE_NODES"], "a", "marker")',
+                'a = t.node("a")',
+                't.after_new_boot("mark", a, lambda: marker.touch())',
+                'a.run("touch $KTEST_FAKE_NODE/in_api")',  # the node comes into the API with its old boot
+                "time.sleep(3)",
+                't.check("no action before the reboot", not marker.exists())',
+                'a.reboot(timeout="60s")',
+                't.wait.until(lambda: marker.exists() or None, timeout=30, interval=0.2, what="the action")',
+            )
+        )
+        self.assertEqual(run.code, 0, run.output)
+        self.assertEqual(set(run.checks().values()), {"pass"}, run.checks())
+
     def test_shell_runs_in_a_directory(self) -> None:
         (self.cluster.root / "tools").mkdir()
         site_dir = os.path.realpath(self.cluster.root)  # the directory of the site file

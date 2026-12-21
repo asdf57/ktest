@@ -802,6 +802,8 @@ t.after_new_boot("release-flannel", node, lambda: t.k8s.patch("v1", "Node", node
 node.reboot()
 ```
 
+`t.after_new_boot` reads the current boot ID from the node over SSH.
+Thus the node does not have to be in the API at the call.
 The task waits until the API reports a new boot ID, then waits `delay`
 seconds, then runs the function.
 If the node has no new boot in 30 minutes, the task records an error, and the test fails.

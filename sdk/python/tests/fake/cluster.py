@@ -1,8 +1,10 @@
 """Fake nodes and a fake API server to run real tests in the unit tests.
 
 The nodes are state directories. fake/ssh (first on PATH) runs their commands on this machine. The API
-server answers the one call that a run makes at the start (list the nodes) with an empty list."""
+server answers each list with an empty list. It has the Node of a node only when the state directory of
+the node has the file in_api. The boot ID of that Node is the boot ID of the node."""
 
+import functools
 import http.server
 import json
 import os
@@ -28,11 +30,19 @@ RESOURCES = {
 
 
 class _API(http.server.BaseHTTPRequestHandler):
-    """An empty cluster: no nodes, no pods, no events."""
+    """A cluster with no pods and no events. A node is in it when its state directory has the file in_api."""
+
+    def __init__(self, nodes: pathlib.Path, *args: Any) -> None:
+        self.nodes = nodes  # the state directories of the nodes
+        super().__init__(*args)
 
     def do_GET(self) -> None:
-        body = json.dumps(RESOURCES if self.path.split("?")[0] == "/api/v1" else {"items": []}).encode()
-        self.send_response(200)
+        path = self.path.split("?")[0]
+        code, answer = 200, RESOURCES if path == "/api/v1" else {"items": []}
+        if path.startswith("/api/v1/nodes/"):
+            code, answer = _node(self.nodes / path.removeprefix("/api/v1/nodes/"))
+        body = json.dumps(answer).encode()
+        self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -60,12 +70,25 @@ class Run:
         return [str(json.loads(line)["name"]) for line in (self.dir / "timeline.jsonl").read_text().splitlines()]
 
 
+def _node(state: pathlib.Path) -> tuple[int, dict[str, Any]]:
+    """The HTTP code and the answer for GET of the Node of the node with this state directory."""
+    if not (state / "in_api").exists():
+        return 404, {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404}
+    boot_id = (state / "boot_id").read_text().strip()
+    return 200, {
+        "kind": "Node",
+        "apiVersion": "v1",
+        "metadata": {"name": state.name},
+        "status": {"nodeInfo": {"bootID": boot_id}},
+    }
+
+
 class Cluster:
     """Two fake nodes, a and b, in `root`."""
 
     def __init__(self, root: str) -> None:
         self.root = pathlib.Path(root)
-        self.api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _API)
+        self.api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_API, self.root / "nodes"))
         threading.Thread(target=self.api.serve_forever, daemon=True).start()
         (self.root / "bin").mkdir()
         shutil.copy(FAKE_SSH, self.root / "bin" / "ssh")

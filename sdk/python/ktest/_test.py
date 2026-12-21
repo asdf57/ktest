@@ -253,10 +253,13 @@ class Test:
         self, name: str, node: "Node | str", action: Callable[[], object], delay: Duration = 0
     ) -> Background:
         """Run action() in the background `delay` seconds after the API reports a new boot of the node.
-        Call it before the reboot. If the test ends first, the task stops and does not run the action.
-        If the node has no new boot in 30 minutes, the task records an error, and the test fails."""
-        status = self.k8s.node(node)
-        old_boot = status.boot_id if status is not None else ""
+        Call it before the reboot. The old boot ID comes from the node over SSH, so the node does not
+        have to be in the API. If the test ends first, the task stops and does not run the action.
+        If the node has no new boot in 30 minutes, the task records an error, and the test fails.
+
+        Raises ktest_api.NotFound if no node in the inventory has the name. Raises the errors of
+        Node.boot_id() (for example Unreachable) if the node does not give its boot ID."""
+        old_boot = (node if isinstance(node, Node) else self.node(node)).boot_id()
         return self.background(name, lambda stopping: self._after_boot(node, old_boot, action, delay, stopping))
 
     def _after_boot(
