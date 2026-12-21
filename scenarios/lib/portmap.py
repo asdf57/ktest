@@ -138,7 +138,10 @@ V087 = Version(
 def delete_test(t: Test, version: Version, install: bool = True) -> None:
     """Stop all work pods at the same time (scale to 0). Look for the pile-up while the pods stop.
     With install=False, the test uses the installed portmap, and it must be `version`."""
-    node = t.nodes.group("workers")[0]
+    workers = t.nodes.group("workers")
+    if not workers:
+        raise RuntimeError('the inventory has no node in the group "workers"')
+    node = workers[0]
     with t.step("clean up leftovers", node=node):
         clean(t, node)
     try:
@@ -153,7 +156,10 @@ def reboot_test(t: Test, version: Version, reboot_command: str, cni_hold_label: 
     """Reboot the node that has the work pods. Look for the pile-up while the pods start again. The
     samplers record from early in the boot, before containerd starts. With install=False, the test
     uses the installed portmap, and it must be `version`."""
-    node = t.nodes.group("workers")[0]
+    workers = t.nodes.group("workers")
+    if not workers:
+        raise RuntimeError('the inventory has no node in the group "workers"')
+    node = workers[0]
     with t.step("clean up leftovers", node=node):
         clean(t, node, cni_hold_label)
     try:
@@ -499,7 +505,10 @@ def start_reboot(t: Test, node: Node, reboot_command: str) -> None:
 def others_not_ready(t: Test, node: Node) -> list[str]:
     """The names of the other nodes that are not Ready."""
     down = []
-    for other in t.nodes.others(node):
+    others = t.nodes.others(node)
+    if others is None:
+        raise RuntimeError(f"{node.name} is not in the inventory")
+    for other in others:
         status = t.k8s.node(other)
         if status is None or not status.ready:
             down.append(other.name)

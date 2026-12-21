@@ -74,7 +74,7 @@ def cordon(t: Test, nodes: str) -> None:
     if nodes:
         targets = NodeGroup(t.node(name) for name in nodes.split(","))
     else:
-        targets = NodeGroup(t.nodes.group("infra")[:1])
+        targets = NodeGroup((t.nodes.group("infra") or [])[:1])  # no group "infra": the check below stops
     if not targets:
         raise RuntimeError('no node to cordon: the inventory group "infra" is empty; use --set nodes=...')
 

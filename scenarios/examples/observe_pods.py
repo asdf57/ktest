@@ -51,7 +51,10 @@ def clean(t: Test) -> None:
 
 @scenario(params=PARAMS)
 def observe_pods(t: Test, pods: int) -> None:
-    target = t.nodes.group("workers")[0]
+    workers = t.nodes.group("workers")
+    if not workers:
+        raise RuntimeError('the inventory has no node in the group "workers"')
+    target = workers[0]
     with t.step("clean up leftovers"):
         clean(t)
     try:

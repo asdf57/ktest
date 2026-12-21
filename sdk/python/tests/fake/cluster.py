@@ -41,6 +41,8 @@ class _API(http.server.BaseHTTPRequestHandler):
         code, answer = 200, RESOURCES if path == "/api/v1" else {"items": []}
         if path.startswith("/api/v1/nodes/"):
             code, answer = _node(self.nodes / path.removeprefix("/api/v1/nodes/"))
+        if path == "/version":
+            answer = {"gitVersion": "v1.23.17"}  # a real API server always gives gitVersion
         body = json.dumps(answer).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

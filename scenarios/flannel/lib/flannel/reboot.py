@@ -52,7 +52,10 @@ class Trial:
     def others_not_ready(self) -> list[str]:
         """The names of the other nodes that are not Ready."""
         down = []
-        for other in self.t.nodes.others(self.node):
+        others = self.t.nodes.others(self.node)
+        if others is None:
+            raise RuntimeError(f"{self.node.name} is not in the inventory")
+        for other in others:
             status = self.t.k8s.node(other)
             if status is None or not status.ready:
                 down.append(other.name)

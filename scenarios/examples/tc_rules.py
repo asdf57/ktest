@@ -23,7 +23,10 @@ PARAMS = {
 
 
 def target(t: Test) -> Node:
-    return t.nodes.group("workers")[0]
+    workers = t.nodes.group("workers")
+    if not workers:
+        raise RuntimeError('the inventory has no node in the group "workers"')
+    return workers[0]
 
 
 def tc_state(node: Node, dev: str) -> TcState:
@@ -42,7 +45,10 @@ def clean(t: Test, dev: str) -> None:
 @scenario(params=PARAMS)
 def tc_rules(t: Test, dev: str, offloaded: bool) -> None:
     node = target(t)
-    sender = t.nodes.others(node)[0]
+    others = t.nodes.others(node)
+    if not others:
+        raise RuntimeError(f"the inventory has no node other than {node.name} to send from")
+    sender = others[0]
     with t.step("clean up leftovers", node=node):
         clean(t, dev)
 

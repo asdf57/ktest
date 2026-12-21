@@ -27,7 +27,10 @@ SAMPLERS = ("pressure", "xtables_lock", "kube_proxy")
 def others_not_ready(t: Test, node: Node) -> list[str]:
     """The names of the other nodes that are not Ready."""
     down = []
-    for other in t.nodes.others(node):
+    others = t.nodes.others(node)
+    if others is None:
+        raise RuntimeError(f"{node.name} is not in the inventory")
+    for other in others:
         status = t.k8s.node(other)
         if status is None or not status.ready:
             down.append(other.name)
