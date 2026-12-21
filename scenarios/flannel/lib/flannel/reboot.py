@@ -46,7 +46,7 @@ class Trial:
     def clean(self) -> None:
         """Idempotent: undo the changes of a trial that are not conditions. Set the Flannel label
         again, and remove the boot chaos runner. The conditions stay: each trial sets all of them."""
-        self.t.k8s.label("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"})
+        self.t.k8s.set_labels("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"})
         disarm(self.node)
 
     def others_not_ready(self) -> list[str]:
@@ -200,10 +200,10 @@ class Trial:
         t, node, conditions = self.t, self.node, self.case.conditions
         if delay := conditions.flannel_delay:
             # If the trial stops before the release, the cleanup sets the label again.
-            t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: None})
+            t.k8s.set_labels("v1", "Node", node.name, {FLANNEL_LABEL: None})
             t.after_new_boot("keep-flannel-off", node, self._allow_flannel, delay=delay)
         else:
-            t.k8s.label("v1", "Node", node.name, {FLANNEL_LABEL: "yes"})
+            t.k8s.set_labels("v1", "Node", node.name, {FLANNEL_LABEL: "yes"})
         if conditions.delete_kube_proxy_while_held:
             t.after_new_boot("delete-kube-proxy", node, self._delete_kube_proxy)
         if conditions.delete_pods_before_flannel:
@@ -212,7 +212,7 @@ class Trial:
             t.background("churn", lambda stop: churn(t, every, stop))
 
     def _allow_flannel(self) -> None:
-        self.t.k8s.label("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"})
+        self.t.k8s.set_labels("v1", "Node", self.node.name, {FLANNEL_LABEL: "yes"})
         self.t.log(f"Flannel can run on {self.node.name} again")
 
     def _delete_kube_proxy(self) -> None:

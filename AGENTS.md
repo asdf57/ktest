@@ -48,8 +48,8 @@ products). ktest is one consumer of it. ktest-api has no opinions:
   result.
 - Make platform features generic. A feature must be useful to all tests, not
   only to the test that caused it.
-- Give wrappers only for core API operations, for example `t.k8s.namespace()`,
-  `t.k8s.label()`, `t.k8s.scale()`. Do not add builders for test objects, for
+- Give wrappers only for core API operations, for example `t.k8s.create_namespace()`,
+  `t.k8s.set_labels()`, `t.k8s.scale()`. Do not add builders for test objects, for
   example a pause pod function.
 - A wrapper must not replace the general call. `t.k8s.apply(...)` with a full
   manifest must always work.

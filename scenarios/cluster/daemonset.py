@@ -10,7 +10,7 @@ NAMESPACE = "ktest-ds"
 def daemonset(t: Test) -> None:
     with t.step("clean up leftovers"):
         t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
-    namespace = t.k8s.namespace(NAMESPACE)
+    namespace = t.k8s.create_namespace(NAMESPACE)
     try:
         run(t)
     finally:

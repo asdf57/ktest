@@ -173,7 +173,7 @@ def clean(t: Test, node: Node, cni_hold_label: str = "") -> None:
     node.restore_file(CNI_BIN_DIR + "/portmap", ignore_not_found=True)
     if cni_hold_label:
         key, _, value = cni_hold_label.partition("=")
-        t.k8s.label("v1", "Node", node.name, {key: value})
+        t.k8s.set_labels("v1", "Node", node.name, {key: value})
     t.k8s.delete("v1", "Namespace", NAMESPACE, wait="30m", ignore_not_found=True)
 
 
@@ -261,7 +261,7 @@ def portmap_binary(version: Version) -> bytes:
 def add_services(t: Test, node: Node) -> None:
     """Add Services with one port until the cluster has SERVICES. Each Service selects one backend
     pod. As a result, kube-proxy writes the rules for one endpoint for each Service."""
-    t.k8s.namespace(NAMESPACE)
+    t.k8s.create_namespace(NAMESPACE)
     have = len(t.k8s.list("v1", "Service", all_namespaces=True))
     add = max(0, SERVICES - have)
     t.log(f"the cluster has {have} Services. The test adds {add}.")
@@ -464,7 +464,7 @@ def reboot(t: Test, node: Node, pods: int, reboot_command: str, cni_hold_label: 
     if cni_hold_label:
         # Remove the label now. Set it again CNI_HOLD seconds after the new boot. If the test stops
         # first, the cleanup sets the label again.
-        t.k8s.label("v1", "Node", node.name, {cni_hold_label.partition("=")[0]: None})
+        t.k8s.set_labels("v1", "Node", node.name, {cni_hold_label.partition("=")[0]: None})
         t.after_new_boot("release-the-cni", node, lambda: release(t, node, cni_hold_label), delay=CNI_HOLD)
         t.log(f"{node.name}: the label {cni_hold_label} is removed until {CNI_HOLD}s after the new boot")
     with t.step("reboot the node", node=node):
@@ -509,7 +509,7 @@ def others_not_ready(t: Test, node: Node) -> list[str]:
 def release(t: Test, node: Node, label: str) -> None:
     """Set the label "key=value" on the node again."""
     key, _, value = label.partition("=")
-    t.k8s.label("v1", "Node", node.name, {key: value})
+    t.k8s.set_labels("v1", "Node", node.name, {key: value})
     t.log(f"{node.name}: the label {label} is set again. The CNI can start.")
 
 

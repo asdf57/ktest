@@ -157,7 +157,7 @@ NAMESPACE = "ktest-net"     # a fixed name from the test name: no run ID, UUID o
 def pod_connectivity(t: Test) -> None:
     with t.step("clean up leftovers"):
         t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)  # no error if it does not exist
-    namespace = t.k8s.namespace(NAMESPACE)
+    namespace = t.k8s.create_namespace(NAMESPACE)
     try:
         ...                                                    # the test
     finally:
@@ -380,13 +380,13 @@ Then `[0]` raises `IndexError`, and the test stops.
 ### The cluster
 
 ```python
-namespace = t.k8s.namespace("ktest-demo")                     # returns a Handle; namespace.undo() deletes it
+namespace = t.k8s.create_namespace("ktest-demo")                     # returns a Handle; namespace.undo() deletes it
 t.k8s.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "demo", "namespace": "ktest-demo"}})
 configmap = t.k8s.get("v1", "ConfigMap", "demo", namespace="ktest-demo")  # None if it does not exist
 pods = t.k8s.pods(node=node)
 running = t.k8s.running_pods("default", selector="app=web")   # the same filters as pods()
-label = t.k8s.label("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; label.undo() sets the old values
-t.k8s.annotate("v1", "Node", node.name, {"demo/note": "x"})
+label = t.k8s.set_labels("v1", "Node", node.name, {"demo": "yes", "old": None})  # None removes; label.undo() sets the old values
+t.k8s.set_annotations("v1", "Node", node.name, {"demo/note": "x"})
 t.k8s.patch("v1", "Node", node.name, {"spec": {"unschedulable": True}})  # a merge patch; .undo() applies the inverse
 t.k8s.delete("v1", "Pod", "web-0", namespace="default")         # NotFound if it does not exist
 t.k8s.delete("v1", "Pod", "web-0", namespace="default", ignore_not_found=True)  # no error if it does not exist

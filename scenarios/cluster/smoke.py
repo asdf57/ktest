@@ -27,7 +27,7 @@ def smoke(t: Test) -> None:
     with t.step("each node answers over SSH"):
         t.nodes.run(lambda node: check_node(t, node))
 
-    namespace = t.k8s.namespace(NAMESPACE)
+    namespace = t.k8s.create_namespace(NAMESPACE)
     try:
         with t.step("the API accepts an object and returns it"):
             t.k8s.apply(

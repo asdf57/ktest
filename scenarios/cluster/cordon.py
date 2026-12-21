@@ -81,7 +81,7 @@ def cordon(t: Test, nodes: str) -> None:
     t.log(f"cordon {len(targets)} nodes: {', '.join(n.name for n in targets)}")
     with t.step("clean up leftovers"):
         clean(t, targets)
-    t.k8s.namespace(NAMESPACE)
+    t.k8s.create_namespace(NAMESPACE)
     try:
         targets.run(lambda node: cordon_node(t, node))
     finally:

@@ -28,7 +28,7 @@ def pause_pod(namespace: str, name: str) -> dict[str, Any]:
 def pods(t: Test, count: int) -> None:
     with t.step("clean up leftovers"):
         t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
-    handle = t.k8s.namespace(NAMESPACE)
+    handle = t.k8s.create_namespace(NAMESPACE)
     try:
         run(t, count, NAMESPACE)
     finally:

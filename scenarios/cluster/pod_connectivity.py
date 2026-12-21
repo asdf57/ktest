@@ -49,7 +49,7 @@ def probe_from_node(t: Test, node: Node, pods: list[Pod]) -> list[tuple[Pod, Pro
 def pod_connectivity(t: Test) -> None:
     with t.step("clean up leftovers"):
         t.k8s.delete("v1", "Namespace", NAMESPACE, wait="2m", ignore_not_found=True)
-    handle = t.k8s.namespace(NAMESPACE)
+    handle = t.k8s.create_namespace(NAMESPACE)
     try:
         run(t, NAMESPACE)
     finally:
