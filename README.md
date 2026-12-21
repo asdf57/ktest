@@ -168,7 +168,7 @@ def restart_kubelet(t: Test, node: str, restarts: int) -> None:
     for attempt in range(1, restarts + 1):
         with t.step(f"restart kubelet ({attempt} of {restarts})", node=target):
             started = time.monotonic()
-            target.run("systemctl restart kubelet", sudo=True)
+            target.systemd.restart("kubelet")
             # If the node is not Ready in time, this raises an exception, and the test stops.
             t.check("node Ready after the restart", t.wait.node_ready(target, timeout="3m"))
             # If the pods do not settle, the check fails, but the other restarts still run.
@@ -339,7 +339,8 @@ pod_connectivity
 ```python
 node = t.node("beelink")                # NotFound if no node has the name; t.nodes: all nodes; t.nodes[0]: the first
 load = node.run("cat /proc/loadavg").stdout
-node.run("systemctl restart kubelet", sudo=True)          # raises CommandFailed if the exit code is not 0
+node.run("ip -br link", sudo=True)                        # raises CommandFailed if the exit code is not 0
+node.systemd.restart("kubelet")                           # an SDK action: systemctl restart under sudo
 node.run("test -e /run/x", check=False).ok                # check=False: the test reads .ok or .rc
 t.shell("./flip-switch-port.sh 12", cwd="tools")         # on this machine, in tools/ next to the site file
 t.shell("./long-job.sh", stream=True)                    # also writes each output line to the log as it comes

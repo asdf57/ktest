@@ -12,8 +12,7 @@ NAMESPACE = "ktest-smoke"
 
 
 def check_node(t: Test, node: Node) -> None:
-    answer = node.run("uname -r", check=False)
-    t.check("the node answers over SSH", answer.ok, node=node, evidence=answer)
+    t.check("the node answers over SSH", node.reachable(), node=node)
     uid = node.run("id -u", sudo=True, check=False)
     t.check("sudo works", uid.ok and uid.stdout.strip() == "0", severity="warn", node=node, evidence=uid)
     t.collect(node, "uname.txt", "uname -a", sudo=False)

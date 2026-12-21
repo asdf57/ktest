@@ -217,7 +217,7 @@ def preflight(t: Test, node: Node) -> None:
 
 def install_portmap(t: Test, node: Node, version: Version) -> None:
     """Install the portmap of the test version. clean() installs the original portmap again."""
-    if node.run("uname -m").stdout.strip() != "x86_64":
+    if node.facts().architecture != "x86_64":
         raise RuntimeError(f"{node.name} is not x86_64; the tests use the amd64 release")
     conf_dir = shlex.quote(CNI_CONF_DIR)
     first = node.run(
@@ -554,7 +554,7 @@ def watch(t: Test, node: Node, action: Callable[[], None], whole_boot: bool = Fa
 
 def is_quiet(node: Node, since: list[float]) -> bool:
     """since[0]: the last time that a portmap process ran. Return True after QUIET seconds without one."""
-    if node.run("pgrep -x portmap", check=False, timeout=30).ok:
+    if node.processes(r"^portmap$"):
         since[0] = time.monotonic()
     return time.monotonic() - since[0] >= QUIET
 

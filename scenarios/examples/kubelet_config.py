@@ -15,7 +15,7 @@ from ktest import Test, param, scenario
 CONFIG = "/var/lib/kubelet/config.yaml"
 MAX_PODS = 50
 SYSCTL = "net.ipv4.tcp_keepalive_time"
-SYSCTL_GOOD = 7200  # the value of the site (the kernel default)
+SYSCTL_GOOD = "7200"  # the value of the site (the kernel default)
 PARAMS = {"node": param(str, doc="the node to change")}
 
 
@@ -36,8 +36,8 @@ def clean(t: Test, node: Node) -> None:
     """Idempotent. It needs no data from an earlier run: restore_file moves the original back only if
     a copy from replace_file is there (ignore_not_found=True), and the sysctl gets the known good value."""
     node.restore_file(CONFIG, ignore_not_found=True)
-    node.run(f"sysctl -w {SYSCTL}={SYSCTL_GOOD}", sudo=True)
-    node.run("systemctl restart kubelet", sudo=True)
+    node.set_sysctl(SYSCTL, SYSCTL_GOOD)
+    node.systemd.restart("kubelet")
     t.wait.node_ready(node, timeout="3m")
 
 
@@ -54,7 +54,7 @@ def kubelet_config(t: Test, node: str) -> None:
             return
         assert original is not None
         changed = target.replace_file(CONFIG, with_max_pods(original.text, MAX_PODS).encode())
-        target.run("systemctl restart kubelet", sudo=True)
+        target.systemd.restart("kubelet")
         t.wait.node_ready(target, timeout="3m")
         t.check(
             f"the API reports {MAX_PODS} pods of capacity",
@@ -65,7 +65,7 @@ def kubelet_config(t: Test, node: str) -> None:
 
     with t.step("restore the kubelet config", node=target):
         changed.undo()
-        target.run("systemctl restart kubelet", sudo=True)
+        target.systemd.restart("kubelet")
         t.check(
             f"the API reports {before} pods of capacity again",
             t.wait.until(lambda: max_pods(t, target) == before, timeout="3m", check=False),
@@ -74,8 +74,8 @@ def kubelet_config(t: Test, node: str) -> None:
         )
 
     with t.step("change a sysctl", node=target):
-        target.run(f"sysctl -w {SYSCTL}=600", sudo=True)
-        value = target.run(f"sysctl -n {SYSCTL}").stdout.strip()
+        target.set_sysctl(SYSCTL, "600")  # the cleanup sets the known good value: it needs no Handle
+        value = target.sysctl([SYSCTL])[SYSCTL]
         t.check("the sysctl has the new value", value == "600", node=target, evidence={"value": value})
 
     with t.step("cleanup", node=target):  # no finally: if the body stops, the next run cleans up at its start

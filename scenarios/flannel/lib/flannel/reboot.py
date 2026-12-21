@@ -26,6 +26,9 @@ KUBE_PROXY_FROZEN = (
     " 2>/dev/null"
 )
 
+HOLD = "flannel-startup-hold"  # the startup script mounts files of /run/flannel-startup-hold over the plugins
+PORTMAP = "/opt/cni/bin/portmap"
+
 # The Flannel DaemonSet runs only on nodes with the label lab/flannel=yes.
 FLANNEL_LABEL = "lab/flannel"
 
@@ -117,7 +120,7 @@ class Trial:
         """Return True if the API reports the current boot of the node, the node is Ready, Flannel is
         up, and each pod on the node runs and is ready."""
         try:
-            boot_id = self.node.run("cat /proc/sys/kernel/random/boot_id", timeout=30).stdout.strip()
+            boot_id = self.node.boot_id()
             if not self.lab.flannel_ready():
                 return False
         except (ktest_api.Unreachable, ktest_api.WaitTimeout):
@@ -174,12 +177,13 @@ class Trial:
         )
         t.check(f"no STALL (Flannel is ready within {STALL_AFTER // 60} min of the boot)", not stalled, node=node)
         frozen = node.run(KUBE_PROXY_FROZEN, check=False, sudo=True).stdout.strip()
-        mounts = node.run("grep -c flannel-startup-hold /proc/self/mountinfo", check=False).stdout.strip()
+        mounts = node.mounts()
+        holds = [m.mount_point for m in mounts if HOLD in f"{m.root} {m.mount_point} {m.source}"]
         t.check("end state: kube-proxy is not frozen", frozen in ("THAWED", ""), node=node, evidence=frozen)
-        t.check("end state: no hold mounts", mounts == "0", node=node, evidence=mounts)
+        t.check("end state: no hold mounts", not holds, node=node, evidence=holds)
         t.check(
             "end state: portmap is the real plugin",
-            not node.run("mountpoint -q /opt/cni/bin/portmap", check=False).ok,
+            not any(m.mount_point == PORTMAP for m in mounts),
             node=node,
         )
 
@@ -222,7 +226,7 @@ class Trial:
         """Delete kube-proxy 3 s after it starts in the new boot (while the startup script holds it
         frozen)."""
         self.t.wait.until(
-            lambda: self.node.run("pgrep -x kube-proxy", check=False).ok,
+            lambda: bool(self.node.processes(r"^kube-proxy$")),
             timeout="10m",
             interval=1,
             what="kube-proxy starts",
