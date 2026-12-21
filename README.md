@@ -337,7 +337,11 @@ node.journal.entries(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")  
 node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
 node.journal.entries(units=["kubelet.service"], limit=100)  # journalctl sends only the newest 100 matches
 node.journal.entries(grep="RunPodSandbox", keep=1).first    # the result holds one entry; matched counts all
+t.k8s.pods("kube-system", limit=50).truncated               # True if the API has more pods
 ```
+
+A result that a limit can cut has `truncated`: a Kubernetes list (`Items`), `t.k8s.logs()` (`LogText`),
+`node.journal.entries()` and `node.file()`. `truncated` is True if the source had more.
 
 The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
 others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,
