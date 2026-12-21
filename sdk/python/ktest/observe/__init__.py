@@ -78,7 +78,7 @@ class Observation:
 
     id: int
     samplers: list[str]
-    max_age: float
+    max_duration: float
     observer: "Observer"
     segments: dict[str, list[Segment]] = field(default_factory=dict)
     running: dict[str, _Running] = field(default_factory=dict)
@@ -139,14 +139,14 @@ class Observer:
     def _unit(self, obs: Observation) -> str:
         return f"ktest-agent-{self.t.name}-o{obs.id}.service"
 
-    def start(self, nodes: list[Node], samplers: list[str], max_age: float) -> Observation:
+    def start(self, nodes: list[Node], samplers: list[str], max_duration: float) -> Observation:
         for s in samplers:
             if s not in SAMPLERS:
                 raise ktest_api.Error(f'unknown sampler "{s}" (known: {", ".join(SAMPLERS)})')
         if not samplers or not nodes:
             raise ktest_api.Error("observe needs nodes and samplers")
         with self._lock:
-            obs = Observation(len(self.observations) + 1, samplers, max_age, self)
+            obs = Observation(len(self.observations) + 1, samplers, max_duration, self)
             self.observations.append(obs)
         for n in nodes:
             try:
@@ -201,7 +201,7 @@ ExecStart=/bin/sh {script}
 WantedBy=sysinit.target
 """
         install = f"""set -e
-deadline=$(( $(date +%s) + {int(obs.max_age)} ))
+deadline=$(( $(date +%s) + {int(obs.max_duration)} ))
 mkdir -p {data}
 cat > {script} <<EOF
 # The unit starts the samplers in each boot. The samplers stop at the deadline.
