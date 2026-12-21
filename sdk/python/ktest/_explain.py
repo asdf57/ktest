@@ -106,7 +106,7 @@ def _value(node: ast.expr, frame: types.FrameType) -> str | None:
     """The repr of the value, cut to MAX_VALUE characters. Returns None for a module, a function or a
     class, and for a name that has no value."""
     try:
-        value = eval(  # pylint: disable=eval-used  # only names, attributes and subscripts: no calls
+        value = eval(  # noqa: S307  # only names, attributes and subscripts: no calls
             compile(ast.Expression(node), "<check>", "eval"), frame.f_globals, frame.f_locals
         )
     except Exception:  # an attribute that raises an exception: show the other values

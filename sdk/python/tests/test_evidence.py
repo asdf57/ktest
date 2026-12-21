@@ -4,7 +4,7 @@ import dataclasses
 import threading
 import unittest
 
-from ktest._test import _as_json  # pylint: disable=protected-access  # the unit under test
+from ktest._test import _as_json
 
 
 @dataclasses.dataclass

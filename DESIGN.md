@@ -219,11 +219,11 @@ runs/<UTC time>-<test>-<id>/
   call (`t.k8s.apply` with a full manifest) always works.
 - Put code that one family of tests needs next to those tests (`scenarios/flannel/lib/flannel`),
   not in the SDK.
-- All Python code passes ty (types), pylint (lint) and ruff format (format). `make test` runs all three,
-  and `make fmt` formats the code. Each unit test has type annotations. pytest runs the unit tests in
-  parallel (`-n auto`, pytest-xdist). `make test` also runs real `ktest run`
-  commands against fake nodes (`sdk/python/tests/test_run.py`). It measures the coverage
-  (coverage.py), also in these subprocesses. It fails below `fail_under` in `pyproject.toml`.
+- All Python code passes ty (types), ruff check and pylint (lint), and ruff format (format). pylint does only
+  the checks that ruff and ty do not have. `make test` runs all four tools, and `make fmt` formats the
+  code. Each unit test has type annotations. pytest runs the unit tests in parallel (`-n auto`,
+  pytest-xdist). `make test` also runs real `ktest run` commands against fake nodes
+  (`sdk/python/tests/test_run.py`). It measures the coverage (coverage.py), also in these subprocesses. It fails below `fail_under` in `pyproject.toml`.
   Raise that value when you add tests. ktest-api has the same `make test`.
 - `make kind` makes a temporary cluster.
 - CI (`ci/pipeline.yml`, Concourse) runs `make test` and `make wheel` for each push to `main`. The

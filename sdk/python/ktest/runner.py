@@ -49,7 +49,7 @@ def run(scenario: _scenario.Scenario) -> bool:
         scenario.fn(t, **t.params)
     except Cancelled:
         return False
-    except BaseException:  # pylint: disable=broad-exception-caught  # the run records each error
+    except BaseException:  # the run records each error
         _report(traceback.format_exc())
         return False
     finally:

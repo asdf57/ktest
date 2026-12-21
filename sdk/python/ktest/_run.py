@@ -11,7 +11,7 @@ class Cancelled(BaseException):
     """A signal stopped the test. ktest raises it in the test code. `except Exception` does not catch it."""
 
 
-class _Current:  # pylint: disable=too-few-public-methods
+class _Current:
     run: "Run | None" = None
 
 

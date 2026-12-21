@@ -219,7 +219,7 @@ class Test:
         elif evidence is None and isinstance(ok, WaitResult):
             evidence = {"elapsed": round(ok.elapsed, 1), "state": ok.state}
         compared = None
-        if not ok and (found := explain(sys._getframe(1))):  # pylint: disable=protected-access
+        if not ok and (found := explain(sys._getframe(1))):  # noqa: SLF001  # the frame of the caller
             compared = {"expression": found[0], "values": found[1]}
         _run.run().check(name, bool(ok), severity, _name(node), _as_json(evidence), compared)
         return bool(ok)

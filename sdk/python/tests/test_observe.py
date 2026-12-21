@@ -31,7 +31,7 @@ class StartScript(unittest.TestCase):
         obs = Observation(1, ["procs"], 60.0, observer)
         node: Any = FakeNode()
         with mock.patch("ktest.observe.agent.install", return_value="/var/lib/ktest/obs_test/ktest-agent"):
-            observer._start(obs, node)  # pylint: disable=protected-access
+            observer._start(obs, node)  # noqa: SLF001  # the unit under test
         script, unit = node.calls[-1]
         self.assertIn("deadline=$(( $(date +%s) + 60 ))", script)
         self.assertIn("--until=$deadline", script)

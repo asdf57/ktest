@@ -17,7 +17,7 @@ class Res:
 def check(_name: str, ok: object = None) -> tuple[str, dict[str, str]] | None:
     """Explain the call in the caller, as t.check does."""
     del ok
-    return explain(sys._getframe(1))  # pylint: disable=protected-access
+    return explain(sys._getframe(1))  # noqa: SLF001  # the frame of the caller
 
 
 class ExplainTest(unittest.TestCase):
@@ -59,7 +59,7 @@ class ExplainTest(unittest.TestCase):
 
     def test_no_source_gives_none(self) -> None:
         scope = {"check": check}
-        exec("found = check('x', 1 == 2)", scope)  # pylint: disable=exec-used
+        exec("found = check('x', 1 == 2)", scope)  # noqa: S102  # a fixed string of the test
         self.assertIsNone(scope["found"])
 
 

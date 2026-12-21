@@ -783,7 +783,7 @@ directory. ktest adds the nearest `lib/` to the import path. For an example, see
 7. The test does not depend on another test. It has `parallel=True` only if it
    changes no state that another test can see.
 8. Two runs in a row pass (`--repeat 2`) on a temporary cluster.
-9. `make test` passes (ty, pylint and ruff format).
+9. `make test` passes (ty, ruff check, pylint and ruff format).
 
 ## Use the platform from Python
 
@@ -888,7 +888,7 @@ make wheel    # the release wheel in dist/, with the agents
 
 `make test` runs these checks:
 
-- ty, pylint and `ruff format --check`
+- ty, `ruff check`, pylint (only the checks that ruff and ty do not have) and `ruff format --check`
 - gofmt, go vet and go test of the agent, if Go is installed
 - the Python tests with coverage, also real `ktest run` commands against fake nodes
 

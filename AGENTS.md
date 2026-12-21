@@ -148,9 +148,12 @@ Exceptions:
 
 ## 6. Code quality
 
-- All Python code must pass ty (types), pylint (lint) and ruff format (format). Do not
-  use other tools for these jobs (yapf, black, flake8, ruff check).
-- Run `make test` after each change. It runs the three tools, the unit tests
+- All Python code must pass ty (types), ruff check and pylint (lint), and ruff format
+  (format). Do not use other tools for these jobs (yapf, black, flake8).
+- Use pylint only for the checks that ruff and ty do not have. Examples: cyclic-import,
+  wrong-import-order, attribute-defined-outside-init, super-init-not-called,
+  redefined-outer-name. The full list is in `pyproject.toml`.
+- Run `make test` after each change. It runs these tools, the unit tests
   with coverage, and real `ktest run` commands against fake nodes. ktest-api has
   the same `make test`.
 - Write the unit tests for pytest. pytest runs them in parallel (pytest-xdist), so a
@@ -158,7 +161,8 @@ Exceptions:
 - Give each ktest command a test in `sdk/python/tests/test_commands.py`. The test runs the
   command as a user does: a process against the fake cluster. A unit test of the parts is not
   sufficient. `test_each_command_has_a_test` fails if a command has no test.
-- Fix a pylint finding. Do not disable a check broadly.
+- Fix a ruff or pylint finding. Do not disable a check broadly. A `# noqa: CODE` on one
+  line must tell the reason.
 - Read raw data (Kubernetes objects, command output, inventory vars) with `.get()`, not with
   `[]` chains: `obj.get("status", {}).get("allocatable", {}).get("pods")`. Check the result.
 - Do not define a function inside a function. Put it at module level, and pass the values
