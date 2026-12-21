@@ -297,13 +297,15 @@ A command result has `.ok`, `.rc`, `.stdout`, `.stderr`, `.lines()`, `.json()`
 and `.json_list()`.
 
 A node command runs as the SSH user. Use `sudo=True` to run it as root.
-A method that needs root for its own work (`node.journal.entries()`, `node.replace_file()`)
-uses sudo, and its docstring tells this.
+A question reads as the SSH user by default (`node.file()`, `node.has_file()`).
+A question uses sudo by default only when a normal SSH user cannot read the data (`node.journal.entries()`).
+An action that needs root for its own work (`node.replace_file()`) uses sudo.
+The docstring tells this.
 
 `node.file(path)` reads as the SSH user. `node.file(path, sudo=True)` reads under sudo.
 It returns a `FileContent`, or `None` if the file does not exist.
 
-ktest gives no `Limits` to ktest-api. Thus no file, size or kind limit applies.
+ktest gives no `Limits` to ktest-api. Thus no file or kind limit applies.
 
 An action raises a subclass of `ktest_api.Error` when it cannot do its work.
 A question returns `None` or `False` for "not there".
@@ -335,13 +337,19 @@ node.journal.entries(identifiers=["kernel"], grep=r"(?i)link is (up|down)", sinc
 node.journal.entries(fields={"_PID": "1234"}, boot=-1)                               # the previous boot
 node.journal.entries(since="2026-12-08 10:00:00", until="2026-12-08 12:30:00")        # the local time of the node
 node.journal.entries(since=datetime(2026, 12, 8, 10, tzinfo=UTC), until=end, boot=None)  # an exact time; all boots
-node.journal.entries(units=["kubelet.service"], limit=100)  # journalctl sends only the newest 100 matches
-node.journal.entries(grep="RunPodSandbox", keep=1).first    # the result holds one entry; matched counts all
-t.k8s.pods("kube-system", limit=50).truncated               # True if the API has more pods
+node.journal.entries(units=["kubelet.service"], tail=100)  # journalctl sends only the newest 100 matches
+len(node.journal.entries(grep="RunPodSandbox").entries)    # the count of the matches
+t.k8s.pods("kube-system", limit=50).truncated              # True if the API has more pods
 ```
 
-A result that a limit can cut has `truncated`: a Kubernetes list (`Items`), `t.k8s.logs()` (`LogText`),
-`node.journal.entries()` and `node.file()`. `truncated` is True if the source had more.
+Each size parameter has one name:
+
+- `limit`: the first N items of a list (`t.k8s.pods()`, `t.k8s.list()`, `t.k8s.events()`).
+- `tail`: the newest N lines or entries (`t.k8s.logs()`, `node.cri.logs()`, `node.journal.entries()`).
+- `max_bytes`: at most N bytes (`t.k8s.logs()`, `node.cri.logs()`, `node.file()`).
+
+`truncated` is True when `limit` or `max_bytes` cut the result.
+`tail` selects the newest data and never sets it.
 
 The objects that ktest-api understands are typed classes: `Pod`, `Sandbox`, `Interface` and
 others. Use their fields first. Raw data is a plain `dict`: `t.k8s.get()`, `t.k8s.list()`,

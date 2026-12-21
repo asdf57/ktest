@@ -605,7 +605,7 @@ def check_errors(t: Test, node: Node, since: datetime.datetime | None, before: d
     """Count the CNI errors of kubelet and containerd in the journal. Check that the DEL commands
     removed all CNI-DN and CNI-SN chains."""
     errors = {
-        f"{unit}: {text}": node.journal.entries(units=[unit], grep=text, since=since).matched
+        f"{unit}: {text}": len(node.journal.entries(units=[unit], grep=text, since=since).entries)
         for unit, text in (
             ("kubelet.service", "DeadlineExceeded"),
             ("kubelet.service", "failed to destroy network"),

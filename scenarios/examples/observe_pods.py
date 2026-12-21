@@ -124,7 +124,7 @@ def run(t: Test, pods: int, target: Node) -> None:
     )
     t.check(
         "the containerd journal shows the sandboxes",
-        sandboxes.matched > 0,
+        len(sandboxes.entries) > 0,
         node=target,
-        evidence={"matched": sandboxes.matched, "groups": dict(list(sandboxes.groups.items())[:5])},
+        evidence={"entries": len(sandboxes.entries), "groups": dict(list(sandboxes.groups.items())[:5])},
     )
