@@ -392,6 +392,7 @@ class Run:
         interrupted.set()  # a sweep stops after this run
         if self._signals > 2:  # a forced stop: no wait for a thread or a lock
             os.write(2, b"third signal: ktest stops now\n")
+            self.platform.close()  # os._exit skips atexit: stop the SSH masters first (at most about 0.5 s)
             os._exit(128 + signum)
         if self._signals == 1:
             self.log.line(
