@@ -189,7 +189,8 @@ def platform_keywords(s: Site) -> dict[str, Any]:
         "kubeconfig": s.kubeconfig,
         "context": s.kube_context or None,
         "project_dir": s.ansible.project_dir or None,
-        "share_connections": True,  # a test runs many commands: one SSH login for each node
+        # A test runs many commands: one SSH login for each node.
+        "share_connections": ktest_api.SharedConnectionConfig(),
     }
 
 
