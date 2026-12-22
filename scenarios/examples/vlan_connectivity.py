@@ -34,8 +34,7 @@ def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | Non
     name = f"{parent}.{vlan_id}"
     node.netns.add_vlan(parent, vlan_id, name)
     if mtu is not None:
-        # ktest-api has no call that sets the MTU.
-        node.run(["ip", "link", "set", "dev", name, "mtu", str(mtu)], sudo=True)
+        node.netns.set_mtu(name, mtu)
     node.netns.add_address(name, address)
     node.netns.set_link(name, up=True)  # the parent must be up: else ip fails ("Network is down")
     return name
@@ -45,10 +44,7 @@ def clean(node: Node, parent: str) -> None:
     """Idempotent: delete the VLAN interfaces of the test on the node, if they are there. The names are
     fixed, so this also removes the interfaces of an earlier run that stopped."""
     for vlan_id in (SAME_VLAN, *APART):
-        name = f"{parent}.{vlan_id}"
-        if node.netns.interface(name) is not None:
-            # ktest-api has no call that deletes a link by name: only the Handle of add_vlan() does.
-            node.run(["ip", "link", "delete", "dev", name], sudo=True)
+        node.netns.delete_link(f"{parent}.{vlan_id}", ignore_not_found=True)
 
 
 @scenario(params=PARAMS)
