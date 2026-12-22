@@ -594,13 +594,13 @@ node.run("systemd-run --on-active=2 systemctl reboot", sudo=True)  # no node.reb
 
 A client is a plain class for one system: a product on the cluster, an inventory
 API, a BMC. Its constructor takes its settings. Its methods take the node or the
-object. ktest-api has some (`ktest_api.osb`, `ktest_api.shields`):
+object. ktest-api has some, for example `ktest_api.osb`:
 
 ```python
-from ktest_api import shields
+from ktest_api import osb
 
-s = shields.Shields(t.k8s)
-t.check(s.expect_all_protected(namespace="a"))
+o = osb.Osb("https://osb.example", cert="client.pem")
+node.reboot(via=lambda: o.cold_boot(node))
 ```
 
 [docs/clients.md](https://github.com/asdf57/ktest-api/blob/main/docs/clients.md)

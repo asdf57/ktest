@@ -210,7 +210,7 @@ runs/<UTC time>-<test>-<id>/
   numbers without checks. An `expect_*` method returns an `Expectation` and records nothing.
   `t.check` records it.
 - Put the methods of a product or a system in a client: a plain class whose constructor takes its
-  settings and whose methods take the node (`ktest_api.osb`, `ktest_api.shields`). Put a client or
+  settings and whose methods take the node (`ktest_api.osb`). Put a client or
   a reboot start function that only one family of tests uses next to those tests.
 - Put the quick sanity tests with no params in `scenarios/cluster/`.
   - They use all nodes, or the nodes of an inventory group (cordon: the first `infra` node).

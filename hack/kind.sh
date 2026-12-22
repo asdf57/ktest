@@ -77,10 +77,6 @@ all:
     infra: { hosts: { $name-worker: ${host[$name-worker]} } }  # cordon.py cordons it: its pods run there
     workers: { hosts: { $name-worker: ${host[$name-worker]} } }
 INVENTORY
-  # Shields, the product that ktest_api.shields wraps. This machine does not need kubectl:
-  # the control plane node has it.
-  echo "install Shields (hack/shields.yaml)"
-  docker exec -i "$name-control-plane" kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f - < "$here/hack/shields.yaml"
   echo
   echo "ready: uv run ktest doctor --site $dir/site.yaml"
   echo "       uv run ktest run scenarios/cluster --site $dir/site.yaml"

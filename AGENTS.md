@@ -64,7 +64,7 @@ products). ktest is one consumer of it. ktest-api has no opinions:
   it in the site file.
 - Put the methods of another system (a product, an inventory API, a BMC) in a client:
   a plain class whose constructor takes its settings and whose methods take the node
-  (`ktest_api.osb`, `ktest_api.shields`).
+  (`ktest_api.osb`).
 - Put the code of one test family next to those tests (`scenarios/<family>/lib/`),
   not in the SDK.
 
