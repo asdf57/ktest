@@ -14,8 +14,6 @@ Then check:
   subnet, so only the tag keeps them apart.
 """
 
-import dataclasses
-
 from ktest_api import Node, NodeGroup
 
 from ktest import Test, param, scenario
@@ -32,19 +30,25 @@ def add_vlans(node: Node, parent: str, same_address: str, apart_vlan: int, apart
 
 
 def add_vlan(node: Node, parent: str, vlan_id: int, address: str, mtu: int | None = None) -> str:
+    """Add a VLAN interface with its address, and bring it up. Return its name."""
     name = f"{parent}.{vlan_id}"
-    cmd = f"ip link add link {parent} name {name}"
+    node.netns.add_vlan(parent, vlan_id, name)
     if mtu is not None:
-        cmd += f" mtu {mtu}"
-    cmd += f" type vlan id {vlan_id} && ip addr add {address} dev {name} && ip link set {name} up"
-    node.run(cmd, sudo=True)
+        # ktest-api has no call that sets the MTU.
+        node.run(["ip", "link", "set", "dev", name, "mtu", str(mtu)], sudo=True)
+    node.netns.add_address(name, address)
+    node.netns.set_link(name, up=True)  # the parent must be up: else ip fails ("Network is down")
     return name
 
 
 def clean(node: Node, parent: str) -> None:
-    """Idempotent: delete the VLAN interfaces of the test on the node, if they are there."""
-    names = [f"{parent}.{vlan_id}" for vlan_id in (SAME_VLAN, *APART)]
-    node.run("; ".join(f"! ip link show {n} > /dev/null 2>&1 || ip link del {n}" for n in names), sudo=True)
+    """Idempotent: delete the VLAN interfaces of the test on the node, if they are there. The names are
+    fixed, so this also removes the interfaces of an earlier run that stopped."""
+    for vlan_id in (SAME_VLAN, *APART):
+        name = f"{parent}.{vlan_id}"
+        if node.netns.interface(name) is not None:
+            # ktest-api has no call that deletes a link by name: only the Handle of add_vlan() does.
+            node.run(["ip", "link", "delete", "dev", name], sudo=True)
 
 
 @scenario(params=PARAMS)
@@ -79,7 +83,7 @@ def run(t: Test, pair: NodeGroup, parent: str) -> None:
                     f"{node.name}: VLAN {vlan_id} is there and up",
                     interface is not None and interface.vlan_id == vlan_id and interface.up,
                     node=node,
-                    evidence=dataclasses.asdict(interface) if interface else None,
+                    evidence={"vlan_id": interface.vlan_id, "up": interface.up} if interface else None,
                 )
 
     with t.step(f"the same VLAN ({SAME_VLAN}) connects in both directions"):
